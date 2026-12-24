@@ -1389,15 +1389,22 @@ export class AndroidManager {
     const seen = new Set();
     const apps = [];
 
+    const genericTail = new Set(["dev", "prod", "uat", "stg", "staging", "debug", "release", "beta", "android", "app", "mobile", "free", "pro", "lite"]);
+    const prettyPkgName = (pkg) => {
+      const parts = pkg.split(".").filter(Boolean);
+      let label = parts[parts.length - 1] || pkg;
+      if (parts.length >= 2 && genericTail.has(label.toLowerCase())) {
+        const prev = parts[parts.length - 2];
+        label = label.toLowerCase() === "android" || label.toLowerCase() === "app" ? prev : `${prev} ${label}`;
+      }
+      return label.replace(/[_-]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+    };
+
     for (const pkg of userPkgs) {
       seen.add(pkg);
-      const tail = pkg.split(".").pop() || pkg;
-      const pretty = tail
-        .replace(/[_-]+/g, " ")
-        .replace(/\b\w/g, (c) => c.toUpperCase());
       apps.push({
         packageName: pkg,
-        name: pretty,
+        name: prettyPkgName(pkg),
         type: includeSystem ? "Installed" : "User",
       });
     }
@@ -1750,44 +1757,236 @@ export class AndroidManager {
     return { ok: true, recording: true, localPath };
   }
 
-  async readLogs(serial, { packageName, tag, level = "I", grep, lines = 120, clear = false } = {}) {
+  async getForegroundPackage(serial) {
+    // Try ActivityManager first (Android 10–16), then WindowManager fallback
+    const probes = [
+      ["shell", "dumpsys", "activity", "activities"],
+      ["shell", "dumpsys", "window", "displays"],
+    ];
+    for (const args of probes) {
+      try {
+        const { stdout } = await this.adb(serial, args, { timeout: 4500 });
+        const patterns = [
+          /topResumedActivity=ActivityRecord\{[^\n]*?\s+([a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)+)\//,
+          /mResumedActivity:\s*ActivityRecord\{[^\n]*?\s+([a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)+)\//,
+          /ResumedActivity:\s*ActivityRecord\{[^\n]*?\s+([a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)+)\//,
+          /mCurrentFocus=Window\{[^\n]*?\s+([a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)+)\//,
+          /mFocusedApp=ActivityRecord\{[^\n]*?\s+([a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)+)\//,
+        ];
+        for (const re of patterns) {
+          const m = re.exec(stdout);
+          if (m?.[1] && m[1] !== "NotificationShade") return m[1];
+        }
+      } catch {
+        // try next probe
+      }
+    }
+    return null;
+  }
+
+  async getRunningProcessMap(serial) {
+    const map = new Map();
+    try {
+      const { stdout } = await this.adb(serial, ["shell", "ps", "-A", "-o", "PID,NAME"], { timeout: 5000 });
+      for (const line of stdout.split(/\r?\n/)) {
+        const m = /^\s*(\d+)\s+(\S+)/.exec(line);
+        if (!m) continue;
+        const pid = m[1];
+        const procName = m[2];
+        if (!procName.includes(".")) continue;
+        const basePkg = procName.split(":")[0];
+        if (!map.has(basePkg)) map.set(basePkg, []);
+        map.get(basePkg).push(pid);
+      }
+    } catch {
+      // ignore ps failure
+    }
+    return map;
+  }
+
+  async getPackagePids(serial, packageName) {
+    if (!packageName) return [];
+    const pidSet = new Set();
+    try {
+      const { stdout } = await this.adb(serial, ["shell", "pidof", packageName], { timeout: 4000 });
+      for (const tok of stdout.trim().split(/\s+/)) {
+        if (/^\d+$/.test(tok)) pidSet.add(tok);
+      }
+    } catch {
+      // pidof returns exit code 1 when not running
+    }
+    // Also check subprocesses (e.g. pkg:remote, pkg:webview) via ps
+    const procMap = await this.getRunningProcessMap(serial);
+    const extra = procMap.get(packageName) || [];
+    for (const pid of extra) pidSet.add(pid);
+    return Array.from(pidSet);
+  }
+
+  async getLogApps(serial) {
+    const [apps, foregroundPackage, procMap] = await Promise.all([
+      this.listApps(serial, { includeSystem: false }).catch(() => []),
+      this.getForegroundPackage(serial).catch(() => null),
+      this.getRunningProcessMap(serial).catch(() => new Map()),
+    ]);
+
+    const byPkg = new Map();
+    for (const a of apps) {
+      const pids = procMap.get(a.packageName) || [];
+      byPkg.set(a.packageName, {
+        ...a,
+        pids,
+        isRunning: pids.length > 0,
+        isForeground: a.packageName === foregroundPackage,
+      });
+    }
+
+    if (foregroundPackage && !byPkg.has(foregroundPackage)) {
+      const tail = foregroundPackage.split(".").pop() || foregroundPackage;
+      const pretty = tail.replace(/[_-]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+      const pids = procMap.get(foregroundPackage) || [];
+      byPkg.set(foregroundPackage, {
+        packageName: foregroundPackage,
+        name: pretty,
+        type: "System",
+        pids,
+        isRunning: pids.length > 0,
+        isForeground: true,
+      });
+    }
+
+    const enriched = Array.from(byPkg.values());
+    enriched.sort((a, b) => {
+      if (a.isForeground !== b.isForeground) return a.isForeground ? -1 : 1;
+      if (a.isRunning !== b.isRunning) return a.isRunning ? -1 : 1;
+      if (a.type !== b.type) return a.type === "User" ? -1 : 1;
+      return a.name.localeCompare(b.name);
+    });
+
+    return { ok: true, foregroundPackage, apps: enriched };
+  }
+
+  async readLogs(serial, { packageName, tag, level = "I", exactLevel = false, grep, lines = 220, clear = false } = {}) {
     if (clear) {
       await this.adb(serial, ["logcat", "-c"], { timeout: 5000 });
       return { ok: true, cleared: true, lineCount: 0, logs: "" };
     }
-    const maxLines = Math.max(10, Math.min(500, Math.round(Number(lines) || 120)));
-    const args = ["logcat", "-d", "-v", "time", "-t", String(maxLines)];
+    const maxLines = Math.max(10, Math.min(600, Math.round(Number(lines) || 220)));
+    const lvl = /^[VDIWEF]$/i.test(String(level || "")) ? String(level).toUpperCase() : "I";
+    const isExact = Boolean(exactLevel);
 
-    if (packageName) {
-      try {
-        const { stdout: pidOut } = await this.adb(serial, ["shell", "pidof", "-s", packageName], { timeout: 4000 });
-        const pid = pidOut.trim();
-        if (pid && /^\d+$/.test(pid)) {
-          args.push("--pid", pid);
-        }
-      } catch {
-        // fallback to unfiltered if app not currently running
+    let resolvedPackage = packageName ? String(packageName).trim() : null;
+    if (resolvedPackage === "__foreground__") {
+      resolvedPackage = await this.getForegroundPackage(serial);
+      if (!resolvedPackage) {
+        return {
+          ok: true,
+          lineCount: 0,
+          logs: "",
+          resolvedPackage: null,
+          pids: [],
+          appNotRunning: false,
+          note: "No foreground app detected on screen.",
+        };
       }
     }
 
-    const lvl = /^[VDIWEF]$/i.test(String(level || "")) ? String(level).toUpperCase() : "I";
-    if (tag) {
-      args.push("-s", `${tag}:${lvl}`);
-    } else {
-      args.push(`*:${lvl}`);
+    let pids = [];
+    let appNotRunning = false;
+    if (resolvedPackage) {
+      pids = await this.getPackagePids(serial, resolvedPackage);
+      if (pids.length === 0) {
+        appNotRunning = true;
+      }
     }
 
-    const { stdout } = await this.adb(serial, args, { timeout: 10_000 });
-    let rows = stdout.split(/\r?\n/);
+    // Pull a deeper slice when exact-level or app-crash-mention filtering so matching lines aren't crowded out
+    const fetchLines = isExact || appNotRunning ? Math.min(1500, maxLines * 4) : maxLines;
+
+    const runLogcat = async (pidList) => {
+      const args = ["logcat", "-d", "-v", "time", "-t", String(fetchLines)];
+      for (const pid of pidList) {
+        args.push("--pid", pid);
+      }
+      if (tag) {
+        args.push("-s", `${tag}:${lvl}`);
+      } else {
+        args.push(`*:${lvl}`);
+      }
+      const { stdout } = await this.adb(serial, args, { timeout: 12_000, maxBuffer: 12 * 1024 * 1024 });
+      return stdout;
+    };
+
+    let stdout = "";
+    if (pids.length > 1) {
+      try {
+        stdout = await runLogcat(pids.slice(0, 6));
+      } catch {
+        // Fallback for older/OEM logcat binaries accepting only a single --pid
+        stdout = await runLogcat([pids[0]]);
+      }
+    } else {
+      stdout = await runLogcat(pids);
+    }
+
+    let rows = stdout
+      .split(/\r?\n/)
+      .filter((r) => r.trim().length > 0 && !r.startsWith("--------- beginning of"));
+
+    // If filtering by a stopped/crashed app, keep ONLY lines mentioning that package (e.g. FATAL EXCEPTION / Process:)
+    if (resolvedPackage && appNotRunning) {
+      const pkgNeedle = resolvedPackage.toLowerCase();
+      const matched = [];
+      let captureStack = 0;
+      for (const r of rows) {
+        if (/adbd\s*\(\s*\d+\):\s*adbd service requested 'shell,v2/i.test(r)) continue;
+        const lower = r.toLowerCase();
+        if (lower.includes(pkgNeedle)) {
+          matched.push(r);
+          captureStack = 12; // capture subsequent stacktrace lines from AndroidRuntime
+        } else if (captureStack > 0 && /AndroidRuntime|FATAL EXCEPTION|\sat\s+|Caused by:/i.test(r)) {
+          matched.push(r);
+          captureStack--;
+        } else {
+          captureStack = 0;
+        }
+      }
+      rows = matched;
+    }
+
     if (grep) {
       const needle = String(grep).toLowerCase();
       rows = rows.filter((r) => r.toLowerCase().includes(needle));
     }
+
+    // Count levels in the matched batch before exact-level slicing
+    const lineLevelRe = /^\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d{3}\s+([VDIWEFA])\//;
+    const levelCounts = { V: 0, D: 0, I: 0, W: 0, E: 0 };
+    for (const r of rows) {
+      const m = lineLevelRe.exec(r);
+      if (!m) continue;
+      const lv = m[1] === "A" || m[1] === "F" ? "E" : m[1];
+      if (levelCounts[lv] !== undefined) levelCounts[lv]++;
+    }
+
+    if (isExact) {
+      rows = rows.filter((r) => {
+        const m = lineLevelRe.exec(r);
+        if (!m) return false;
+        const lv = m[1] === "A" ? "F" : m[1];
+        if (lvl === "E" || lvl === "F") return lv === "E" || lv === "F";
+        return lv === lvl;
+      });
+    }
+
     const text = rows.slice(-maxLines).join("\n").trim();
     return {
       ok: true,
       lineCount: text ? text.split("\n").length : 0,
       logs: text,
+      resolvedPackage,
+      pids,
+      appNotRunning,
+      levelCounts,
     };
   }
 }

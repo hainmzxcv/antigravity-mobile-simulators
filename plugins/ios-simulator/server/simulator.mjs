@@ -1537,9 +1537,13 @@ export class SimulatorManager {
     for (const [bundleId, info] of Object.entries(map)) {
       const type = info.ApplicationType || "System";
       if (!includeSystem && type !== "User" && !pinnedSystem.has(bundleId)) continue;
+      const executable =
+        info.CFBundleExecutable ||
+        (info.Path ? path.basename(String(info.Path), ".app") : undefined);
       apps.push({
         bundleId,
         name: info.CFBundleDisplayName || info.CFBundleName || bundleId,
+        executable,
         type,
         version: info.CFBundleVersion || undefined,
       });
@@ -1657,25 +1661,206 @@ export class SimulatorManager {
     return results;
   }
 
-  async readLogs(udid, { lastSeconds = 30, processName, predicate, level = "default", maxLines = 120 } = {}) {
-    const args = ["simctl", "spawn", udid, "log", "show", "--style", "compact", "--last", `${Math.max(1, Math.min(300, lastSeconds))}s`];
-    if (level === "info") args.push("--info");
-    if (level === "debug") args.push("--info", "--debug");
+  async getRunningAppPids(udid) {
+    const byBundleId = new Map();
+    const byProcess = new Map();
+    try {
+      const { stdout } = await runCmd("xcrun", ["simctl", "spawn", udid, "launchctl", "list"], {
+        timeout: 6000,
+      });
+      for (const line of stdout.split(/\r?\n/)) {
+        const m = /^(\d+)\s+\S+\s+(.+)$/.exec(line.trim());
+        if (!m) continue;
+        const pid = m[1];
+        const label = m[2].trim();
+        const uiApp = /^UIKitApplication:([^\[]+)/.exec(label);
+        if (uiApp) {
+          const bid = uiApp[1].trim();
+          if (!byBundleId.has(bid)) byBundleId.set(bid, []);
+          byBundleId.get(bid).push(pid);
+        }
+        // Also capture generic process names
+        const tail = label.split(".").pop()?.replace(/\[.*$/, "") || label;
+        if (tail) {
+          if (!byProcess.has(tail)) byProcess.set(tail, []);
+          byProcess.get(tail).push(pid);
+        }
+      }
+    } catch {
+      // ignore launchctl error
+    }
+    return { byBundleId, byProcess };
+  }
 
-    const preds = [];
-    if (processName) preds.push(`process == "${processName.replace(/"/g, '\\"')}"`);
-    if (predicate) preds.push(`(${predicate})`);
-    if (preds.length > 0) {
-      args.push("--predicate", preds.join(" AND "));
+  async getLogApps(udid) {
+    const [apps, running] = await Promise.all([
+      this.listApps(udid, { includeSystem: false }).catch(() => []),
+      this.getRunningAppPids(udid).catch(() => ({ byBundleId: new Map(), byProcess: new Map() })),
+    ]);
+
+    const enriched = apps.map((a) => {
+      const pids =
+        running.byBundleId.get(a.bundleId) ||
+        (a.executable ? running.byProcess.get(a.executable) : null) ||
+        [];
+      return {
+        ...a,
+        pids,
+        isRunning: pids.length > 0,
+      };
+    });
+
+    enriched.sort((a, b) => {
+      if (a.isRunning !== b.isRunning) return a.isRunning ? -1 : 1;
+      if (a.type !== b.type) return a.type === "User" ? -1 : 1;
+      return a.name.localeCompare(b.name);
+    });
+
+    return { ok: true, apps: enriched };
+  }
+
+  async readLogs(
+    udid,
+    { lastSeconds = 30, startTime, processName, bundleId, predicate, level = "default", exactLevel = false, grep, maxLines = 260 } = {}
+  ) {
+    const clampedLines = Math.max(10, Math.min(600, Math.round(Number(maxLines) || 260)));
+    const lvl = String(level || "default").toLowerCase();
+    const isExact = Boolean(exactLevel);
+
+    const args = ["simctl", "spawn", udid, "log", "show", "--style", "compact"];
+    if (startTime && /^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}/.test(String(startTime).trim())) {
+      args.push("--start", String(startTime).trim());
+    } else {
+      args.push("--last", `${Math.max(1, Math.min(600, Math.round(Number(lastSeconds) || 30)))}s`);
     }
 
-    const { stdout } = await runCmd("xcrun", args, { timeout: 20_000, maxBuffer: 15 * 1024 * 1024 });
-    const lines = stdout.split(/\r?\n/).filter(Boolean);
-    const clipped = lines.slice(-Math.max(10, Math.min(500, maxLines)));
+    if (lvl === "info") args.push("--info");
+    if (lvl === "debug") args.push("--info", "--debug");
+
+    const escPred = (v) => String(v).replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+    const preds = ["eventType == logEvent"];
+    if (processName && bundleId) {
+      preds.push(`(process == "${escPred(processName)}" OR subsystem BEGINSWITH "${escPred(bundleId)}")`);
+    } else if (processName) {
+      preds.push(`process == "${escPred(processName)}"`);
+    } else if (bundleId) {
+      preds.push(`subsystem BEGINSWITH "${escPred(bundleId)}"`);
+    }
+    if (isExact) {
+      if (lvl === "fault") preds.push("messageType == fault");
+      else if (lvl === "error") preds.push("(messageType == error OR messageType == fault)");
+      else if (lvl === "default") preds.push("messageType == default");
+      else if (lvl === "info") preds.push("messageType == info");
+      else if (lvl === "debug") preds.push("messageType == debug");
+    } else if (lvl === "error") {
+      preds.push("(messageType == error OR messageType == fault)");
+    } else if (lvl === "fault") {
+      preds.push("messageType == fault");
+    }
+    if (predicate) preds.push(`(${predicate})`);
+    args.push("--predicate", preds.join(" AND "));
+
+    // Stream stdout line-by-line into a bounded ring buffer so large debug dumps never hit maxBuffer
+    const entryRe = /^(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2}:\d{2}\.\d{3})\s+([A-Za-z]{1,2})\s+(.+?)\[(\d+):([0-9a-fA-F]+)\]\s*(.*)$/;
+    const grepNeedle = grep ? String(grep).toLowerCase() : null;
+    const levelCounts = { F: 0, E: 0, Df: 0, I: 0, D: 0 };
+    const ring = [];
+    let totalMatched = 0;
+    let pendingEntry = null;
+
+    const commitEntry = (entry) => {
+      if (!entry) return;
+      if (grepNeedle && !entry.raw.toLowerCase().includes(grepNeedle)) return;
+      totalMatched++;
+      if (entry.level === "F") {
+        levelCounts.F++;
+        levelCounts.E++;
+      } else if (entry.level === "E") {
+        levelCounts.E++;
+      } else if (levelCounts[entry.level] !== undefined) {
+        levelCounts[entry.level]++;
+      }
+      ring.push(entry.raw);
+      if (ring.length > clampedLines) ring.shift();
+    };
+
+    const processLine = (rawLine) => {
+      if (!rawLine) return;
+      if (rawLine.startsWith("Timestamp") && rawLine.includes("Process[PID:TID]")) return;
+      if (rawLine.startsWith("Filtering the log data")) return;
+
+      const m = entryRe.exec(rawLine);
+      if (m) {
+        commitEntry(pendingEntry);
+        const ty = m[3];
+        let normLevel = "Df";
+        if (ty === "F" || ty === "Ft") normLevel = "F";
+        else if (ty === "E") normLevel = "E";
+        else if (ty === "Df") normLevel = "Df";
+        else if (ty === "I") normLevel = "I";
+        else if (ty === "D" || ty === "Db") normLevel = "D";
+        else normLevel = "I";
+        pendingEntry = { level: normLevel, raw: rawLine };
+      } else if (pendingEntry && (/^\s+/.test(rawLine) || rawLine.startsWith("\t"))) {
+        pendingEntry.raw += "\n" + rawLine;
+      }
+    };
+
+    await new Promise((resolve, reject) => {
+      const child = spawn("xcrun", args, { env: EXEC_ENV, stdio: ["ignore", "pipe", "pipe"] });
+      let carry = "";
+      let errText = "";
+      let timedOut = false;
+
+      const timer = setTimeout(() => {
+        timedOut = true;
+        try { child.kill("SIGTERM"); } catch {}
+      }, 25_000);
+
+      child.stdout.setEncoding("utf8");
+      child.stdout.on("data", (chunk) => {
+        carry += chunk;
+        let nl;
+        while ((nl = carry.indexOf("\n")) !== -1) {
+          processLine(carry.slice(0, nl).replace(/\r$/, ""));
+          carry = carry.slice(nl + 1);
+        }
+      });
+
+      child.stderr.setEncoding("utf8");
+      child.stderr.on("data", (chunk) => {
+        if (errText.length < 4000) errText += chunk;
+      });
+
+      child.on("error", (err) => {
+        clearTimeout(timer);
+        reject(err);
+      });
+
+      child.on("close", (code) => {
+        clearTimeout(timer);
+        if (carry) processLine(carry.replace(/\r$/, ""));
+        commitEntry(pendingEntry);
+        if (timedOut) {
+          // Return whatever recent entries were collected before timeout rather than failing hard
+          resolve();
+          return;
+        }
+        if (code !== 0 && totalMatched === 0 && errText && !/getpwuid_r/i.test(errText.trim())) {
+          reject(new Error(`log show exited with code ${code}: ${errText.trim()}`));
+          return;
+        }
+        resolve();
+      });
+    });
+
     return {
-      totalLines: lines.length,
-      returnedLines: clipped.length,
-      logs: clipped.join("\n"),
+      ok: true,
+      totalLines: totalMatched,
+      returnedLines: ring.length,
+      lineCount: ring.length,
+      logs: ring.join("\n"),
+      levelCounts,
     };
   }
 }

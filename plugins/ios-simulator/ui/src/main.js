@@ -104,6 +104,7 @@ const els = {
   muteLabel: document.getElementById("muteLabel"),
   btnInspector: document.getElementById("btnInspector"),
   btnApps: document.getElementById("btnApps"),
+  btnLogs: document.getElementById("btnLogs"),
   btnShot: document.getElementById("btnShot"),
   btnStatusBar: document.getElementById("btnStatusBar"),
   btnAttachCtx: document.getElementById("btnAttachCtx"),
@@ -115,6 +116,27 @@ const els = {
   reloadAppsBtn: document.getElementById("reloadAppsBtn"),
   appsFilterInput: document.getElementById("appsFilterInput"),
   appsList: document.getElementById("appsList"),
+  logsDrawer: document.getElementById("logsDrawer"),
+  btnCloseLogs: document.getElementById("btnCloseLogs"),
+  logCountBadge: document.getElementById("logCountBadge"),
+  btnLogAuto: document.getElementById("btnLogAuto"),
+  btnLogWrap: document.getElementById("btnLogWrap"),
+  btnLogExpand: document.getElementById("btnLogExpand"),
+  btnLogCopy: document.getElementById("btnLogCopy"),
+  btnLogAttach: document.getElementById("btnLogAttach"),
+  btnLogClear: document.getElementById("btnLogClear"),
+  logAppSelect: document.getElementById("logAppSelect"),
+  logWindowSelect: document.getElementById("logWindowSelect"),
+  btnLogAppsRefresh: document.getElementById("btnLogAppsRefresh"),
+  logLevelSelect: document.getElementById("logLevelSelect"),
+  logFilter: document.getElementById("logFilter"),
+  btnLogFilterClear: document.getElementById("btnLogFilterClear"),
+  btnLogRefresh: document.getElementById("btnLogRefresh"),
+  logLevelPills: document.getElementById("logLevelPills"),
+  btnLogNoise: document.getElementById("btnLogNoise"),
+  logNoiseLabel: document.getElementById("logNoiseLabel"),
+  logOutput: document.getElementById("logOutput"),
+  agySelectMenu: document.getElementById("agySelectMenu"),
   typeInput: document.getElementById("typeInput"),
   btnPasteSim: document.getElementById("btnPasteSim"),
   btnBackspace: document.getElementById("btnBackspace"),
@@ -3914,6 +3936,7 @@ els.inspClearBtn.addEventListener("click", () => clearAttachedElements(false));
 
 function setAppsDrawerOpen(open) {
   if (open && deviceMenuState.open) setDeviceMenuOpen(false);
+  if (open && !els.logsDrawer.classList.contains("hidden")) setLogsDrawerOpen(false);
   els.appsDrawer.classList.toggle("hidden", !open);
   els.btnApps.classList.toggle("active", open);
 }
@@ -3930,15 +3953,834 @@ els.closeDrawerBtn.addEventListener("click", () => {
 els.appsFilterInput?.addEventListener("input", renderAppsList);
 
 document.addEventListener("pointerdown", (e) => {
-  if (els.appsDrawer.classList.contains("hidden")) return;
-  if (els.appsDrawer.contains(e.target) || els.btnApps.contains(e.target)) return;
-  setAppsDrawerOpen(false);
+  if (!els.appsDrawer.classList.contains("hidden")) {
+    if (!els.appsDrawer.contains(e.target) && !els.btnApps.contains(e.target)) {
+      setAppsDrawerOpen(false);
+    }
+  }
 });
 
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && !els.appsDrawer.classList.contains("hidden")) {
-    setAppsDrawerOpen(false);
+  if (e.key === "Escape") {
+    if (activeSelectCtrl) {
+      e.preventDefault();
+      const b = activeSelectCtrl.btn;
+      closeAgySelect();
+      b.focus();
+      return;
+    }
+    if (!els.appsDrawer.classList.contains("hidden")) {
+      setAppsDrawerOpen(false);
+    } else if (!els.logsDrawer.classList.contains("hidden")) {
+      setLogsDrawerOpen(false);
+    }
   }
+});
+
+// =============================================================================
+// AGY Minimal Custom Select + iOS Simulator Live Logs Drawer
+// =============================================================================
+let activeSelectCtrl = null;
+let selectFocusedIdx = -1;
+
+function closeAgySelect() {
+  if (!activeSelectCtrl) return;
+  activeSelectCtrl.btn.classList.remove("open");
+  activeSelectCtrl.btn.setAttribute("aria-expanded", "false");
+  els.agySelectMenu.classList.add("hidden");
+  els.agySelectMenu.innerHTML = "";
+  activeSelectCtrl = null;
+  selectFocusedIdx = -1;
+}
+
+function positionAgySelectMenu(triggerEl, customMaxW) {
+  const rect = triggerEl.getBoundingClientRect();
+  const menu = els.agySelectMenu;
+  const maxAllowed = Math.min(customMaxW || 280, window.innerWidth - 16);
+  const minW = Math.min(maxAllowed, Math.max(rect.width, 136));
+  const left = Math.max(8, Math.min(rect.left, window.innerWidth - minW - 8));
+  menu.style.minWidth = `${Math.round(minW)}px`;
+  menu.style.maxWidth = `${Math.round(maxAllowed)}px`;
+  menu.style.left = `${Math.round(left)}px`;
+
+  const mRect = menu.getBoundingClientRect();
+  const spaceBelow = window.innerHeight - rect.bottom - 10;
+  const spaceAbove = rect.top - 10;
+  let top = rect.bottom + 5;
+  if (spaceBelow < mRect.height && spaceAbove > spaceBelow) {
+    top = Math.max(8, rect.top - mRect.height - 5);
+  }
+  menu.style.top = `${Math.round(top)}px`;
+}
+
+function createAgySelect({ mountEl, options, value, onChange, searchable = false, searchPlaceholder = "Search…", menuMaxWidth = 280 }) {
+  const ctrl = {
+    mountEl,
+    options,
+    value: value ?? options.find((o) => !o.group)?.value ?? "",
+    onChange,
+    searchable,
+    searchPlaceholder,
+    menuMaxWidth,
+    btn: null,
+    valEl: null,
+  };
+
+  mountEl.innerHTML = "";
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "agy-select-btn";
+  btn.setAttribute("aria-haspopup", "listbox");
+  btn.setAttribute("aria-expanded", "false");
+  btn.innerHTML = `
+    <span class="agy-select-val"></span>
+    <svg class="agy-select-chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M4.5 6.5L8 10l3.5-3.5"/>
+    </svg>
+  `;
+  ctrl.btn = btn;
+  ctrl.valEl = btn.querySelector(".agy-select-val");
+  mountEl.appendChild(btn);
+
+  const renderTrigger = () => {
+    const selectable = ctrl.options.filter((o) => !o.group);
+    const opt = selectable.find((o) => String(o.value) === String(ctrl.value)) || selectable[0];
+    if (!opt) return;
+    ctrl.valEl.innerHTML = "";
+    if (opt.dot) {
+      const dot = document.createElement("span");
+      dot.className = "agy-select-dot";
+      dot.style.background = opt.dot;
+      ctrl.valEl.appendChild(dot);
+    }
+    const lbl = document.createElement("span");
+    lbl.textContent = opt.shortLabel || opt.label;
+    ctrl.valEl.appendChild(lbl);
+    mountEl.dataset.value = String(opt.value);
+  };
+
+  const openMenu = () => {
+    if (activeSelectCtrl === ctrl) {
+      closeAgySelect();
+      return;
+    }
+    closeAgySelect();
+    activeSelectCtrl = ctrl;
+    btn.classList.add("open");
+    btn.setAttribute("aria-expanded", "true");
+
+    const menu = els.agySelectMenu;
+    menu.innerHTML = "";
+
+    let searchInput = null;
+    if (ctrl.searchable) {
+      const wrap = document.createElement("div");
+      wrap.className = "agy-select-search-wrap";
+      searchInput = document.createElement("input");
+      searchInput.type = "text";
+      searchInput.className = "agy-select-search";
+      searchInput.placeholder = ctrl.searchPlaceholder;
+      searchInput.autocomplete = "off";
+      searchInput.spellcheck = false;
+      wrap.appendChild(searchInput);
+      menu.appendChild(wrap);
+    }
+
+    const listContainer = document.createElement("div");
+    listContainer.style.display = "flex";
+    listContainer.style.flexDirection = "column";
+    listContainer.style.gap = "2px";
+    menu.appendChild(listContainer);
+
+    const renderOptions = (filterText = "") => {
+      listContainer.innerHTML = "";
+      const q = filterText.trim().toLowerCase();
+      let renderedSelectable = 0;
+      let pendingGroup = null;
+
+      ctrl.options.forEach((opt) => {
+        if (opt.group) {
+          pendingGroup = opt.group;
+          return;
+        }
+        if (q) {
+          const hay = `${opt.label || ""} ${opt.hint || ""} ${opt.value || ""}`.toLowerCase();
+          if (!hay.includes(q)) return;
+        }
+        if (pendingGroup) {
+          const grp = document.createElement("div");
+          grp.className = "agy-select-group";
+          grp.textContent = pendingGroup;
+          listContainer.appendChild(grp);
+          pendingGroup = null;
+        }
+
+        const itemIdx = renderedSelectable++;
+        const item = document.createElement("button");
+        item.type = "button";
+        item.className = "agy-select-opt";
+        item.setAttribute("role", "option");
+        const isSelected = String(opt.value) === String(ctrl.value);
+        item.classList.toggle("selected", isSelected);
+        item.setAttribute("aria-selected", String(isSelected));
+
+        const left = document.createElement("span");
+        left.className = "agy-opt-left";
+        if (opt.dot) {
+          const dot = document.createElement("span");
+          dot.className = "agy-select-dot";
+          dot.style.background = opt.dot;
+          left.appendChild(dot);
+        }
+        const txt = document.createElement("span");
+        txt.textContent = opt.label;
+        left.appendChild(txt);
+        item.appendChild(left);
+
+        const right = document.createElement("span");
+        right.className = "agy-opt-right";
+        if (opt.hint) {
+          const hint = document.createElement("span");
+          hint.className = "agy-opt-hint";
+          hint.textContent = opt.hint;
+          right.appendChild(hint);
+        }
+        if (isSelected) {
+          right.insertAdjacentHTML(
+            "beforeend",
+            `<svg class="agy-opt-check" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-6.5"/></svg>`
+          );
+        }
+        item.appendChild(right);
+
+        item.addEventListener("pointerenter", () => {
+          selectFocusedIdx = itemIdx;
+          listContainer.querySelectorAll(".agy-select-opt").forEach((el, i) => el.classList.toggle("focused", i === itemIdx));
+        });
+        item.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const prev = ctrl.value;
+          ctrl.value = opt.value;
+          renderTrigger();
+          closeAgySelect();
+          if (String(prev) !== String(opt.value) && ctrl.onChange) {
+            ctrl.onChange(opt.value, opt);
+          }
+        });
+        listContainer.appendChild(item);
+      });
+
+      if (renderedSelectable === 0) {
+        const empty = document.createElement("div");
+        empty.className = "agy-select-empty";
+        empty.textContent = "No matches";
+        listContainer.appendChild(empty);
+        selectFocusedIdx = -1;
+      } else {
+        const selIdx = Array.from(listContainer.querySelectorAll(".agy-select-opt")).findIndex((el) => el.classList.contains("selected"));
+        selectFocusedIdx = selIdx >= 0 ? selIdx : 0;
+      }
+    };
+
+    renderOptions("");
+    if (searchInput) {
+      searchInput.addEventListener("input", () => {
+        renderOptions(searchInput.value);
+        positionAgySelectMenu(btn, ctrl.menuMaxWidth);
+      });
+      searchInput.addEventListener("click", (e) => e.stopPropagation());
+    }
+
+    menu.classList.remove("hidden");
+    positionAgySelectMenu(btn, ctrl.menuMaxWidth);
+    if (searchInput) setTimeout(() => searchInput.focus(), 10);
+  };
+
+  btn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    openMenu();
+  });
+
+  renderTrigger();
+
+  return {
+    getValue: () => ctrl.value,
+    setValue: (v) => {
+      const match = ctrl.options.find((o) => !o.group && String(o.value) === String(v));
+      if (!match) return;
+      ctrl.value = match.value;
+      renderTrigger();
+    },
+    setOptions: (nextOptions, nextValue) => {
+      ctrl.options = nextOptions;
+      if (nextValue !== undefined) {
+        ctrl.value = nextValue;
+      } else if (!ctrl.options.some((o) => !o.group && String(o.value) === String(ctrl.value))) {
+        ctrl.value = ctrl.options.find((o) => !o.group)?.value ?? "";
+      }
+      renderTrigger();
+    },
+  };
+}
+
+document.addEventListener("pointerdown", (e) => {
+  if (!activeSelectCtrl) return;
+  if (e.target.closest("#agySelectMenu") || e.target.closest(".agy-select")) return;
+  closeAgySelect();
+});
+
+document.addEventListener("keydown", (e) => {
+  if (!activeSelectCtrl) return;
+  const opts = els.agySelectMenu.querySelectorAll(".agy-select-opt");
+  if (e.key === "ArrowDown") {
+    e.preventDefault();
+    selectFocusedIdx = (selectFocusedIdx + 1) % Math.max(1, opts.length);
+    opts.forEach((el, i) => el.classList.toggle("focused", i === selectFocusedIdx));
+    opts[selectFocusedIdx]?.scrollIntoView({ block: "nearest" });
+  } else if (e.key === "ArrowUp") {
+    e.preventDefault();
+    selectFocusedIdx = (selectFocusedIdx - 1 + opts.length) % Math.max(1, opts.length);
+    opts.forEach((el, i) => el.classList.toggle("focused", i === selectFocusedIdx));
+    opts[selectFocusedIdx]?.scrollIntoView({ block: "nearest" });
+  } else if (e.key === "Enter" && selectFocusedIdx >= 0) {
+    e.preventDefault();
+    opts[selectFocusedIdx]?.click();
+  }
+});
+
+window.addEventListener("resize", closeAgySelect);
+
+const IOS_NOISE_PROC_RE = /^(runningboardd|backboardd|mDNSResponder|trustd|cloudd|nsurlsessiond|symptomsd|dasd|duetexpertd|apsd|biometrickitd|calaccessd|homed|searchpartyd|mobileassetd|containermanagerd|lsd|cfprefsd|UserEventAgent|CommCenter|mediaremoted|locationd|routined|suggestd|knowledge-agent|chronod|widgetkitd|Carousel|audiomxd|assistantd|siriactionsd|sharingd|identityservicesd|imagent|accountsd|akd|timed|logd|notifyd|launchd_sim)$/i;
+const IOS_LOG_LINE_RE = /^(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2}:\d{2}\.\d{3})\s+([A-Za-z]{1,2})\s+(.+?)\[(\d+):([0-9a-fA-F]+)\]\s*(.*)$/;
+
+const iosLogState = {
+  entries: [],
+  visibleEntries: [],
+  levelMode: "Df+", // "Df+" | "I+" | "ALL" | "F" | "E" | "Df" | "I" | "D"
+  quickLevel: "ALL", // "ALL" | "E" | "Df" | "I" | "D"
+  fetchedExact: false,
+  fetchedMinLevel: "default",
+  serverLevelCounts: null,
+  selectedApp: "", // "" (all) | bundleId
+  logApps: [],
+  lastSeconds: 30,
+  clearedStartTime: null,
+  hideNoise: true,
+  wrap: true,
+  expanded: false,
+  autoLive: false,
+  autoTimer: null,
+  loading: false,
+};
+
+function formatLocalLogTimestamp(date = new Date()) {
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+
+function resolveIosLogLevelQuery(mode) {
+  switch (mode) {
+    case "ALL": return { level: "debug", exactLevel: false };
+    case "I+":  return { level: "info", exactLevel: false };
+    case "Df+": return { level: "default", exactLevel: false };
+    case "F":   return { level: "fault", exactLevel: true };
+    case "E":   return { level: "error", exactLevel: true };
+    case "Df":  return { level: "default", exactLevel: true };
+    case "I":   return { level: "info", exactLevel: true };
+    case "D":   return { level: "debug", exactLevel: true };
+    default:    return { level: "default", exactLevel: false };
+  }
+}
+
+const iosLogSelects = {
+  app: createAgySelect({
+    mountEl: els.logAppSelect,
+    value: "",
+    searchable: true,
+    searchPlaceholder: "Filter app, process, or bundle ID…",
+    menuMaxWidth: 340,
+    options: [{ value: "", label: "All processes", shortLabel: "All apps", dot: "#9a9da6" }],
+    onChange: (val) => {
+      iosLogState.selectedApp = val;
+      iosLogState.entries = [];
+      pullIosLogs();
+    },
+  }),
+  window: createAgySelect({
+    mountEl: els.logWindowSelect,
+    value: "30",
+    menuMaxWidth: 160,
+    options: [
+      { value: "15", label: "Last 15s", shortLabel: "15s" },
+      { value: "30", label: "Last 30s", shortLabel: "30s" },
+      { value: "60", label: "Last 1m", shortLabel: "1m" },
+      { value: "180", label: "Last 3m", shortLabel: "3m" },
+      { value: "300", label: "Last 5m", shortLabel: "5m" },
+    ],
+    onChange: (val) => {
+      iosLogState.lastSeconds = Number(val) || 30;
+      iosLogState.clearedStartTime = null;
+      pullIosLogs();
+    },
+  }),
+  level: createAgySelect({
+    mountEl: els.logLevelSelect,
+    value: "Df+",
+    menuMaxWidth: 220,
+    options: [
+      { group: "Minimum level" },
+      { value: "Df+", label: "Default & above", shortLabel: "Default+", hint: "Df / E / F", dot: "#4ade80" },
+      { value: "I+", label: "Info & above", shortLabel: "Info+", hint: "I / Df / E", dot: "#38bdf8" },
+      { value: "ALL", label: "All levels", shortLabel: "All", hint: "D+", dot: "#9a9da6" },
+      { group: "Exact level" },
+      { value: "E", label: "Error & Fault", shortLabel: "Error", hint: "E / F", dot: "#f87171" },
+      { value: "F", label: "Fault only", shortLabel: "Fault", hint: "Only F", dot: "#fb7185" },
+      { value: "Df", label: "Default only", shortLabel: "Default", hint: "Only Df", dot: "#4ade80" },
+      { value: "I", label: "Info only", shortLabel: "Info", hint: "Only I", dot: "#38bdf8" },
+      { value: "D", label: "Debug only", shortLabel: "Debug", hint: "Only D", dot: "#818cf8" },
+    ],
+    onChange: (mode) => {
+      iosLogState.levelMode = mode;
+      iosLogState.quickLevel = mode === "F" ? "E" : ["E", "Df", "I", "D"].includes(mode) ? mode : "ALL";
+      syncIosLogLevelPills();
+      pullIosLogs();
+    },
+  }),
+};
+
+function buildIosLogAppOptions() {
+  const opts = [{ value: "", label: "All processes (system + apps)", shortLabel: "All apps", dot: "#9a9da6" }];
+  const running = iosLogState.logApps.filter((a) => a.isRunning);
+  const stopped = iosLogState.logApps.filter((a) => !a.isRunning);
+
+  if (running.length) {
+    opts.push({ group: `Running (${running.length})` });
+    for (const a of running) {
+      opts.push({
+        value: a.bundleId,
+        label: a.name,
+        shortLabel: a.name,
+        hint: a.executable || a.bundleId,
+        dot: "#22c55e",
+      });
+    }
+  }
+  if (stopped.length) {
+    opts.push({ group: `Installed (${stopped.length})` });
+    for (const a of stopped) {
+      opts.push({
+        value: a.bundleId,
+        label: a.name,
+        shortLabel: a.name,
+        hint: a.executable || a.bundleId,
+        dot: "#6c707a",
+      });
+    }
+  }
+  return opts;
+}
+
+async function refreshIosLogApps({ silent = false } = {}) {
+  if (!state.activeDevice || state.activeDevice.state !== "Booted") return;
+  try {
+    const res = await interact("list_log_apps");
+    iosLogState.logApps = res?.result?.apps || res?.apps || [];
+    iosLogSelects.app.setOptions(buildIosLogAppOptions(), iosLogState.selectedApp);
+    if (!silent) {
+      const runCnt = iosLogState.logApps.filter((a) => a.isRunning).length;
+      showToast(`Found ${iosLogState.logApps.length} apps (${runCnt} running)`, 1600);
+    }
+  } catch {
+    if (state.apps?.length) {
+      iosLogState.logApps = state.apps.map((a) => ({ ...a, isRunning: false }));
+      iosLogSelects.app.setOptions(buildIosLogAppOptions(), iosLogState.selectedApp);
+    }
+  }
+}
+
+function parseIosLogEntries(rawText) {
+  const lines = String(rawText || "").split(/\r?\n/);
+  const parsed = [];
+  for (const line of lines) {
+    if (!line.trim()) continue;
+    const m = IOS_LOG_LINE_RE.exec(line);
+    if (m) {
+      const ty = m[3];
+      let level = "Df";
+      if (ty === "F" || ty === "Ft") level = "F";
+      else if (ty === "E") level = "E";
+      else if (ty === "Df") level = "Df";
+      else if (ty === "I") level = "I";
+      else if (ty === "D" || ty === "Db") level = "D";
+      else level = "I";
+
+      const proc = m[4].trim();
+      const pid = m[5];
+      let rest = m[7] || "";
+      let subsys = "";
+      const subM = /^\[([^\]]+)\]\s*(.*)$/.exec(rest);
+      if (subM) {
+        subsys = subM[1];
+        rest = subM[2];
+      } else {
+        const fwM = /^\(([^)]+)\)\s*(.*)$/.exec(rest);
+        if (fwM) {
+          subsys = fwM[1];
+          rest = fwM[2];
+        }
+      }
+
+      parsed.push({
+        structured: true,
+        date: m[1],
+        time: m[2],
+        level,
+        proc,
+        subsys,
+        pid,
+        msg: rest,
+        raw: line,
+        isNoise: IOS_NOISE_PROC_RE.test(proc),
+      });
+    } else if (parsed.length > 0 && (/^\s+/.test(line) || line.startsWith("\t"))) {
+      parsed[parsed.length - 1].msg += "\n" + line.trimEnd();
+      parsed[parsed.length - 1].raw += "\n" + line;
+    } else {
+      parsed.push({ structured: false, level: "Df", proc: "", subsys: "", pid: "", time: "", msg: line, raw: line, isNoise: false });
+    }
+  }
+  return parsed;
+}
+
+function appendLogHighlighted(parentEl, text, needle) {
+  if (!needle) {
+    parentEl.textContent = text;
+    return;
+  }
+  const lower = text.toLowerCase();
+  const q = needle.toLowerCase();
+  let start = 0;
+  let idx;
+  while ((idx = lower.indexOf(q, start)) !== -1) {
+    if (idx > start) parentEl.appendChild(document.createTextNode(text.slice(start, idx)));
+    const mark = document.createElement("mark");
+    mark.textContent = text.slice(idx, idx + q.length);
+    parentEl.appendChild(mark);
+    start = idx + q.length;
+  }
+  if (start < text.length) parentEl.appendChild(document.createTextNode(text.slice(start)));
+}
+
+function syncIosLogLevelPills() {
+  els.logLevelPills.querySelectorAll(".lvl-chip").forEach((chip) => {
+    chip.classList.toggle("active", chip.dataset.lvl === iosLogState.quickLevel);
+  });
+}
+
+function renderIosLogList({ stickBottom = true } = {}) {
+  const query = els.logFilter.value.trim().toLowerCase();
+  els.btnLogFilterClear.classList.toggle("hidden", !query);
+
+  // Never hide logs when filtering by a specific app
+  const applyNoiseFilter = iosLogState.hideNoise && !iosLogState.selectedApp;
+
+  let hiddenNoiseCount = 0;
+  const baseEntries = [];
+  for (const e of iosLogState.entries) {
+    if (applyNoiseFilter && e.isNoise) {
+      hiddenNoiseCount++;
+      continue;
+    }
+    if (query) {
+      const hay = `${e.proc} ${e.subsys} ${e.pid} ${e.msg}`.toLowerCase();
+      if (!hay.includes(query)) continue;
+    }
+    baseEntries.push(e);
+  }
+
+  const counts = { E: 0, Df: 0, I: 0, D: 0 };
+  if (iosLogState.fetchedExact && iosLogState.serverLevelCounts && !query) {
+    counts.E = iosLogState.serverLevelCounts.E || 0;
+    counts.Df = iosLogState.serverLevelCounts.Df || 0;
+    counts.I = iosLogState.serverLevelCounts.I || 0;
+    counts.D = iosLogState.serverLevelCounts.D || 0;
+  } else {
+    for (const e of baseEntries) {
+      if (e.level === "E" || e.level === "F") counts.E++;
+      else if (e.level === "Df") counts.Df++;
+      else if (e.level === "I") counts.I++;
+      else if (e.level === "D") counts.D++;
+    }
+  }
+  els.logLevelPills.querySelectorAll(".lvl-chip").forEach((chip) => {
+    const lvl = chip.dataset.lvl;
+    const cntEl = chip.querySelector(".cnt");
+    if (cntEl && counts[lvl] !== undefined) cntEl.textContent = String(counts[lvl]);
+  });
+
+  els.btnLogNoise.classList.toggle("active", iosLogState.hideNoise);
+  els.logNoiseLabel.textContent =
+    applyNoiseFilter && hiddenNoiseCount > 0
+      ? `Clean · ${hiddenNoiseCount} hidden`
+      : iosLogState.hideNoise
+      ? "Clean"
+      : "Raw All";
+
+  const visible =
+    iosLogState.quickLevel === "ALL"
+      ? baseEntries
+      : baseEntries.filter((e) => {
+          if (iosLogState.levelMode === "F") return e.level === "F";
+          if (iosLogState.quickLevel === "E") return e.level === "E" || e.level === "F";
+          return e.level === iosLogState.quickLevel;
+        });
+
+  iosLogState.visibleEntries = visible;
+  els.logCountBadge.textContent = String(visible.length);
+  els.logOutput.classList.toggle("wrap", iosLogState.wrap);
+
+  if (!visible.length) {
+    let hint = "No matching simulator logs in this window.";
+    if (iosLogState.selectedApp) {
+      hint = "No logs from this app in the selected window — interact with the app or widen the window (1m / 5m).";
+    } else if (applyNoiseFilter && hiddenNoiseCount > 0) {
+      hint = `No app logs matched (${hiddenNoiseCount} system daemon lines hidden — click Clean to show raw).`;
+    }
+    els.logOutput.innerHTML = `<div class="log-empty">${hint}</div>`;
+    return;
+  }
+
+  const frag = document.createDocumentFragment();
+  for (const e of visible) {
+    if (!e.structured) {
+      const rawDiv = document.createElement("div");
+      rawDiv.className = "log-raw-row";
+      appendLogHighlighted(rawDiv, e.msg, query);
+      frag.appendChild(rawDiv);
+      continue;
+    }
+    const row = document.createElement("div");
+    row.className = `log-row lvl-${e.level}`;
+    row.title = "Click to copy log entry";
+
+    const head = document.createElement("div");
+    head.className = "log-row-head";
+
+    const badge = document.createElement("span");
+    badge.className = `log-badge lvl-${e.level}`;
+    badge.textContent = e.level;
+
+    const proc = document.createElement("span");
+    proc.className = "log-tag";
+    appendLogHighlighted(proc, e.proc, query);
+
+    head.append(badge, proc);
+    if (e.subsys) {
+      const sub = document.createElement("span");
+      sub.className = "log-subsys";
+      appendLogHighlighted(sub, e.subsys, query);
+      head.append(sub);
+    }
+
+    const pid = document.createElement("span");
+    pid.className = "log-pid";
+    pid.textContent = `#${e.pid}`;
+
+    const time = document.createElement("span");
+    time.className = "log-time";
+    time.textContent = e.time;
+
+    head.append(pid, time);
+
+    const msg = document.createElement("div");
+    msg.className = "log-msg";
+    appendLogHighlighted(msg, e.msg, query);
+
+    row.append(head, msg);
+    row.addEventListener("click", () => {
+      if (window.getSelection?.().toString()) return;
+      copyTextToClipboard(e.raw);
+      showToast("Copied log line", 1400);
+    });
+    frag.appendChild(row);
+  }
+
+  els.logOutput.innerHTML = "";
+  els.logOutput.appendChild(frag);
+  if (stickBottom) {
+    els.logOutput.scrollTop = els.logOutput.scrollHeight;
+  }
+}
+
+function setIosLogAutoLive(on) {
+  iosLogState.autoLive = Boolean(on);
+  els.btnLogAuto.classList.toggle("active", iosLogState.autoLive);
+  if (iosLogState.autoTimer) {
+    clearInterval(iosLogState.autoTimer);
+    iosLogState.autoTimer = null;
+  }
+  if (iosLogState.autoLive) {
+    iosLogState.autoTimer = setInterval(() => {
+      if (!els.logsDrawer.classList.contains("hidden") && !iosLogState.loading) {
+        pullIosLogs({ silent: true });
+      }
+    }, 2500);
+  }
+}
+
+async function pullIosLogs({ silent = false } = {}) {
+  if (!state.activeDevice || state.activeDevice.state !== "Booted" || iosLogState.loading) return;
+  iosLogState.loading = true;
+  if (!silent && iosLogState.entries.length === 0) {
+    els.logOutput.innerHTML = `<div class="log-empty">Loading simulator logs…</div>`;
+  }
+  const { level, exactLevel } = resolveIosLogLevelQuery(iosLogState.levelMode);
+  try {
+    const payload = {
+      udid: state.activeDevice.udid,
+      level,
+      exactLevel,
+      maxLines: 260,
+    };
+    if (iosLogState.clearedStartTime) {
+      payload.startTime = iosLogState.clearedStartTime;
+    } else {
+      payload.lastSeconds = iosLogState.lastSeconds;
+    }
+    if (iosLogState.selectedApp) {
+      const appInfo = iosLogState.logApps.find((a) => a.bundleId === iosLogState.selectedApp);
+      if (appInfo?.executable) payload.processName = appInfo.executable;
+      payload.bundleId = iosLogState.selectedApp;
+    }
+    const res = await callServer("app_logs", payload);
+    iosLogState.entries = parseIosLogEntries(res?.logs || "");
+    iosLogState.fetchedExact = exactLevel;
+    iosLogState.fetchedMinLevel = level;
+    iosLogState.serverLevelCounts = res?.levelCounts || null;
+    renderIosLogList({ stickBottom: true });
+  } catch (e) {
+    els.logOutput.innerHTML = `<div class="log-empty">Error: ${e?.message || e}</div>`;
+  } finally {
+    iosLogState.loading = false;
+  }
+}
+
+function setLogsDrawerOpen(open) {
+  if (open && deviceMenuState.open) setDeviceMenuOpen(false);
+  if (open && !els.appsDrawer.classList.contains("hidden")) setAppsDrawerOpen(false);
+  closeAgySelect();
+  els.logsDrawer.classList.toggle("hidden", !open);
+  els.btnLogs.classList.toggle("active", open);
+  if (open) {
+    refreshIosLogApps({ silent: true });
+    pullIosLogs();
+  } else if (iosLogState.autoLive) {
+    setIosLogAutoLive(false);
+  }
+}
+
+els.btnLogs.addEventListener("click", () => {
+  const opening = els.logsDrawer.classList.contains("hidden");
+  setLogsDrawerOpen(opening);
+});
+els.btnCloseLogs.addEventListener("click", () => setLogsDrawerOpen(false));
+els.btnLogRefresh.addEventListener("click", () => pullIosLogs());
+els.btnLogAppsRefresh.addEventListener("click", () => refreshIosLogApps({ silent: false }));
+els.logFilter.addEventListener("input", () => renderIosLogList({ stickBottom: false }));
+els.logFilter.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") pullIosLogs();
+  if (e.key === "Escape") {
+    els.logFilter.value = "";
+    renderIosLogList({ stickBottom: false });
+  }
+});
+els.btnLogFilterClear.addEventListener("click", () => {
+  els.logFilter.value = "";
+  renderIosLogList({ stickBottom: false });
+  els.logFilter.focus();
+});
+
+const IOS_LEVEL_DEPTH = { error: 0, fault: 0, default: 1, info: 2, debug: 3 };
+const IOS_CHIP_TO_DEPTH = { E: 0, Df: 1, I: 2, D: 3 };
+els.logLevelPills.querySelectorAll(".lvl-chip").forEach((chip) => {
+  chip.addEventListener("click", () => {
+    const targetLvl = chip.dataset.lvl;
+    iosLogState.quickLevel = targetLvl;
+    syncIosLogLevelPills();
+
+    if (targetLvl === "ALL") {
+      const nextMode = ["F", "E", "Df", "I", "D"].includes(iosLogState.levelMode)
+        ? (iosLogState.levelMode === "D" ? "ALL" : iosLogState.levelMode === "I" ? "I+" : "Df+")
+        : iosLogState.levelMode;
+      iosLogState.levelMode = nextMode;
+      iosLogSelects.level.setValue(nextMode);
+      if (iosLogState.fetchedExact) pullIosLogs();
+      else renderIosLogList({ stickBottom: true });
+      return;
+    }
+
+    iosLogState.levelMode = targetLvl;
+    iosLogSelects.level.setValue(targetLvl);
+    const needRefetch =
+      iosLogState.fetchedExact ||
+      (IOS_CHIP_TO_DEPTH[targetLvl] ?? 1) > (IOS_LEVEL_DEPTH[iosLogState.fetchedMinLevel] ?? 1);
+    if (needRefetch) {
+      pullIosLogs();
+    } else {
+      renderIosLogList({ stickBottom: true });
+    }
+  });
+});
+
+els.btnLogNoise.addEventListener("click", () => {
+  iosLogState.hideNoise = !iosLogState.hideNoise;
+  renderIosLogList({ stickBottom: true });
+});
+els.btnLogAuto.addEventListener("click", () => setIosLogAutoLive(!iosLogState.autoLive));
+els.btnLogWrap.addEventListener("click", () => {
+  iosLogState.wrap = !iosLogState.wrap;
+  els.btnLogWrap.classList.toggle("active", iosLogState.wrap);
+  els.logOutput.classList.toggle("wrap", iosLogState.wrap);
+});
+els.btnLogExpand.addEventListener("click", () => {
+  iosLogState.expanded = !iosLogState.expanded;
+  els.btnLogExpand.classList.toggle("active", iosLogState.expanded);
+  els.logsDrawer.classList.toggle("expanded", iosLogState.expanded);
+});
+els.btnLogCopy.addEventListener("click", () => {
+  const txt = iosLogState.visibleEntries.map((e) => e.raw).join("\n");
+  if (!txt) return;
+  copyTextToClipboard(txt);
+  showToast(`Copied ${iosLogState.visibleEntries.length} log entries`);
+});
+els.btnLogClear.addEventListener("click", () => {
+  iosLogState.clearedStartTime = formatLocalLogTimestamp(new Date());
+  iosLogState.entries = [];
+  iosLogState.serverLevelCounts = null;
+  renderIosLogList({ stickBottom: false });
+  showToast("Cleared — showing new logs from now");
+});
+els.btnLogAttach.addEventListener("click", async () => {
+  const txt = iosLogState.visibleEntries.map((e) => e.raw).join("\n").trim();
+  if (!txt) return;
+  const canCtx = Boolean(state.capabilities?.updateModelContext);
+  if (!canCtx) {
+    copyTextToClipboard(txt.slice(-8000));
+    showToast("Copied logs — open iOS Simulator in chat side pane to attach directly", 2600);
+    return;
+  }
+  const appInfo = iosLogState.logApps.find((a) => a.bundleId === iosLogState.selectedApp);
+  const scope = appInfo ? ` · ${appInfo.name}` : "";
+  await app.updateModelContext({
+    content: [
+      {
+        type: "text",
+        text: `iOS Simulator Logs (${state.activeDevice?.name || "Simulator"}${scope}, ${iosLogState.visibleEntries.length} entries):\n\`\`\`\n${txt.slice(-8000)}\n\`\`\``,
+        _meta: { "com.google.antigravity/ui": { label: "iOS Simulator Logs" } },
+      },
+    ],
+  });
+  showToast(`Attached ${iosLogState.visibleEntries.length} log entries to chat`);
 });
 
 els.reloadAppsBtn.addEventListener("click", () => refreshState(state.activeDevice?.udid));

@@ -1331,6 +1331,7 @@ html, body {
 /* AGY Minimal Custom Select */
 .agy-select { position: relative; width: 100%; }
 .agy-select.compact { width: auto; min-width: 96px; flex-shrink: 0; }
+.agy-select.grow { flex: 1; min-width: 0; }
 
 .agy-select-btn {
   width: 100%;
@@ -1392,7 +1393,7 @@ html, body {
   position: fixed;
   z-index: 95;
   min-width: 120px;
-  max-height: 240px;
+  max-height: 290px;
   overflow-y: auto;
   padding: 4px;
   border-radius: 10px;
@@ -1403,6 +1404,50 @@ html, body {
   flex-direction: column;
   gap: 2px;
   animation: popIn 110ms var(--ease-out);
+}
+
+.agy-select-search-wrap {
+  position: sticky;
+  top: -4px;
+  z-index: 2;
+  padding: 2px 0 4px;
+  background: var(--bg-2);
+  border-bottom: 1px solid var(--border-2);
+  margin-bottom: 2px;
+}
+
+.agy-select-search {
+  width: 100%;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border-1);
+  background: var(--bg-1);
+  color: var(--text-1);
+  font-family: var(--font);
+  font-size: 11px;
+  outline: none;
+}
+
+.agy-select-search:focus {
+  border-color: color-mix(in srgb, var(--accent) 65%, var(--border-1));
+}
+
+.agy-select-group {
+  padding: 5px 8px 2px;
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-3);
+  user-select: none;
+}
+
+.agy-select-empty {
+  padding: 10px 8px;
+  text-align: center;
+  font-size: 11px;
+  color: var(--text-3);
 }
 
 .agy-select-opt {
@@ -1442,6 +1487,13 @@ html, body {
   align-items: center;
   gap: 7px;
   min-width: 0;
+  overflow: hidden;
+}
+
+.agy-opt-left > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .agy-opt-right {
@@ -1449,12 +1501,16 @@ html, body {
   align-items: center;
   gap: 5px;
   flex-shrink: 0;
+  max-width: 52%;
 }
 
 .agy-opt-hint {
   font-family: var(--font-mono);
   font-size: 10px;
   color: var(--text-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .agy-opt-check {
@@ -1966,11 +2022,44 @@ html, body {
 /* ============================================================================
    Logcat Viewer — Structured AGY Minimal Feed
    ============================================================================ */
+.log-app-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px 0;
+  flex-shrink: 0;
+}
+
+.log-app-status {
+  margin: 6px 10px 0;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--bg-1);
+  border: 1px solid var(--border-2);
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-shrink: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.log-app-status.warn {
+  border-color: rgba(245, 158, 11, 0.35);
+  background: rgba(245, 158, 11, 0.08);
+  color: #fbbf24;
+}
+
 .log-toolbar {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 8px 10px 6px;
+  padding: 6px 10px 6px;
   flex-shrink: 0;
 }
 
@@ -2020,6 +2109,7 @@ html, body {
 .lvl-chip.lvl-W.active { background: rgba(245, 158, 11, 0.16); border-color: rgba(245, 158, 11, 0.35); color: #fbbf24; }
 .lvl-chip.lvl-I.active { background: rgba(34, 197, 94, 0.14); border-color: rgba(34, 197, 94, 0.32); color: #4ade80; }
 .lvl-chip.lvl-D.active { background: rgba(59, 130, 246, 0.16); border-color: rgba(59, 130, 246, 0.35); color: #60a5fa; }
+.lvl-chip.lvl-V.active { background: var(--bg-3); border-color: var(--border-1); color: var(--text-1); }
 
 .noise-toggle {
   height: 21px;

@@ -14,7 +14,7 @@ Live interactive **Android Emulator** & physical USB device side pane for Google
 - **Extended Controls Drawer**:
   - **GPS Location**: Built-in Quick Presets + persistent **Custom Saved Locations** (`data/gps-presets.json`) + manual lat/lng/altitude.
   - **Battery, Cellular/Network, Phone Call & SMS, Fingerprint Touch, AVD Snapshots, Developer Toggles** (Layout Bounds, Demo Mode, Animation Scale).
-- **Structured Logcat Viewer**: Priority dropdown & pill counters (`All / E / W / I / D`), automatic emulator noise suppressor (`Clean` mode), live search, clear, and one-click **Attach to Chat**.
+- **Structured Logcat Viewer**: Searchable **App Filter** (All apps, auto-detected `Foreground app`, running & installed user apps via PID filtering), unified minimum & exact priority filtering (`Info+`, `Debug+`, `Warn+`, `All`, plus exact `Error`, `Warn`, `Info`, `Debug`, `Verbose` synced with pill counters), automatic HAL/device noise suppressor (`Clean` mode), `Live` auto-refresh, search, clear, and one-click **Attach to Chat**.
 - **UI Layout Inspector**: Hover bounding-box overlay with **Attach Component to Chat** (cropped PNG + Android view hierarchy metadata).
 - **13 Agent-Callable MCP Tools**:
   - `open_emulator`, `list_emulators`, `boot_emulator`, `shutdown_emulator`

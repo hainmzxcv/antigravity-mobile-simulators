@@ -568,8 +568,17 @@
         </div>
       </div>
 
+      <div class="log-app-bar">
+        <div id="logAppSelect" class="agy-select grow" data-value=""></div>
+        <button id="btnLogAppsRefresh" type="button" class="mini-icon-btn" data-tip="Refresh running &amp; installed apps" aria-label="Refresh apps">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13 8a5 5 0 1 1-1.4-3.5L13 6"/><path d="M13 3.2V6h-2.8"/></svg>
+        </button>
+      </div>
+
+      <div id="logAppStatus" class="log-app-status hidden"></div>
+
       <div class="log-toolbar">
-        <div id="logLevelSelect" class="agy-select compact" data-value="I"></div>
+        <div id="logLevelSelect" class="agy-select compact" data-value="I+"></div>
         <div class="agy-input-wrap grow">
           <svg class="input-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="7.2" cy="7.2" r="4.4"/><path d="M10.5 10.5L13.5 13.5"/></svg>
           <input id="logFilter" class="agy-bare-input" type="text" placeholder="Filter tag, PID, or message…" autocomplete="off" spellcheck="false" />
@@ -585,8 +594,9 @@
           <button type="button" class="lvl-chip lvl-W" data-lvl="W">W <span class="cnt">0</span></button>
           <button type="button" class="lvl-chip lvl-I" data-lvl="I">I <span class="cnt">0</span></button>
           <button type="button" class="lvl-chip lvl-D" data-lvl="D">D <span class="cnt">0</span></button>
+          <button type="button" class="lvl-chip lvl-V" data-lvl="V">V <span class="cnt">0</span></button>
         </div>
-        <button id="btnLogNoise" type="button" class="noise-toggle active" data-tip="Hide noisy emulator HAL logs (mapper.ranchu, gralloc, hwc)">
+        <button id="btnLogNoise" type="button" class="noise-toggle active" data-tip="Hide noisy HAL/system logs (ranchu, gralloc, sensor, adbd)">
           <span class="noise-dot"></span>
           <span id="logNoiseLabel">Clean</span>
         </button>

@@ -13,6 +13,7 @@ Control and view macOS iOS Simulators directly inside Google Antigravity — wit
   - **Resizable AGY Minimal Action Rail** (compact icons ↔ expanded labels + shortcuts): Home, Lock/Wake, Rotate, Dark/Light appearance, Volume Up/Down, Ring/Silent, Clean `9:41` Status Bar, Full-res PNG Snapshot.
   - **Live Accessibility UI Inspector**: Hover to inspect `AXLabel`, `AXUniqueId`, `AXValue`, and logical point bounds, and click **Attach to Chat** to send the cropped component + metadata directly into your Antigravity prompt.
   - **Apps & Deep Links Drawer**: Launch/terminate installed user apps and open `https://` or custom URL schemes in one click.
+  - **Live Simulator Logs Drawer**: AGY Minimal unified log viewer with searchable App/Process filter, `15s`–`5m` lookback selector, exact & minimum level filters (`Default+`, `Info+`, `All`, `Error`, `Fault`, `Default`, `Info`, `Debug`), `Live` auto-refresh, system daemon `Clean` filter, timestamp `Clear`, and one-click **Attach to Chat**.
 - **13 Agent-Callable MCP Tools**:
   - `open_simulator`, `list_simulators`, `boot_simulator`, `shutdown_simulator`
   - `screenshot`, `describe_ui` (`compact`, `full`, `point`, `agent` modes)

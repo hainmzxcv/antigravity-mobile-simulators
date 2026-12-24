@@ -43,7 +43,7 @@ Switch less. Ship mobile apps faster. **Antigravity Mobile Simulators** brings b
 | **Resizable Action Rail** | Compact icon bar ↔ expandable labeled toolbar with keyboard shortcuts | Compact icon bar ↔ expandable labeled toolbar (Android Studio Running Devices parity) |
 | **UI Inspector → Chat** | Live Accessibility overlay (`AXLabel`, `AXUniqueId`, `AXValue`, logical pt) + **Attach to Chat** | Live Android View Hierarchy overlay (`resource-id`, `content-desc`, `text`, px bounds) + **Attach to Chat** |
 | **Extended Controls** | Apps & Deep Links drawer, simulated GPS, privacy grants, clipboard, simulated APNs push | Full **Extended Controls** drawer: **GPS (Quick + Custom Presets)**, Battery, Cellular/Network, Phone/SMS, Fingerprint, Snapshots, Dev Toggles |
-| **Logs & Diagnostics** | Unified simulator logs (`read_logs` with process/predicate filter) | Interactive **Logcat Viewer** (level filter, noise suppressor, search, one-click attach to chat) + `read_logs` MCP tool |
+| **Logs & Diagnostics** | Interactive **iOS Logs Viewer** (app/process filter, `15s`–`5m` window, exact/min level filter, `Live` mode, daemon `Clean`, `Clear`, Attach to Chat) + `read_logs` | Interactive **Logcat Viewer** (app & `Foreground app` filter, exact/min level filter, `Live` mode, HAL `Clean`, search, Attach to Chat) + `read_logs` |
 | **Headless / Embedded Boot** | Works even with `Simulator.app` closed or minimized | **Boot Embedded** (`-no-window`), Cold Boot, Windowed Boot, Wipe Data, Stop AVD |
 | **Multi-Pane Sync** | Seamless Side Pane & Global Sidebar state updates | Real-time WebSocket Event Sync Bus across Side Pane & Global Sidebar |
 
@@ -66,20 +66,26 @@ Switch less. Ship mobile apps faster. **Antigravity Mobile Simulators** brings b
   </tr>
 </table>
 
-### Android Extended Controls & Structured Logcat Viewer
+### Live Log Viewers & Android Extended Controls
 
 <table>
   <tr>
     <td width="50%">
-      <img src="./assets/android-extended-controls.png" alt="Android Extended Controls Drawer — GPS Quick Presets and Custom Locations" />
-      <p align="center"><sub><b>Extended Controls</b> — GPS Quick & Custom Saved Presets, Battery, Network, Phone/SMS, Fingerprint, Snapshots & Dev Toggles.</sub></p>
+      <img src="./assets/ios-logs.png" alt="iOS Simulator Live Logs Viewer with App/Process filter and exact level badges" />
+      <p align="center"><sub><b>iOS Simulator Logs</b> — App/process filter, time window selector, exact &amp; minimum level pills (E/Df/I/D), system daemon Clean filter, Live refresh &amp; Attach to Chat.</sub></p>
     </td>
     <td width="50%">
-      <img src="./assets/android-logcat.png" alt="Android Logcat Viewer with level filter and noise suppression" />
-      <p align="center"><sub><b>Structured Logcat</b> — Level pills (E/W/I/D), automatic emulator noise filtering, search, and one-click Attach to Chat.</sub></p>
+      <img src="./assets/android-logcat.png" alt="Android Logcat Viewer with App filter, exact level pills and noise suppression" />
+      <p align="center"><sub><b>Android Logcat</b> — App &amp; Foreground app PID filter, exact &amp; minimum level filters (E/W/I/D/V), automatic HAL/device noise Clean mode &amp; Attach to Chat.</sub></p>
     </td>
   </tr>
 </table>
+
+<p align="center">
+  <img src="./assets/android-extended-controls.png" alt="Android Extended Controls Drawer — GPS Quick Presets and Custom Locations" width="52%" />
+  <br />
+  <sub><b>Android Extended Controls</b> — GPS Quick &amp; Custom Saved Presets, Battery, Network, Phone/SMS, Fingerprint, Snapshots &amp; Dev Toggles.</sub>
+</p>
 
 ---
 

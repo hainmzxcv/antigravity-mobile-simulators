@@ -158,6 +158,9 @@ const els = {
   btnLogCopy: $("btnLogCopy"),
   btnLogAttach: $("btnLogAttach"),
   btnLogClear: $("btnLogClear"),
+  logAppSelect: $("logAppSelect"),
+  btnLogAppsRefresh: $("btnLogAppsRefresh"),
+  logAppStatus: $("logAppStatus"),
   logLevelSelect: $("logLevelSelect"),
   logFilter: $("logFilter"),
   btnLogFilterClear: $("btnLogFilterClear"),
@@ -189,7 +192,8 @@ const BUILTIN_GPS_PRESETS = [
   { id: "newyork", name: "New York", lat: 40.7128, lng: -74.0060, altitude: 10 },
 ];
 
-const HAL_NOISE_TAG_RE = /^(mapper\.ranchu|gralloc4|android\.hardware\.graphics|hwc|RanchuHwc|EGL_emulation|goldfish|VirtGpu|EmulatedCamera|audio_hw_generic|libEGL|RenderInspector)/i;
+const HAL_NOISE_TAG_RE = /^(mapper\.ranchu|gralloc4|qdgralloc|gralloc|android\.hardware\.graphics|hwc|hwcomposer|RanchuHwc|EGL_emulation|goldfish|VirtGpu|EmulatedCamera|audio_hw_generic|libEGL|RenderInspector|libsensor-displayalgo)/i;
+const ADBD_SELF_NOISE_RE = /^adbd service requested 'shell,v2/i;
 
 const state = {
   devices: [],
@@ -220,7 +224,18 @@ const state = {
 const logState = {
   entries: [],
   visibleEntries: [],
-  quickLevel: "ALL",
+  levelMode: "I+", // "ALL" | "D+" | "I+" | "W+" | "V" | "D" | "I" | "W" | "E"
+  quickLevel: "ALL", // "ALL" | "E" | "W" | "I" | "D" | "V"
+  serverLevelCounts: null,
+  fetchedExact: false,
+  fetchedMinLevel: "I",
+  appPackage: "", // "" (all) | "__foreground__" | "com.example.pkg"
+  resolvedPackage: null,
+  resolvedPids: [],
+  appNotRunning: false,
+  appNote: null,
+  logApps: [],
+  foregroundPackage: null,
   hideNoise: true,
   wrap: true,
   expanded: false,
@@ -1709,6 +1724,7 @@ function setActiveDrawer(name) {
   if (state.activeDrawer === "apps") renderAppsList();
   if (state.activeDrawer === "extended") renderExtendedUI();
   if (state.activeDrawer === "logcat") {
+    refreshLogApps({ silent: true });
     pullLogcat();
   } else if (logState.autoLive) {
     setLogAutoLive(false);
@@ -1731,12 +1747,13 @@ function closeAgySelect() {
   selectFocusedIdx = -1;
 }
 
-function positionAgySelectMenu(triggerEl) {
+function positionAgySelectMenu(triggerEl, customMaxW) {
   const rect = triggerEl.getBoundingClientRect();
   const menu = els.agySelectMenu;
-  const minW = Math.max(rect.width, 132);
+  const maxAllowed = Math.min(customMaxW || 280, window.innerWidth - 16);
+  const minW = Math.min(maxAllowed, Math.max(rect.width, 148));
   menu.style.minWidth = `${Math.round(minW)}px`;
-  menu.style.maxWidth = `${Math.min(260, window.innerWidth - 16)}px`;
+  menu.style.maxWidth = `${Math.round(maxAllowed)}px`;
   menu.style.left = `${Math.round(clamp(rect.left, 8, window.innerWidth - minW - 8))}px`;
 
   // Measure height after un-hiding
@@ -1750,12 +1767,15 @@ function positionAgySelectMenu(triggerEl) {
   menu.style.top = `${Math.round(top)}px`;
 }
 
-function createAgySelect({ mountEl, options, value, onChange }) {
+function createAgySelect({ mountEl, options, value, onChange, searchable = false, searchPlaceholder = "Search…", menuMaxWidth = 280 }) {
   const ctrl = {
     mountEl,
     options,
-    value: value ?? options[0]?.value ?? "",
+    value: value ?? options.find((o) => !o.group)?.value ?? "",
     onChange,
+    searchable,
+    searchPlaceholder,
+    menuMaxWidth,
     btn: null,
     valEl: null,
   };
@@ -1777,7 +1797,8 @@ function createAgySelect({ mountEl, options, value, onChange }) {
   mountEl.appendChild(btn);
 
   const renderTrigger = () => {
-    const opt = ctrl.options.find((o) => String(o.value) === String(ctrl.value)) || ctrl.options[0];
+    const selectable = ctrl.options.filter((o) => !o.group);
+    const opt = selectable.find((o) => String(o.value) === String(ctrl.value)) || selectable[0];
     if (!opt) return;
     ctrl.valEl.innerHTML = "";
     if (opt.dot) {
@@ -1804,65 +1825,131 @@ function createAgySelect({ mountEl, options, value, onChange }) {
 
     const menu = els.agySelectMenu;
     menu.innerHTML = "";
-    selectFocusedIdx = Math.max(0, ctrl.options.findIndex((o) => String(o.value) === String(ctrl.value)));
 
-    ctrl.options.forEach((opt, idx) => {
-      const item = document.createElement("button");
-      item.type = "button";
-      item.className = "agy-select-opt";
-      item.setAttribute("role", "option");
-      const isSelected = String(opt.value) === String(ctrl.value);
-      item.classList.toggle("selected", isSelected);
-      item.setAttribute("aria-selected", String(isSelected));
+    let searchInput = null;
+    if (ctrl.searchable) {
+      const wrap = document.createElement("div");
+      wrap.className = "agy-select-search-wrap";
+      searchInput = document.createElement("input");
+      searchInput.type = "text";
+      searchInput.className = "agy-select-search";
+      searchInput.placeholder = ctrl.searchPlaceholder;
+      searchInput.autocomplete = "off";
+      searchInput.spellcheck = false;
+      wrap.appendChild(searchInput);
+      menu.appendChild(wrap);
+    }
 
-      const left = document.createElement("span");
-      left.className = "agy-opt-left";
-      if (opt.dot) {
-        const dot = document.createElement("span");
-        dot.className = "agy-select-dot";
-        dot.style.background = opt.dot;
-        left.appendChild(dot);
-      }
-      const txt = document.createElement("span");
-      txt.textContent = opt.label;
-      left.appendChild(txt);
-      item.appendChild(left);
+    const listContainer = document.createElement("div");
+    listContainer.style.display = "flex";
+    listContainer.style.flexDirection = "column";
+    listContainer.style.gap = "2px";
+    menu.appendChild(listContainer);
 
-      const right = document.createElement("span");
-      right.className = "agy-opt-right";
-      if (opt.hint) {
-        const hint = document.createElement("span");
-        hint.className = "agy-opt-hint";
-        hint.textContent = opt.hint;
-        right.appendChild(hint);
-      }
-      if (isSelected) {
-        right.insertAdjacentHTML(
-          "beforeend",
-          `<svg class="agy-opt-check" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-6.5"/></svg>`
-        );
-      }
-      item.appendChild(right);
+    const renderOptions = (filterText = "") => {
+      listContainer.innerHTML = "";
+      const q = filterText.trim().toLowerCase();
+      let renderedSelectable = 0;
+      let pendingGroup = null;
 
-      item.addEventListener("pointerenter", () => {
-        selectFocusedIdx = idx;
-        menu.querySelectorAll(".agy-select-opt").forEach((el, i) => el.classList.toggle("focused", i === idx));
-      });
-      item.addEventListener("click", (e) => {
-        e.stopPropagation();
-        const prev = ctrl.value;
-        ctrl.value = opt.value;
-        renderTrigger();
-        closeAgySelect();
-        if (String(prev) !== String(opt.value) && ctrl.onChange) {
-          ctrl.onChange(opt.value, opt);
+      ctrl.options.forEach((opt) => {
+        if (opt.group) {
+          pendingGroup = opt.group;
+          return;
         }
+        if (q) {
+          const hay = `${opt.label || ""} ${opt.hint || ""} ${opt.value || ""}`.toLowerCase();
+          if (!hay.includes(q)) return;
+        }
+        if (pendingGroup) {
+          const grp = document.createElement("div");
+          grp.className = "agy-select-group";
+          grp.textContent = pendingGroup;
+          listContainer.appendChild(grp);
+          pendingGroup = null;
+        }
+
+        const itemIdx = renderedSelectable++;
+        const item = document.createElement("button");
+        item.type = "button";
+        item.className = "agy-select-opt";
+        item.setAttribute("role", "option");
+        const isSelected = String(opt.value) === String(ctrl.value);
+        item.classList.toggle("selected", isSelected);
+        item.setAttribute("aria-selected", String(isSelected));
+
+        const left = document.createElement("span");
+        left.className = "agy-opt-left";
+        if (opt.dot) {
+          const dot = document.createElement("span");
+          dot.className = "agy-select-dot";
+          dot.style.background = opt.dot;
+          left.appendChild(dot);
+        }
+        const txt = document.createElement("span");
+        txt.textContent = opt.label;
+        left.appendChild(txt);
+        item.appendChild(left);
+
+        const right = document.createElement("span");
+        right.className = "agy-opt-right";
+        if (opt.hint) {
+          const hint = document.createElement("span");
+          hint.className = "agy-opt-hint";
+          hint.textContent = opt.hint;
+          right.appendChild(hint);
+        }
+        if (isSelected) {
+          right.insertAdjacentHTML(
+            "beforeend",
+            `<svg class="agy-opt-check" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-6.5"/></svg>`
+          );
+        }
+        item.appendChild(right);
+
+        item.addEventListener("pointerenter", () => {
+          selectFocusedIdx = itemIdx;
+          listContainer.querySelectorAll(".agy-select-opt").forEach((el, i) => el.classList.toggle("focused", i === itemIdx));
+        });
+        item.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const prev = ctrl.value;
+          ctrl.value = opt.value;
+          renderTrigger();
+          closeAgySelect();
+          if (String(prev) !== String(opt.value) && ctrl.onChange) {
+            ctrl.onChange(opt.value, opt);
+          }
+        });
+        listContainer.appendChild(item);
       });
-      menu.appendChild(item);
-    });
+
+      if (renderedSelectable === 0) {
+        const empty = document.createElement("div");
+        empty.className = "agy-select-empty";
+        empty.textContent = "No matches";
+        listContainer.appendChild(empty);
+        selectFocusedIdx = -1;
+      } else {
+        const selIdx = Array.from(listContainer.querySelectorAll(".agy-select-opt")).findIndex((el) => el.classList.contains("selected"));
+        selectFocusedIdx = selIdx >= 0 ? selIdx : 0;
+      }
+    };
+
+    renderOptions("");
+    if (searchInput) {
+      searchInput.addEventListener("input", () => {
+        renderOptions(searchInput.value);
+        positionAgySelectMenu(btn, ctrl.menuMaxWidth);
+      });
+      searchInput.addEventListener("click", (e) => e.stopPropagation());
+    }
 
     menu.classList.remove("hidden");
-    positionAgySelectMenu(btn);
+    positionAgySelectMenu(btn, ctrl.menuMaxWidth);
+    if (searchInput) {
+      setTimeout(() => searchInput.focus(), 10);
+    }
   };
 
   btn.addEventListener("click", (e) => {
@@ -1884,9 +1971,18 @@ function createAgySelect({ mountEl, options, value, onChange }) {
   return {
     getValue: () => ctrl.value,
     setValue: (v) => {
-      const match = ctrl.options.find((o) => String(o.value) === String(v));
+      const match = ctrl.options.find((o) => !o.group && String(o.value) === String(v));
       if (!match) return;
       ctrl.value = match.value;
+      renderTrigger();
+    },
+    setOptions: (nextOptions, nextValue) => {
+      ctrl.options = nextOptions;
+      if (nextValue !== undefined) {
+        ctrl.value = nextValue;
+      } else if (!ctrl.options.some((o) => !o.group && String(o.value) === String(ctrl.value))) {
+        ctrl.value = ctrl.options.find((o) => !o.group)?.value ?? "";
+      }
       renderTrigger();
     },
   };
@@ -1971,18 +2067,42 @@ const selects = {
       { value: "off", label: "Off", dot: "#6c707a" },
     ],
   }),
+  logApp: createAgySelect({
+    mountEl: els.logAppSelect,
+    value: "",
+    searchable: true,
+    searchPlaceholder: "Filter app or package…",
+    menuMaxWidth: 360,
+    options: [
+      { value: "", label: "All apps (system + apps)", shortLabel: "All apps", dot: "#9a9da6" },
+      { value: "__foreground__", label: "Foreground app (auto)", shortLabel: "Foreground app", dot: "#4ade80" },
+    ],
+    onChange: (val) => {
+      logState.appPackage = val;
+      logState.entries = [];
+      pullLogcat();
+    },
+  }),
   logLevel: createAgySelect({
     mountEl: els.logLevelSelect,
-    value: "I",
+    value: "I+",
+    menuMaxWidth: 220,
     options: [
-      { value: "V", label: "Verbose", shortLabel: "Verbose", hint: "V+", dot: "#9a9da6" },
-      { value: "D", label: "Debug", shortLabel: "Debug", hint: "D+", dot: "#60a5fa" },
-      { value: "I", label: "Info", shortLabel: "Info", hint: "I+", dot: "#4ade80" },
-      { value: "W", label: "Warn", shortLabel: "Warn", hint: "W+", dot: "#fbbf24" },
-      { value: "E", label: "Error", shortLabel: "Error", hint: "E+", dot: "#f87171" },
+      { group: "Minimum level" },
+      { value: "I+", label: "Info & above", shortLabel: "Info+", hint: "I / W / E", dot: "#4ade80" },
+      { value: "D+", label: "Debug & above", shortLabel: "Debug+", hint: "D / I / W / E", dot: "#60a5fa" },
+      { value: "W+", label: "Warn & above", shortLabel: "Warn+", hint: "W / E", dot: "#fbbf24" },
+      { value: "ALL", label: "All levels", shortLabel: "All", hint: "V+", dot: "#9a9da6" },
+      { group: "Exact level" },
+      { value: "E", label: "Error only", shortLabel: "Error", hint: "E / F", dot: "#f87171" },
+      { value: "W", label: "Warn only", shortLabel: "Warn", hint: "Only W", dot: "#fbbf24" },
+      { value: "I", label: "Info only", shortLabel: "Info", hint: "Only I", dot: "#4ade80" },
+      { value: "D", label: "Debug only", shortLabel: "Debug", hint: "Only D", dot: "#60a5fa" },
+      { value: "V", label: "Verbose only", shortLabel: "Verbose", hint: "Only V", dot: "#9a9da6" },
     ],
-    onChange: () => {
-      logState.quickLevel = "ALL";
+    onChange: (mode) => {
+      logState.levelMode = mode;
+      logState.quickLevel = ["E", "W", "I", "D", "V"].includes(mode) ? mode : "ALL";
       syncLogLevelPills();
       pullLogcat();
     },
@@ -2316,6 +2436,111 @@ function renderAppsList() {
 // ============================================================================
 const LOGCAT_LINE_RE = /^(\d{2}-\d{2})\s+(\d{2}:\d{2}:\d{2}\.\d{3})\s+([VDIWEFA])\/([^(]+?)\s*\(\s*(\d+)\):\s?(.*)$/;
 
+function resolveLogLevelQuery(mode) {
+  switch (mode) {
+    case "ALL": return { level: "V", exactLevel: false };
+    case "D+":  return { level: "D", exactLevel: false };
+    case "I+":  return { level: "I", exactLevel: false };
+    case "W+":  return { level: "W", exactLevel: false };
+    case "V":   return { level: "V", exactLevel: true };
+    case "D":   return { level: "D", exactLevel: true };
+    case "I":   return { level: "I", exactLevel: true };
+    case "W":   return { level: "W", exactLevel: true };
+    case "E":   return { level: "E", exactLevel: true };
+    default:    return { level: "I", exactLevel: false };
+  }
+}
+
+function buildLogAppOptions() {
+  const fg = logState.foregroundPackage;
+  const opts = [
+    { value: "", label: "All apps (system + apps)", shortLabel: "All apps", dot: "#9a9da6" },
+    {
+      value: "__foreground__",
+      label: "Foreground app (auto)",
+      shortLabel: fg ? `Foreground · ${fg.split(".").pop()}` : "Foreground app",
+      hint: fg || "auto",
+      dot: "#4ade80",
+    },
+  ];
+
+  const running = logState.logApps.filter((a) => a.isRunning);
+  const stopped = logState.logApps.filter((a) => !a.isRunning);
+
+  if (running.length) {
+    opts.push({ group: `Running (${running.length})` });
+    for (const a of running) {
+      opts.push({
+        value: a.packageName,
+        label: a.name,
+        shortLabel: `${a.name} (${a.packageName})`,
+        hint: a.packageName,
+        dot: a.isForeground ? "#22c55e" : "#4ade80",
+      });
+    }
+  }
+  if (stopped.length) {
+    opts.push({ group: `Installed (${stopped.length})` });
+    for (const a of stopped) {
+      opts.push({
+        value: a.packageName,
+        label: a.name,
+        shortLabel: `${a.name} (${a.packageName})`,
+        hint: a.packageName,
+        dot: "#6c707a",
+      });
+    }
+  }
+  return opts;
+}
+
+async function refreshLogApps({ silent = false } = {}) {
+  if (!state.activeDevice?.isRunning) return;
+  try {
+    const res = await interact("list_log_apps");
+    logState.logApps = res?.apps || [];
+    logState.foregroundPackage = res?.foregroundPackage || null;
+    selects.logApp.setOptions(buildLogAppOptions(), logState.appPackage);
+    if (!silent) {
+      const runCnt = logState.logApps.filter((a) => a.isRunning).length;
+      showToast(`Found ${logState.logApps.length} apps (${runCnt} running)`, 1600);
+    }
+  } catch {
+    // Fallback to state.apps if list_log_apps fails
+    if (state.apps?.length) {
+      logState.logApps = state.apps.map((a) => ({ ...a, isRunning: false, isForeground: false, pids: [] }));
+      selects.logApp.setOptions(buildLogAppOptions(), logState.appPackage);
+    }
+  }
+}
+
+function updateLogAppStatusBar() {
+  const bar = els.logAppStatus;
+  if (!bar) return;
+  if (!logState.appPackage) {
+    bar.classList.add("hidden");
+    return;
+  }
+  bar.classList.remove("hidden", "warn");
+  if (logState.appNote) {
+    bar.classList.add("warn");
+    bar.textContent = logState.appNote;
+    return;
+  }
+  if (logState.appNotRunning && logState.resolvedPackage) {
+    bar.classList.add("warn");
+    bar.textContent = `${logState.resolvedPackage} is not running — showing recent crash/system mentions`;
+    return;
+  }
+  if (logState.resolvedPackage) {
+    const pidLabel = logState.resolvedPids.length ? `PID ${logState.resolvedPids.join(", ")}` : "active";
+    const prefix = logState.appPackage === "__foreground__" ? "Foreground: " : "App: ";
+    bar.textContent = `${prefix}${logState.resolvedPackage} · ${pidLabel}`;
+    return;
+  }
+  bar.classList.add("hidden");
+}
+
 function parseLogcatLines(rawText) {
   const lines = String(rawText || "").split(/\r?\n/).filter((l) => l.trim().length > 0);
   const parsed = [];
@@ -2325,6 +2550,8 @@ function parseLogcatLines(rawText) {
     if (m) {
       const level = m[3] === "A" ? "F" : m[3];
       const tag = m[4].trim();
+      const msg = m[6];
+      const isNoise = HAL_NOISE_TAG_RE.test(tag) || (tag === "adbd" && ADBD_SELF_NOISE_RE.test(msg));
       parsed.push({
         structured: true,
         date: m[1],
@@ -2332,9 +2559,9 @@ function parseLogcatLines(rawText) {
         level,
         tag,
         pid: m[5],
-        msg: m[6],
+        msg,
         raw: line,
-        isNoise: HAL_NOISE_TAG_RE.test(tag),
+        isNoise,
       });
     } else {
       parsed.push({ structured: false, level: "I", tag: "", pid: "", time: "", msg: line, raw: line, isNoise: false });
@@ -2371,11 +2598,15 @@ function syncLogLevelPills() {
 function renderLogcatList({ stickBottom = true } = {}) {
   const query = els.logFilter.value.trim().toLowerCase();
   els.btnLogFilterClear.classList.toggle("hidden", !query);
+  updateLogAppStatusBar();
+
+  // Never drop user's selected app logs via HAL noise filter
+  const applyNoiseFilter = logState.hideNoise && !logState.appPackage;
 
   let hiddenNoiseCount = 0;
   const baseEntries = [];
   for (const e of logState.entries) {
-    if (logState.hideNoise && e.isNoise) {
+    if (applyNoiseFilter && e.isNoise) {
       hiddenNoiseCount++;
       continue;
     }
@@ -2386,13 +2617,22 @@ function renderLogcatList({ stickBottom = true } = {}) {
     baseEntries.push(e);
   }
 
-  // Update per-level counts on chips
-  const counts = { E: 0, W: 0, I: 0, D: 0 };
-  for (const e of baseEntries) {
-    if (e.level === "E" || e.level === "F") counts.E++;
-    else if (e.level === "W") counts.W++;
-    else if (e.level === "I") counts.I++;
-    else if (e.level === "D") counts.D++;
+  // Update per-level counts on chips (prefer server pre-exact counts when exact-level mode is active & no search query)
+  const counts = { E: 0, W: 0, I: 0, D: 0, V: 0 };
+  if (logState.fetchedExact && logState.serverLevelCounts && !query) {
+    counts.E = logState.serverLevelCounts.E || 0;
+    counts.W = logState.serverLevelCounts.W || 0;
+    counts.I = logState.serverLevelCounts.I || 0;
+    counts.D = logState.serverLevelCounts.D || 0;
+    counts.V = logState.serverLevelCounts.V || 0;
+  } else {
+    for (const e of baseEntries) {
+      if (e.level === "E" || e.level === "F") counts.E++;
+      else if (e.level === "W") counts.W++;
+      else if (e.level === "I") counts.I++;
+      else if (e.level === "D") counts.D++;
+      else if (e.level === "V") counts.V++;
+    }
   }
   els.logLevelPills.querySelectorAll(".lvl-chip").forEach((chip) => {
     const lvl = chip.dataset.lvl;
@@ -2402,7 +2642,7 @@ function renderLogcatList({ stickBottom = true } = {}) {
 
   els.btnLogNoise.classList.toggle("active", logState.hideNoise);
   els.logNoiseLabel.textContent =
-    logState.hideNoise && hiddenNoiseCount > 0
+    applyNoiseFilter && hiddenNoiseCount > 0
       ? `Clean · ${hiddenNoiseCount} hidden`
       : logState.hideNoise
       ? "Clean"
@@ -2420,10 +2660,14 @@ function renderLogcatList({ stickBottom = true } = {}) {
   els.logOutput.classList.toggle("wrap", logState.wrap);
 
   if (!visible.length) {
-    const hint =
-      hiddenNoiseCount > 0 && logState.hideNoise
-        ? `No app/system logs matched (${hiddenNoiseCount} emulator HAL lines hidden — click Clean to show raw).`
-        : "No matching logcat lines.";
+    let hint = "No matching logcat lines.";
+    if (logState.appNotRunning && logState.resolvedPackage) {
+      hint = `${logState.resolvedPackage} is not currently running. Launch the app and click Pull.`;
+    } else if (applyNoiseFilter && hiddenNoiseCount > 0) {
+      hint = `No app/system logs matched (${hiddenNoiseCount} HAL/system lines hidden — click Clean to show raw).`;
+    } else if (logState.quickLevel !== "ALL") {
+      hint = `No ${logState.quickLevel} logs in the recent buffer.`;
+    }
     els.logOutput.innerHTML = `<div class="log-empty">${hint}</div>`;
     return;
   }
@@ -2504,13 +2748,30 @@ async function pullLogcat({ silent = false } = {}) {
   if (!silent && logState.entries.length === 0) {
     els.logOutput.innerHTML = `<div class="log-empty">Loading logcat…</div>`;
   }
+  const { level, exactLevel } = resolveLogLevelQuery(logState.levelMode);
   try {
-    const res = await callServer("app_logs", {
+    const payload = {
       device: state.activeDevice.serial,
-      level: selects.logLevel.getValue(),
-      lines: 220,
-    });
+      level,
+      exactLevel,
+      lines: 260,
+    };
+    if (logState.appPackage) {
+      payload.packageName = logState.appPackage;
+    }
+    const res = await callServer("app_logs", payload);
     logState.entries = parseLogcatLines(res?.logs || "");
+    logState.fetchedExact = exactLevel;
+    logState.fetchedMinLevel = level;
+    logState.serverLevelCounts = res?.levelCounts || null;
+    logState.resolvedPackage = res?.resolvedPackage || null;
+    logState.resolvedPids = res?.pids || [];
+    logState.appNotRunning = Boolean(res?.appNotRunning);
+    logState.appNote = res?.note || null;
+    if (logState.appPackage === "__foreground__" && res?.resolvedPackage && res.resolvedPackage !== logState.foregroundPackage) {
+      logState.foregroundPackage = res.resolvedPackage;
+      selects.logApp.setOptions(buildLogAppOptions(), logState.appPackage);
+    }
     renderLogcatList({ stickBottom: true });
   } catch (e) {
     els.logOutput.innerHTML = `<div class="log-empty">Error: ${e.message}</div>`;
@@ -3200,6 +3461,7 @@ els.btnRefreshApps.addEventListener("click", async () => {
 
 // Logcat handlers (AGY Minimal)
 els.btnLogRefresh.addEventListener("click", () => pullLogcat());
+els.btnLogAppsRefresh.addEventListener("click", () => refreshLogApps({ silent: false }));
 els.logFilter.addEventListener("input", () => renderLogcatList({ stickBottom: false }));
 els.logFilter.addEventListener("keydown", (e) => {
   if (e.key === "Enter") pullLogcat();
@@ -3213,11 +3475,39 @@ els.btnLogFilterClear.addEventListener("click", () => {
   renderLogcatList({ stickBottom: false });
   els.logFilter.focus();
 });
+const LEVEL_RANK = { V: 0, D: 1, I: 2, W: 3, E: 4 };
 els.logLevelPills.querySelectorAll(".lvl-chip").forEach((chip) => {
   chip.addEventListener("click", () => {
-    logState.quickLevel = chip.dataset.lvl;
+    const targetLvl = chip.dataset.lvl;
+    logState.quickLevel = targetLvl;
     syncLogLevelPills();
-    renderLogcatList({ stickBottom: true });
+
+    if (targetLvl === "ALL") {
+      // Switch back to an inclusive mode matching the lowest visible level
+      const nextMode = ["E", "W", "I", "D", "V"].includes(logState.levelMode)
+        ? (logState.levelMode === "V" ? "ALL" : logState.levelMode === "D" ? "D+" : "I+")
+        : logState.levelMode;
+      logState.levelMode = nextMode;
+      selects.logLevel.setValue(nextMode);
+      if (logState.fetchedExact) {
+        pullLogcat();
+      } else {
+        renderLogcatList({ stickBottom: true });
+      }
+      return;
+    }
+
+    // Exact level chip clicked (E / W / I / D / V)
+    logState.levelMode = targetLvl;
+    selects.logLevel.setValue(targetLvl);
+    const needRefetch =
+      logState.fetchedExact ||
+      (LEVEL_RANK[targetLvl] ?? 2) < (LEVEL_RANK[logState.fetchedMinLevel] ?? 2);
+    if (needRefetch) {
+      pullLogcat();
+    } else {
+      renderLogcatList({ stickBottom: true });
+    }
   });
 });
 els.btnLogNoise.addEventListener("click", () => {
@@ -3253,11 +3543,12 @@ els.btnLogAttach.addEventListener("click", async () => {
   if (!txt) return;
   const caps = app.getHostCapabilities?.();
   if (!caps?.updateModelContext) return;
+  const scope = logState.resolvedPackage ? ` · ${logState.resolvedPackage}` : "";
   await app.updateModelContext({
     content: [
       {
         type: "text",
-        text: `Android Logcat (${state.activeDevice?.name || "Emulator"}, ${logState.visibleEntries.length} lines):\n\`\`\`\n${txt.slice(-8000)}\n\`\`\``,
+        text: `Android Logcat (${state.activeDevice?.name || "Emulator"}${scope}, ${logState.visibleEntries.length} lines):\n\`\`\`\n${txt.slice(-8000)}\n\`\`\``,
         _meta: { "com.google.antigravity/ui": { label: "Android Logcat" } },
       },
     ],

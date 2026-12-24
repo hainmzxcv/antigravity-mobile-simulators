@@ -43,7 +43,7 @@
 | **Thanh công cụ kéo giãn** | Thu gọn icon ↔ Kéo mở rộng hiện đầy đủ nhãn & phím tắt (AGY Minimal UI) | Thu gọn icon ↔ Kéo mở rộng hiện đầy đủ nhãn (chuẩn Android Studio Running Devices) |
 | **UI Inspector → Chat** | Soi cây Accessibility trực tiếp trên màn hình + **Attach to Chat** | Soi Android View Hierarchy trực tiếp trên màn hình + **Attach to Chat** |
 | **Extended Controls** | Trình quản lý Apps & Deep Links, giả lập GPS, quyền riêng tư, clipboard, gửi Push APNs | Đầy đủ **Extended Controls**: **GPS (Quick + Custom Presets)**, Pin, Mạng di động, Cuộc gọi/SMS, Vân tay, Snapshots, Dev Toggles |
-| **Log & Chẩn đoán** | Đọc unified simulator logs (`read_logs` theo process/predicate) | Trình xem **Logcat trực quan** (lọc mức độ E/W/I/D, tự ẩn log rác, tìm kiếm, Attach to Chat) + tool `read_logs` |
+| **Log & Chẩn đoán** | Trình xem **iOS Logs trực quan** (lọc theo app/process, khung `15s`–`5m`, lọc cấp độ chính xác/tối thiểu, `Live`, ẩn daemon hệ thống, `Clear`, Attach vào Chat) + `read_logs` | Trình xem **Logcat trực quan** (lọc theo app & `Foreground app`, lọc cấp độ chính xác/tối thiểu, `Live`, lọc nhiễu HAL/máy thật, tìm kiếm, Attach vào Chat) + `read_logs` |
 | **Chế độ khởi động** | Chạy ngầm không cần mở cửa sổ `Simulator.app` | **Boot Embedded** (`-no-window`), Cold Boot, Windowed Boot, Wipe Data, Stop AVD |
 | **Đồng bộ giao diện** | Tự động đồng bộ giữa Side Pane & Global Sidebar | WebSocket Event Sync Bus đồng bộ tức thời giữa mọi phiên đang mở |
 
@@ -66,20 +66,26 @@
   </tr>
 </table>
 
-### Android Extended Controls & Trình xem Logcat
+### Trình xem Log trực tiếp (iOS & Android) & Extended Controls
 
 <table>
   <tr>
     <td width="50%">
-      <img src="./assets/android-extended-controls.png" alt="Extended Controls trên Android Emulator — GPS Quick Presets và Custom Locations" />
-      <p align="center"><sub><b>Extended Controls</b> — Giả lập GPS (Quick Presets & Custom Presets lưu riêng), Pin, Mạng, Cuộc gọi/SMS, Vân tay, Snapshots & Dev Toggles.</sub></p>
+      <img src="./assets/ios-logs.png" alt="Trình xem iOS Simulator Logs với bộ lọc app và cấp độ trực quan" />
+      <p align="center"><sub><b>iOS Simulator Logs</b> — Lọc theo App/Process, chọn khung thời gian, lọc chính xác &amp; tối thiểu (E/Df/I/D), ẩn daemon hệ thống, tự làm mới Live &amp; đính kèm Chat.</sub></p>
     </td>
     <td width="50%">
-      <img src="./assets/android-logcat.png" alt="Trình xem Logcat phân cấp màu rõ ràng và tự lọc nhiễu" />
-      <p align="center"><sub><b>Logcat trực quan</b> — Lọc theo mức độ (E/W/I/D), tự động ẩn log rác từ emulator, tìm kiếm nhanh và đính kèm ngay vào Chat.</sub></p>
+      <img src="./assets/android-logcat.png" alt="Trình xem Android Logcat với bộ lọc App và lọc cấp độ chính xác" />
+      <p align="center"><sub><b>Android Logcat</b> — Lọc PID theo App &amp; Foreground app, lọc cấp độ chính xác/tối thiểu (E/W/I/D/V), chế độ Clean ẩn log rác thiết bị &amp; đính kèm Chat.</sub></p>
     </td>
   </tr>
 </table>
+
+<p align="center">
+  <img src="./assets/android-extended-controls.png" alt="Extended Controls trên Android Emulator — GPS Quick Presets và Custom Locations" width="52%" />
+  <br />
+  <sub><b>Android Extended Controls</b> — Giả lập GPS (Quick Presets &amp; Custom Presets lưu riêng), Pin, Mạng, Cuộc gọi/SMS, Vân tay, Snapshots &amp; Dev Toggles.</sub>
+</p>
 
 ---
 

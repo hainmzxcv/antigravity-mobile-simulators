@@ -660,20 +660,34 @@ server.registerTool(
   "read_logs",
   {
     title: "Read Simulator Logs",
-    description: "Read recent unified logs from the booted iOS Simulator, optionally filtered by process name or NSPredicate.",
+    description: "Read recent unified logs from the booted iOS Simulator, optionally filtered by app/process name, bundleId, level, grep, or NSPredicate.",
     inputSchema: {
       device: z.string().optional().describe("Simulator UDID or name."),
-      lastSeconds: z.number().int().min(1).max(300).optional().describe("Lookback window in seconds (default 30)."),
-      processName: z.string().optional().describe("Filter logs by process/app name."),
+      lastSeconds: z.number().int().min(1).max(600).optional().describe("Lookback window in seconds (default 30)."),
+      startTime: z.string().optional().describe("Local timestamp 'YYYY-MM-DD HH:MM:SS' to read logs after."),
+      processName: z.string().optional().describe("Filter logs by process/executable name."),
+      bundleId: z.string().optional().describe("Filter logs by app bundle ID subsystem."),
       predicate: z.string().optional().describe("Additional macOS unified logging NSPredicate."),
-      level: z.enum(["default", "info", "debug"]).optional().describe("Log verbosity level."),
-      maxLines: z.number().int().min(10).max(500).optional().describe("Maximum trailing log lines to return (default 120)."),
+      level: z.enum(["fault", "error", "default", "info", "debug"]).optional().describe("Log level (default 'default')."),
+      exactLevel: z.boolean().optional().describe("If true, return ONLY entries matching 'level'."),
+      grep: z.string().optional().describe("Case-insensitive substring filter."),
+      maxLines: z.number().int().min(10).max(600).optional().describe("Maximum trailing log entries to return (default 120)."),
     },
   },
-  async ({ device, lastSeconds, processName, predicate, level, maxLines } = {}) => {
+  async ({ device, lastSeconds, startTime, processName, bundleId, predicate, level, exactLevel, grep, maxLines } = {}) => {
     try {
       const target = await sim.resolveUdid(device);
-      const res = await sim.readLogs(target.udid, { lastSeconds, processName, predicate, level, maxLines });
+      const res = await sim.readLogs(target.udid, {
+        lastSeconds,
+        startTime,
+        processName,
+        bundleId,
+        predicate,
+        level,
+        exactLevel,
+        grep,
+        maxLines,
+      });
       return { content: [{ type: "text", text: jsonText({ device: target.name, udid: target.udid, ...res }) }] };
     } catch (err) {
       return errorResult(err);
@@ -804,6 +818,7 @@ server.registerTool(
         "launch_app",
         "terminate_app",
         "open_url",
+        "list_log_apps",
         "clipboard",
         "status_bar_screenshot",
         "status_bar_clear",
@@ -907,6 +922,9 @@ server.registerTool(
         case "open_url":
           result = await sim.appControl(udid, { action: "open_url", url: args.url });
           break;
+        case "list_log_apps":
+          result = await sim.getLogApps(udid);
+          break;
         case "clipboard":
           result = await sim.deviceSettings(udid, { clipboardText: args.text || "" });
           break;
@@ -924,6 +942,35 @@ server.registerTool(
         }
       }
       return { content: [{ type: "text", text: "ok" }], structuredContent: { ok: true, action, result } };
+    } catch (err) {
+      return errorResult(err);
+    }
+  }
+);
+
+server.registerTool(
+  "app_logs",
+  {
+    title: "App Simulator Logs",
+    description: "App-only: fetch filtered iOS Simulator unified logs for the Side Pane Logs drawer.",
+    inputSchema: {
+      udid: z.string(),
+      lastSeconds: z.number().optional(),
+      startTime: z.string().optional(),
+      processName: z.string().optional(),
+      bundleId: z.string().optional(),
+      predicate: z.string().optional(),
+      level: z.enum(["fault", "error", "default", "info", "debug"]).optional(),
+      exactLevel: z.boolean().optional(),
+      grep: z.string().optional(),
+      maxLines: z.number().optional(),
+    },
+    _meta: APP_ONLY_META,
+  },
+  async (args = {}) => {
+    try {
+      const res = await sim.readLogs(args.udid, args);
+      return { content: [{ type: "text", text: "ok" }], structuredContent: res };
     } catch (err) {
       return errorResult(err);
     }

@@ -840,11 +840,12 @@ server.registerTool(
       "Read recent Android logcat output filtered by packageName, tag, log level (V/D/I/W/E/F), or grep substring; or clear logcat buffer.",
     inputSchema: {
       device: z.string().optional().describe("Device serial or AVD name."),
-      packageName: z.string().optional().describe("Filter by running app PID for this package."),
+      packageName: z.string().optional().describe("Filter by running app PID for this package, or '__foreground__' for the currently active app."),
       tag: z.string().optional().describe("Filter by specific Logcat tag."),
-      level: z.enum(["V", "D", "I", "W", "E", "F"]).optional().describe("Minimum log priority (default 'I')."),
+      level: z.enum(["V", "D", "I", "W", "E", "F"]).optional().describe("Log priority level (default 'I')."),
+      exactLevel: z.boolean().optional().describe("If true, return ONLY entries matching 'level' instead of >= 'level'."),
       grep: z.string().optional().describe("Case-insensitive text filter."),
-      lines: z.number().int().min(10).max(500).optional().describe("Max log lines (default 120)."),
+      lines: z.number().int().min(10).max(600).optional().describe("Max log lines (default 120)."),
       clear: z.boolean().optional().describe("Clear logcat buffer instead of reading."),
     },
   },
@@ -958,6 +959,7 @@ registerAppTool(
         "install_apk",
         "open_url",
         "list_apps",
+        "list_log_apps",
         "save_screenshot",
         "toggle_record",
         "save_gps_preset",
@@ -1152,6 +1154,9 @@ registerAppTool(
         case "list_apps":
           result = await android.appControl(serial, { action: "list" });
           break;
+        case "list_log_apps":
+          result = await android.getLogApps(serial);
+          break;
         case "save_screenshot": {
           const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
           const savePath = path.join(os.homedir(), "Desktop", `Android-${target.name.replace(/\s+/g, "-")}-${stamp}.png`);
@@ -1207,6 +1212,7 @@ registerAppTool(
       packageName: z.string().optional(),
       tag: z.string().optional(),
       level: z.enum(["V", "D", "I", "W", "E", "F"]).optional(),
+      exactLevel: z.boolean().optional(),
       grep: z.string().optional(),
       lines: z.number().optional(),
       clear: z.boolean().optional(),
