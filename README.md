@@ -8,7 +8,7 @@
 [![Platform](https://img.shields.io/badge/Platform-macOS%20%7C%20Linux-1f2328.svg)](#platform-support)
 [![Antigravity](https://img.shields.io/badge/Antigravity-MCP%20Apps-6366f1.svg)](#architecture)
 [![Streaming](https://img.shields.io/badge/Streaming-60%20%2F%20120%20FPS%20H.264-22c55e.svg)](#highlights)
-[![MCP Tools](https://img.shields.io/badge/MCP%20Tools-28%20Tools-f59e0b.svg)](#mcp-tools-reference)
+[![MCP Tools](https://img.shields.io/badge/MCP%20Tools-30%20Tools-f59e0b.svg)](#mcp-tools-reference)
 
 **English** · [Tiếng Việt](./README.vi.md) · [Installation Guide](./docs/INSTALL.md) · [AI Install Prompts](./docs/AI_INSTALL_PROMPTS.md)
 
@@ -30,7 +30,8 @@ Switch less. Ship mobile apps faster. **Antigravity Mobile Simulators** brings b
 - **App-Focused HTTP/HTTPS Network Inspector (Zero External Deps)** — Two dedicated app-debugging modes: **(1) Direct App CDP** for React Native / Expo (Metro Fusebox/Hermes) & Android WebView with **zero proxy, zero Root CA, and zero `network_security_config.xml`**; and **(2) MITM Proxy with Focus Domains** (`*.myapp.com`) + smart silent passthrough so other apps (social, banking, OS) are never intercepted or broken. Includes a **Chrome DevTools-style filter bar** (11 multi-select Resource Type pills, `status:`/`domain:`/`larger-than:`/`slower-than:`/`is:` query tokens, Regex & Invert, Method/Status/Sort dropdowns), **syntax-highlighted JSON** (`Pretty | Tree | Raw`), **inline Image/SVG/Audio/Video preview** (`Grid/Dark/Light` stage, zoom, Save), WebSocket capture, `+ Focus`, `Bypass Host`, `Copy cURL`, and **Attach to Chat**.
 - **Unified Docked DevTools Split Panel (`Side ↔ Bottom`)** — Logs, Network Inspector, Apps, and Extended Controls dock cleanly beside or below the device with a draggable splitter, 1-click **Side ↔ Bottom** toggle, auto-compact Action Rail, and automatic bottom-docking on narrow panes (`< 740px`) so the phone screen is never obscured.
 - **Synchronized Multi-Pane Sessions** — Open simulators simultaneously in the Global Sidebar and any conversation Side Pane with instant real-time state sync (boot, stop, switch device, rotate, settings).
-- **Autonomous AI QA & Debugging** — 14 iOS MCP tools + 14 Android MCP tools with companion `SKILL.md` guides and `AGENTS.md` rules so Antigravity agents operate simulators and diagnose API failures accurately out of the box.
+- **Hardware Monitor & Deep Profiler (`⌘⇧O`)** — Real-time hardware & app telemetry with synced 60fps `uPlot` Canvas charts (CPU total/per-core/MHz, Memory PSS/Footprint/Heap, Frame FPS/Jank P50–P99, GPU busy %, Battery current/power mW, Thermal zones, Network & Disk I/O, React Native JS/Hermes thread spotlight, automatic anomaly alerts, toggleable Topbar Mini HUD, and 1-click **Attach to Chat**), plus deep captures: **CPU Flame Graph** (`simpleperf` / ART / `/usr/bin/sample`), **Memory Snapshot & A → B Leak Diff** (`am dumpheap` HPROF parser / `vmmap` + `leaks` + `heap`), and **Perfetto** / **Xcode Instruments (`xctrace`)** system traces. Works on Emulators, Simulators, and physical USB Android devices.
+- **Autonomous AI QA & Debugging** — 15 iOS MCP tools + 15 Android MCP tools with companion `SKILL.md` guides and `AGENTS.md` rules so Antigravity agents operate simulators, profile performance, and diagnose API failures accurately out of the box.
 
 ---
 
@@ -48,6 +49,7 @@ Switch less. Ship mobile apps faster. **Antigravity Mobile Simulators** brings b
 | **Extended Controls** | Apps & Deep Links drawer, simulated GPS, privacy grants, clipboard, simulated APNs push | Full **Extended Controls** drawer: **GPS (Quick + Custom Presets)**, Battery, Cellular/Network, Phone/SMS, Fingerprint, Snapshots, Dev Toggles |
 | **Logs & Diagnostics** | Interactive **iOS Logs Viewer** (app/process filter, `15s`–`5m` window, exact/min level filter, `Live` mode, daemon `Clean`, `Clear`, Attach to Chat) + `read_logs` | Interactive **Logcat Viewer** (app & `Foreground app` filter, exact/min level filter, `Live` mode, HAL `Clean`, search, Attach to Chat) + `read_logs` |
 | **Network Inspector (App CDP + Focus Proxy)** | **Direct App CDP** (Metro RN/Expo — **0 Proxy, 0 CA**) + Pure-Node **MITM Proxy with Focus Domains** (`*.myapp.com`, smart silent passthrough), 1-click `simctl keychain` CA trust, safe macOS proxy auto-restore, JSON viewer, `cURL`, `+ Focus`, `Bypass`, Attach to Chat + `read_network` | **Direct App CDP** (Metro RN/Expo & Android WebView — **0 Proxy, 0 CA, 0 manifest edit**) + Pure-Node **MITM Proxy with Focus Domains** (`*.myapp.com`, smart silent passthrough) via `adb reverse` + auto-cleaned `http_proxy`, 1-click CA push, JSON viewer, `cURL`, `+ Focus`, `Bypass`, Attach to Chat + `read_network` |
+| **Hardware Monitor & Deep Profiler** | Native Mach/`libproc` `sim-profiler` (CPU %, per-thread + RN JS spotlight, Xcode Memory Gauge `ri_phys_footprint`, Disk & Network I/O, Energy Wakeups/s), **Flame Graph** (`/usr/bin/sample` & `xctrace`), **Memory Snapshot & Diff** (`vmmap` + `leaks` + `heap`), **Xcode Instruments `.trace`** + `read_profiler` | Persistent single-shell stream (CPU/per-core/MHz, real USB GPU %, `meminfo` PSS/Java/Native/Gfx, `gfxinfo` FPS/Jank P50–P99, real USB Battery mA/mW & Thermal, RN JS spotlight), **Flame Graph** (`simpleperf` / ART), **HPROF Heap Dump & A → B Diff**, **Perfetto `.perfetto-trace`** + `read_profiler` |
 | **Headless / Embedded Boot** | Works even with `Simulator.app` closed or minimized | **Boot Embedded** (`-no-window`), Cold Boot, Windowed Boot, Wipe Data, Stop AVD |
 | **Multi-Pane Sync** | Seamless Side Pane & Global Sidebar state updates | Real-time WebSocket Event Sync Bus across Side Pane & Global Sidebar |
 
@@ -183,7 +185,7 @@ flowchart LR
 
 ## MCP Tools Reference
 
-Both plugins expose a clean, symmetric set of **14 agent-callable MCP tools each (28 tools total)** so AI agents can drive iOS and Android using consistent mental models:
+Both plugins expose a clean, symmetric set of **15 agent-callable MCP tools each (30 tools total)** so AI agents can drive iOS and Android using consistent mental models:
 
 | Tool Category | iOS Simulator (`ios-simulator_sim`) | Android Emulator (`android-emulator_emu`) | Key Capabilities |
 | :--- | :--- | :--- | :--- |
@@ -196,6 +198,7 @@ Both plugins expose a clean, symmetric set of **14 agent-callable MCP tools each
 | **Environment** | `device_settings` | `device_settings` | Dark/light mode, mock GPS, battery, cellular, SMS/call, fingerprint, clipboard, push, snapshots, status bar |
 | **Diagnostics** | `read_logs` | `read_logs` | Filtered iOS unified logs & Android Logcat by tag, process, priority, or pattern |
 | **Network Traffic** | `read_network` | `read_network` | Start/stop **Direct App CDP** (Metro RN/Expo & Android WebView — 0 Proxy, 0 CA) or **Focus Domains MITM Proxy** (`captureMode: "focus"` allowlist + silent passthrough), inspect headers/bodies & cURL, bypass pinned hosts |
+| **Hardware Profiler** | `read_profiler` | `read_profiler` | Live CPU/Memory/FPS/GPU/Thermal/Battery/Disk/Network/RN JS telemetry, anomaly detection, CPU Flame Graph, Memory Heap/Leak Snapshot, and Perfetto / Xcode Instruments `.trace` captures |
 
 ---
 

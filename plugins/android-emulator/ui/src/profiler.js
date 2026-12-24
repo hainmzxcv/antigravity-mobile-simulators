@@ -1,0 +1,1771 @@
+import uPlot from "uplot";
+
+function esc(s) {
+  return String(s ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function fmtMB(mb) {
+  const n = Number(mb) || 0;
+  if (n >= 1024) return `${(n / 1024).toFixed(2)} GB`;
+  return `${n.toFixed(n >= 100 ? 0 : 1)} MB`;
+}
+
+function fmtKB(kb) {
+  const n = Number(kb) || 0;
+  if (Math.abs(n) >= 1024) return `${(n / 1024).toFixed(2)} MB`;
+  return `${Math.round(n)} KB`;
+}
+
+function fmtRate(kbps) {
+  const n = Number(kbps) || 0;
+  if (n >= 1024) return `${(n / 1024).toFixed(1)} MB/s`;
+  return `${n.toFixed(n >= 10 ? 0 : 1)} KB/s`;
+}
+
+function fmtTime(ts) {
+  const d = new Date(ts);
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}:${String(d.getSeconds()).padStart(2, "0")}`;
+}
+
+const FLAME_COLORS = {
+  app: { dark: "#3ddc84", light: "#16a34a" },
+  "react-native": { dark: "#f59e0b", light: "#d97706" },
+  framework: { dark: "#60a5fa", light: "#2563eb" },
+  runtime: { dark: "#c084fc", light: "#7c3aed" },
+  native: { dark: "#2dd4bf", light: "#0d9488" },
+  system: { dark: "#64748b", light: "#64748b" },
+  root: { dark: "#3f4a5c", light: "#94a3b8" },
+};
+
+function isLightTheme() {
+  return document.documentElement.getAttribute("data-theme") === "light";
+}
+
+function themeColors(isAndroid = true) {
+  const light = isLightTheme();
+  return {
+    light,
+    grid: light ? "rgba(15, 23, 42, 0.08)" : "rgba(255, 255, 255, 0.07)",
+    axis: light ? "#64748b" : "#8b909c",
+    cpuApp: isAndroid ? (light ? "#16a34a" : "#3ddc84") : light ? "#2563eb" : "#3b82f6",
+    cpuAppFill: isAndroid
+      ? light
+        ? "rgba(22, 163, 74, 0.14)"
+        : "rgba(61, 220, 132, 0.16)"
+      : light
+        ? "rgba(37, 99, 235, 0.13)"
+        : "rgba(59, 130, 246, 0.18)",
+    cpuSys: light ? "#64748b" : "#94a3b8",
+    cpuRn: light ? "#d97706" : "#f59e0b",
+    memJava: light ? "#2563eb" : "#60a5fa",
+    memNative: light ? "#16a34a" : "#3ddc84",
+    memGfx: light ? "#d97706" : "#fbbf24",
+    memCode: light ? "#7c3aed" : "#c084fc",
+    memOther: light ? "#64748b" : "#94a3b8",
+    fpsLine: light ? "#0284c7" : "#38bdf8",
+    fpsFill: light ? "rgba(2, 132, 199, 0.12)" : "rgba(56, 189, 248, 0.14)",
+    p95Line: light ? "#dc2626" : "#f87171",
+    netRx: light ? "#0d9488" : "#2dd4bf",
+    netTx: light ? "#7c3aed" : "#a78bfa",
+    diskLine: light ? "#d97706" : "#fbbf24",
+    eventErr: "#ef4444",
+    eventWarn: "#f59e0b",
+    eventInfo: "#38bdf8",
+  };
+}
+
+/**
+ * Interactive high-DPI Canvas Flame Graph renderer (60fps zoom, search, hover).
+ */
+class FlameGraphView {
+  constructor(canvasEl, tooltipEl) {
+    this.canvas = canvasEl;
+    this.tooltip = tooltipEl;
+    this.root = null;
+    this.zoomNode = null;
+    this.search = "";
+    this.rects = [];
+    this.hovered = null;
+
+    this.canvas.addEventListener("mousemove", (e) => this._onMove(e));
+    this.canvas.addEventListener("mouseleave", () => this._hideTip());
+    this.canvas.addEventListener("click", (e) => this._onClick(e));
+  }
+
+  setData(root) {
+    this.root = root;
+    this.zoomNode = root;
+    this.render();
+  }
+
+  setSearch(q) {
+    this.search = String(q || "").trim().toLowerCase();
+    this.render();
+  }
+
+  resetZoom() {
+    this.zoomNode = this.root;
+    this.render();
+  }
+
+  render() {
+    const canvas = this.canvas;
+    const parent = canvas.parentElement;
+    if (!parent) return;
+    const w = Math.max(280, parent.clientWidth || 440);
+    const root = this.zoomNode || this.root;
+    this.rects = [];
+
+    if (!root || (!root.children?.length && !root.value)) {
+      canvas.width = w;
+      canvas.height = 120;
+      canvas.style.width = `${w}px`;
+      canvas.style.height = "120px";
+      const ctx = canvas.getContext("2d");
+      ctx.clearRect(0, 0, w, 120);
+      ctx.fillStyle = isLightTheme() ? "#64748b" : "#8b909c";
+      ctx.font = '12px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif';
+      ctx.textAlign = "center";
+      ctx.fillText("No callstack samples yet — click Record CPU to capture a Flame Graph", w / 2, 64);
+      return;
+    }
+
+    // Measure max depth
+    let maxDepth = 0;
+    const walkDepth = (n, d) => {
+      if (d > maxDepth) maxDepth = d;
+      if (d >= 28) return;
+      for (const c of n.children || []) walkDepth(c, d + 1);
+    };
+    walkDepth(root, 0);
+
+    const rowH = 21;
+    const padY = 8;
+    const h = Math.max(140, (maxDepth + 1) * rowH + padY * 2);
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+    canvas.style.width = `${w}px`;
+    canvas.style.height = `${h}px`;
+
+    const ctx = canvas.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+
+    const light = isLightTheme();
+    const totalVal = Math.max(0.01, root.value || root.children.reduce((s, c) => s + (c.value || 0), 0));
+    const q = this.search;
+
+    const drawNode = (node, depth, x, width) => {
+      if (width < 1.2 || depth > 28) return;
+      const y = h - padY - (depth + 1) * rowH;
+      const cat = FLAME_COLORS[node.category] || FLAME_COLORS.native;
+      const matched = q && node.name.toLowerCase().includes(q);
+      const dimmed = q && !matched;
+
+      ctx.fillStyle = matched ? "#ec4899" : light ? cat.light : cat.dark;
+      ctx.globalAlpha = dimmed ? 0.24 : this.hovered === node ? 1 : 0.86;
+      const rx = Math.round(x);
+      const rw = Math.max(1, Math.round(width) - 1);
+      ctx.beginPath();
+      ctx.roundRect(rx, y, rw, rowH - 2, 3);
+      ctx.fill();
+
+      ctx.globalAlpha = dimmed ? 0.45 : 1;
+      if (rw >= 30) {
+        const darkSlate = !light && !matched && (node.category === "root" || node.category === "system");
+        ctx.fillStyle = light || darkSlate ? "#f8fafc" : "#0b0d10";
+        ctx.font = '500 10.5px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif';
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        const label = `${node.name} (${node.value.toFixed(1)}%)`;
+        const maxChars = Math.max(3, Math.floor((rw - 8) / 5.8));
+        const clipped = label.length > maxChars ? `${label.slice(0, maxChars - 1)}…` : label;
+        ctx.fillText(clipped, rx + 4, y + (rowH - 2) / 2);
+      }
+      ctx.globalAlpha = 1;
+
+      this.rects.push({ x: rx, y, w: rw, h: rowH - 2, node });
+
+      let cx = x;
+      const kids = [...(node.children || [])].sort((a, b) => (b.value || 0) - (a.value || 0));
+      for (const child of kids) {
+        const cw = (Math.max(0, child.value || 0) / totalVal) * w;
+        if (cw >= 1.2) {
+          drawNode(child, depth + 1, cx, cw);
+          cx += cw;
+        }
+      }
+    };
+
+    drawNode(root, 0, 0, w);
+  }
+
+  _hitTest(e) {
+    const r = this.canvas.getBoundingClientRect();
+    const x = e.clientX - r.left;
+    const y = e.clientY - r.top;
+    for (let i = this.rects.length - 1; i >= 0; i--) {
+      const box = this.rects[i];
+      if (x >= box.x && x <= box.x + box.w && y >= box.y && y <= box.y + box.h) {
+        return box.node;
+      }
+    }
+    return null;
+  }
+
+  _onMove(e) {
+    const hit = this._hitTest(e);
+    if (hit !== this.hovered) {
+      this.hovered = hit;
+      this.canvas.style.cursor = hit ? "pointer" : "default";
+      this.render();
+    }
+    if (!hit || !this.tooltip) {
+      this._hideTip();
+      return;
+    }
+    this.tooltip.innerHTML = `<div class="fg-tip-name">${esc(hit.name)}</div><div class="fg-tip-meta">Total <b>${hit.value.toFixed(1)}%</b> · Self <b>${(hit.self || 0).toFixed(1)}%</b> · <span class="fg-cat-dot cat-${esc(hit.category)}"></span>${esc(hit.category)}</div>`;
+    this.tooltip.classList.remove("hidden");
+    const pr = this.canvas.parentElement.getBoundingClientRect();
+    const left = Math.min(pr.width - 240, Math.max(8, e.clientX - pr.left + 12));
+    const top = Math.max(8, e.clientY - pr.top - 48);
+    this.tooltip.style.left = `${Math.round(left)}px`;
+    this.tooltip.style.top = `${Math.round(top)}px`;
+  }
+
+  _hideTip() {
+    if (this.hovered) {
+      this.hovered = null;
+      this.render();
+    }
+    this.tooltip?.classList.add("hidden");
+  }
+
+  _onClick(e) {
+    const hit = this._hitTest(e);
+    if (hit) {
+      this.zoomNode = hit === this.zoomNode ? this.root : hit;
+      this.render();
+    }
+  }
+}
+
+export function createProfilerController({
+  platform, // "android" | "ios"
+  container,
+  hudEl,
+  callProfiler,
+  getCorrelatedEvents,
+  onAttachToChat,
+  onOpenExternalUrl,
+  onLiveChange,
+  showToast,
+}) {
+  const isAndroid = platform === "android";
+  const st = {
+    open: false,
+    live: false,
+    hudPinned: false,
+    subview: "monitor", // "monitor" | "cpu" | "memory" | "system"
+    windowSec: 60,
+    targetPackage: "__foreground__",
+    resolvedPackage: null,
+    resolvedPid: null,
+    hardware: null,
+    processes: [],
+    samples: [],
+    events: [],
+    anomalies: [],
+    captures: [],
+    recordings: { cpu: null, system: null },
+    latestSeq: 0,
+    pollTimer: null,
+    polling: false,
+    selectedCpuCaptureId: null,
+    selectedMemA: null,
+    selectedMemB: null,
+    cpuEngine: isAndroid ? "simpleperf" : "sample",
+    cpuDuration: 6,
+    sysPreset: isAndroid ? "ui_jank" : "Animation Hitches",
+    sysDuration: 8,
+    hwExpanded: false,
+    procMenuOpen: false,
+  };
+
+  // Build full Agy Minimal Profiler DOM once
+  container.innerHTML = `
+    <div class="prof-shell">
+      <div class="prof-toolbar">
+        <button type="button" class="prof-live-btn" data-prof-act="toggle-live" data-tip="Start / Pause live hardware monitor">
+          <span class="prof-live-dot"></span>
+          <span data-prof-el="liveLabel">Live</span>
+        </button>
+
+        <div class="prof-proc-picker" data-prof-el="procPicker">
+          <button type="button" class="prof-proc-btn" data-prof-act="toggle-proc-menu" aria-haspopup="listbox" aria-expanded="false">
+            <span class="prof-proc-name" data-prof-el="procLabel">Auto (Foreground)</span>
+            <svg class="prof-chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 6.5L8 10l3.5-3.5"/></svg>
+          </button>
+          <div class="prof-proc-menu hidden" data-prof-el="procMenu" role="listbox"></div>
+        </div>
+
+        <div class="prof-win-seg" role="group" aria-label="Time window">
+          <button type="button" class="prof-win-btn" data-prof-win="30">30s</button>
+          <button type="button" class="prof-win-btn active" data-prof-win="60">1m</button>
+          <button type="button" class="prof-win-btn" data-prof-win="300">5m</button>
+        </div>
+
+        <div class="prof-toolbar-right">
+          <button type="button" class="prof-mini-btn" data-prof-act="toggle-hud" data-tip="Pin live CPU · RAM · FPS HUD on topbar">HUD</button>
+          <button type="button" class="prof-mini-btn" data-prof-act="clear" data-tip="Clear live chart history">Clear</button>
+          <button type="button" class="prof-mini-btn accent" data-prof-act="attach" data-tip="Attach profiler telemetry & diagnostics to chat">Attach</button>
+        </div>
+      </div>
+
+      <div class="prof-subtabs" role="tablist" aria-label="Profiler Views">
+        <button type="button" class="prof-subtab active" data-prof-view="monitor" role="tab" aria-selected="true">Monitor</button>
+        <button type="button" class="prof-subtab" data-prof-view="cpu" role="tab" aria-selected="false">CPU Trace</button>
+        <button type="button" class="prof-subtab" data-prof-view="memory" role="tab" aria-selected="false">Memory</button>
+        <button type="button" class="prof-subtab" data-prof-view="system" role="tab" aria-selected="false">${isAndroid ? "Perfetto" : "Instruments"}</button>
+      </div>
+
+      <!-- SUBVIEW 1: LIVE HARDWARE & APP MONITOR -->
+      <div class="prof-view" data-prof-panel="monitor">
+        <div class="prof-alerts hidden" data-prof-el="alerts"></div>
+
+        <div class="prof-kpi-grid" data-prof-el="kpiGrid">
+          <div class="prof-kpi">
+            <div class="prof-kpi-head"><span class="prof-kpi-label">CPU</span><span class="prof-kpi-tag hidden" data-prof-el="kpiRnBadge">RN JS</span></div>
+            <div class="prof-kpi-val" data-prof-el="kpiCpu">—</div>
+            <div class="prof-kpi-sub" data-prof-el="kpiCpuSub">Waiting for sample…</div>
+          </div>
+          <div class="prof-kpi">
+            <div class="prof-kpi-head"><span class="prof-kpi-label">${isAndroid ? "Memory (PSS)" : "Memory (Footprint)"}</span></div>
+            <div class="prof-kpi-val" data-prof-el="kpiMem">—</div>
+            <div class="prof-kpi-sub" data-prof-el="kpiMemSub">—</div>
+          </div>
+          <div class="prof-kpi">
+            <div class="prof-kpi-head"><span class="prof-kpi-label">${isAndroid ? "FPS & Jank" : "Graphics"}</span></div>
+            <div class="prof-kpi-val" data-prof-el="kpiFps">—</div>
+            <div class="prof-kpi-sub" data-prof-el="kpiFpsSub">—</div>
+          </div>
+          <div class="prof-kpi">
+            <div class="prof-kpi-head"><span class="prof-kpi-label">Network I/O</span></div>
+            <div class="prof-kpi-val" data-prof-el="kpiNet">—</div>
+            <div class="prof-kpi-sub" data-prof-el="kpiNetSub">—</div>
+          </div>
+          <div class="prof-kpi">
+            <div class="prof-kpi-head"><span class="prof-kpi-label">${isAndroid ? "Battery & Thermal" : "Energy Impact"}</span></div>
+            <div class="prof-kpi-val" data-prof-el="kpiBat">—</div>
+            <div class="prof-kpi-sub" data-prof-el="kpiBatSub">—</div>
+          </div>
+          <div class="prof-kpi">
+            <div class="prof-kpi-head"><span class="prof-kpi-label">${isAndroid ? "Storage & Disk" : "Disk I/O"}</span></div>
+            <div class="prof-kpi-val" data-prof-el="kpiDisk">—</div>
+            <div class="prof-kpi-sub" data-prof-el="kpiDiskSub">—</div>
+          </div>
+        </div>
+
+        <div class="prof-charts">
+          <div class="prof-chart-card">
+            <div class="prof-chart-head">
+              <span class="prof-chart-title">CPU Utilization</span>
+              <div class="prof-legend">
+                <span class="prof-leg-item"><i class="prof-dot" style="background:var(--accent)"></i>App</span>
+                <span class="prof-leg-item"><i class="prof-dot" style="background:#94a3b8"></i>System</span>
+                <span class="prof-leg-item hidden" data-prof-el="legRn"><i class="prof-dot" style="background:#f59e0b"></i>RN JS</span>
+              </div>
+            </div>
+            <div class="prof-chart-host" data-prof-chart="cpu"></div>
+            <div class="prof-cores hidden" data-prof-el="coresBar"></div>
+          </div>
+
+          <div class="prof-chart-card">
+            <div class="prof-chart-head">
+              <span class="prof-chart-title">${isAndroid ? "Memory Breakdown (Android Studio Categories)" : "Memory Footprint & RSS"}</span>
+              <div class="prof-legend" data-prof-el="memLegend"></div>
+            </div>
+            <div class="prof-chart-host" data-prof-chart="mem"></div>
+          </div>
+
+          <div class="prof-chart-card">
+            <div class="prof-chart-head">
+              <span class="prof-chart-title">${isAndroid ? "Frame Time & FPS (16.6ms Budget)" : "Energy Wakeups & Disk Throughput"}</span>
+              <div class="prof-legend" data-prof-el="gfxLegend"></div>
+            </div>
+            <div class="prof-chart-host" data-prof-chart="gfx"></div>
+            <div class="prof-jank-strip hidden" data-prof-el="jankStrip"></div>
+          </div>
+
+          <div class="prof-chart-card">
+            <div class="prof-chart-head">
+              <span class="prof-chart-title">Network Throughput (RX / TX)</span>
+              <div class="prof-legend">
+                <span class="prof-leg-item"><i class="prof-dot" style="background:#2dd4bf"></i>Download</span>
+                <span class="prof-leg-item"><i class="prof-dot" style="background:#a78bfa"></i>Upload</span>
+              </div>
+            </div>
+            <div class="prof-chart-host" data-prof-chart="net"></div>
+          </div>
+        </div>
+
+        <div class="prof-section">
+          <div class="prof-section-head">
+            <span>Active Threads <span class="prof-muted" data-prof-el="threadMeta"></span></span>
+            <span class="prof-muted">Native &amp; React Native Spotlight</span>
+          </div>
+          <div class="prof-threads-list" data-prof-el="threadsList">
+            <div class="prof-empty-sm">Start live monitoring with an active app to inspect live threads.</div>
+          </div>
+        </div>
+
+        <div class="prof-section">
+          <button type="button" class="prof-section-toggle" data-prof-act="toggle-hw" aria-expanded="false">
+            <span>Device Hardware Specs</span>
+            <span class="prof-muted" data-prof-el="hwSummary">Detecting…</span>
+          </button>
+          <div class="prof-hw-grid hidden" data-prof-el="hwGrid"></div>
+        </div>
+      </div>
+
+      <!-- SUBVIEW 2: CPU CALLSTACK & FLAME GRAPH -->
+      <div class="prof-view hidden" data-prof-panel="cpu">
+        <div class="prof-rec-bar">
+          <div class="prof-seg-group" data-prof-el="cpuEngineSeg">
+            ${
+              isAndroid
+                ? `<button type="button" class="prof-win-btn active" data-cpu-eng="simpleperf">Simpleperf</button>
+                   <button type="button" class="prof-win-btn" data-cpu-eng="art">ART Method</button>`
+                : `<button type="button" class="prof-win-btn active" data-cpu-eng="sample">Sample (1kHz)</button>
+                   <button type="button" class="prof-win-btn" data-cpu-eng="xctrace">Time Profiler</button>`
+            }
+          </div>
+          <div class="prof-seg-group" data-prof-el="cpuDurSeg">
+            <button type="button" class="prof-win-btn" data-cpu-dur="4">4s</button>
+            <button type="button" class="prof-win-btn active" data-cpu-dur="6">6s</button>
+            <button type="button" class="prof-win-btn" data-cpu-dur="12">12s</button>
+          </div>
+          <button type="button" class="prof-rec-btn" data-prof-act="rec-cpu">
+            <span class="prof-rec-dot"></span>
+            <span data-prof-el="cpuRecLabel">Record CPU</span>
+          </button>
+        </div>
+
+        <div class="prof-flame-bar">
+          <input type="text" class="prof-search-input" data-prof-el="flameSearch" placeholder="Highlight symbol (hermes, RCT, View…)" autocomplete="off" spellcheck="false" />
+          <button type="button" class="prof-mini-btn" data-prof-act="flame-reset">Reset Zoom</button>
+          <button type="button" class="prof-mini-btn accent" data-prof-act="attach-cpu">Attach</button>
+        </div>
+
+        <div class="prof-flame-legend">
+          <span class="prof-leg-item"><i class="fg-cat-dot cat-app"></i>App</span>
+          <span class="prof-leg-item"><i class="fg-cat-dot cat-react-native"></i>React Native</span>
+          <span class="prof-leg-item"><i class="fg-cat-dot cat-framework"></i>Framework</span>
+          <span class="prof-leg-item"><i class="fg-cat-dot cat-runtime"></i>Runtime</span>
+          <span class="prof-leg-item"><i class="fg-cat-dot cat-native"></i>Native</span>
+          <span class="prof-leg-item"><i class="fg-cat-dot cat-system"></i>System</span>
+        </div>
+
+        <div class="prof-flame-wrap">
+          <canvas data-prof-el="flameCanvas"></canvas>
+          <div class="prof-fg-tip hidden" data-prof-el="flameTip"></div>
+        </div>
+
+        <div class="prof-section">
+          <div class="prof-section-head">
+            <span>Hot Functions (Bottom-Up)</span>
+            <span class="prof-muted" data-prof-el="cpuMeta">No capture selected</span>
+          </div>
+          <div class="prof-table-wrap" data-prof-el="hotTable">
+            <div class="prof-empty-sm">Record a CPU trace to see top self-time &amp; total-time functions.</div>
+          </div>
+        </div>
+
+        <div class="prof-section">
+          <div class="prof-section-head"><span>Saved CPU Captures</span></div>
+          <div class="prof-cap-list" data-prof-el="cpuCapList"></div>
+        </div>
+      </div>
+
+      <!-- SUBVIEW 3: MEMORY SNAPSHOT & LEAK DIFF -->
+      <div class="prof-view hidden" data-prof-panel="memory">
+        <div class="prof-rec-bar">
+          <button type="button" class="prof-rec-btn primary" data-prof-act="mem-snap">Take Snapshot</button>
+          <button type="button" class="prof-mini-btn" data-prof-act="force-gc">${isAndroid ? "Force GC" : "Memory Warning"}</button>
+          <button type="button" class="prof-mini-btn accent" data-prof-act="attach-mem">Attach</button>
+          <span class="prof-muted prof-ml-auto" data-prof-el="memSnapStatus"></span>
+        </div>
+
+        <div class="prof-diff-bar hidden" data-prof-el="diffBar">
+          <span class="prof-muted">Compare:</span>
+          <select class="prof-select" data-prof-el="selMemA" aria-label="Snapshot A"></select>
+          <span class="prof-muted">→</span>
+          <select class="prof-select" data-prof-el="selMemB" aria-label="Snapshot B"></select>
+        </div>
+
+        <div class="prof-mem-bar-card" data-prof-el="memBarCard">
+          <div class="prof-empty-sm">Take a Memory Snapshot to inspect Heap classes, VM regions, and Leaks. Take two snapshots to compare A → B growth.</div>
+        </div>
+
+        <div class="prof-alerts hidden" data-prof-el="memSuspects"></div>
+
+        <div class="prof-section">
+          <div class="prof-section-head">
+            <span data-prof-el="memTableTitle">Top Classes / Allocations</span>
+            <span class="prof-muted" data-prof-el="memTableMeta"></span>
+          </div>
+          <div class="prof-table-wrap" data-prof-el="memTable"></div>
+        </div>
+      </div>
+
+      <!-- SUBVIEW 4: SYSTEM TRACE (PERFETTO / XCODE INSTRUMENTS) -->
+      <div class="prof-view hidden" data-prof-panel="system">
+        <div class="prof-rec-bar">
+          <select class="prof-select" data-prof-el="sysPresetSel" aria-label="Trace template">
+            ${
+              isAndroid
+                ? `<option value="ui_jank">Perfetto: UI &amp; Frame Jank</option>
+                   <option value="full">Perfetto: Full System + Power</option>
+                   <option value="memory">Perfetto: Memory &amp; ART</option>`
+                : `<option value="Animation Hitches">Instruments: Animation Hitches</option>
+                   <option value="SwiftUI">Instruments: SwiftUI</option>
+                   <option value="App Launch">Instruments: App Launch</option>
+                   <option value="Allocations">Instruments: Allocations</option>
+                   <option value="Leaks">Instruments: Leaks</option>
+                   <option value="Metal System Trace">Instruments: Metal System Trace</option>
+                   <option value="System Trace">Instruments: System Trace</option>`
+            }
+          </select>
+          <div class="prof-seg-group" data-prof-el="sysDurSeg">
+            <button type="button" class="prof-win-btn" data-sys-dur="5">5s</button>
+            <button type="button" class="prof-win-btn active" data-sys-dur="8">8s</button>
+            <button type="button" class="prof-win-btn" data-sys-dur="15">15s</button>
+          </div>
+          <button type="button" class="prof-rec-btn" data-prof-act="rec-sys">
+            <span class="prof-rec-dot"></span>
+            <span data-prof-el="sysRecLabel">Record Trace</span>
+          </button>
+        </div>
+
+        <div class="prof-sys-hint">
+          ${
+            isAndroid
+              ? "Records real <code>.perfetto-trace</code> (ftrace CPU scheduling, SurfaceFlinger FrameTimeline, Choreographer VSync, React Native Systrace). Open directly in <b>ui.perfetto.dev</b> or attach summary to Chat."
+              : "Records real Xcode Instruments <code>.trace</code> bundles via <code>xcrun xctrace</code>. Inspect schemas right here, open 1-click in <b>Xcode Instruments</b>, or attach summary to Chat."
+          }
+        </div>
+
+        <div class="prof-cap-list" data-prof-el="sysCapList">
+          <div class="prof-empty-sm">No system traces recorded yet.</div>
+        </div>
+      </div>
+    </div>
+  `;
+
+  const q = (sel) => container.querySelector(sel);
+  const el = {
+    liveBtn: q('[data-prof-act="toggle-live"]'),
+    liveLabel: q('[data-prof-el="liveLabel"]'),
+    procPicker: q('[data-prof-el="procPicker"]'),
+    procBtn: q('[data-prof-act="toggle-proc-menu"]'),
+    procLabel: q('[data-prof-el="procLabel"]'),
+    procMenu: q('[data-prof-el="procMenu"]'),
+    hudBtn: q('[data-prof-act="toggle-hud"]'),
+    alerts: q('[data-prof-el="alerts"]'),
+    kpiRnBadge: q('[data-prof-el="kpiRnBadge"]'),
+    kpiCpu: q('[data-prof-el="kpiCpu"]'),
+    kpiCpuSub: q('[data-prof-el="kpiCpuSub"]'),
+    kpiMem: q('[data-prof-el="kpiMem"]'),
+    kpiMemSub: q('[data-prof-el="kpiMemSub"]'),
+    kpiFps: q('[data-prof-el="kpiFps"]'),
+    kpiFpsSub: q('[data-prof-el="kpiFpsSub"]'),
+    kpiNet: q('[data-prof-el="kpiNet"]'),
+    kpiNetSub: q('[data-prof-el="kpiNetSub"]'),
+    kpiBat: q('[data-prof-el="kpiBat"]'),
+    kpiBatSub: q('[data-prof-el="kpiBatSub"]'),
+    kpiDisk: q('[data-prof-el="kpiDisk"]'),
+    kpiDiskSub: q('[data-prof-el="kpiDiskSub"]'),
+    legRn: q('[data-prof-el="legRn"]'),
+    memLegend: q('[data-prof-el="memLegend"]'),
+    gfxLegend: q('[data-prof-el="gfxLegend"]'),
+    coresBar: q('[data-prof-el="coresBar"]'),
+    jankStrip: q('[data-prof-el="jankStrip"]'),
+    threadsList: q('[data-prof-el="threadsList"]'),
+    threadMeta: q('[data-prof-el="threadMeta"]'),
+    hwSummary: q('[data-prof-el="hwSummary"]'),
+    hwGrid: q('[data-prof-el="hwGrid"]'),
+    hwToggle: q('[data-prof-act="toggle-hw"]'),
+    chartCpu: q('[data-prof-chart="cpu"]'),
+    chartMem: q('[data-prof-chart="mem"]'),
+    chartGfx: q('[data-prof-chart="gfx"]'),
+    chartNet: q('[data-prof-chart="net"]'),
+    cpuRecBtn: q('[data-prof-act="rec-cpu"]'),
+    cpuRecLabel: q('[data-prof-el="cpuRecLabel"]'),
+    flameCanvas: q('[data-prof-el="flameCanvas"]'),
+    flameTip: q('[data-prof-el="flameTip"]'),
+    flameSearch: q('[data-prof-el="flameSearch"]'),
+    cpuMeta: q('[data-prof-el="cpuMeta"]'),
+    hotTable: q('[data-prof-el="hotTable"]'),
+    cpuCapList: q('[data-prof-el="cpuCapList"]'),
+    memSnapBtn: q('[data-prof-act="mem-snap"]'),
+    memSnapStatus: q('[data-prof-el="memSnapStatus"]'),
+    diffBar: q('[data-prof-el="diffBar"]'),
+    selMemA: q('[data-prof-el="selMemA"]'),
+    selMemB: q('[data-prof-el="selMemB"]'),
+    memBarCard: q('[data-prof-el="memBarCard"]'),
+    memSuspects: q('[data-prof-el="memSuspects"]'),
+    memTableTitle: q('[data-prof-el="memTableTitle"]'),
+    memTableMeta: q('[data-prof-el="memTableMeta"]'),
+    memTable: q('[data-prof-el="memTable"]'),
+    sysPresetSel: q('[data-prof-el="sysPresetSel"]'),
+    sysRecBtn: q('[data-prof-act="rec-sys"]'),
+    sysRecLabel: q('[data-prof-el="sysRecLabel"]'),
+    sysCapList: q('[data-prof-el="sysCapList"]'),
+  };
+
+  // Setup static legends
+  el.memLegend.innerHTML = isAndroid
+    ? `<span class="prof-leg-item"><i class="prof-dot" style="background:#60a5fa"></i>Java</span>
+       <span class="prof-leg-item"><i class="prof-dot" style="background:#3ddc84"></i>Native</span>
+       <span class="prof-leg-item"><i class="prof-dot" style="background:#fbbf24"></i>Gfx</span>
+       <span class="prof-leg-item"><i class="prof-dot" style="background:#c084fc"></i>Code</span>`
+    : `<span class="prof-leg-item"><i class="prof-dot" style="background:var(--accent)"></i>Footprint</span>
+       <span class="prof-leg-item"><i class="prof-dot" style="background:#94a3b8"></i>RSS</span>`;
+
+  el.gfxLegend.innerHTML = isAndroid
+    ? `<span class="prof-leg-item"><i class="prof-dot" style="background:#38bdf8"></i>FPS</span>
+       <span class="prof-leg-item"><i class="prof-dot" style="background:#f87171"></i>P95 ms</span>`
+    : `<span class="prof-leg-item"><i class="prof-dot" style="background:#f59e0b"></i>Wakeups/s</span>
+       <span class="prof-leg-item"><i class="prof-dot" style="background:#38bdf8"></i>Disk KB/s</span>`;
+
+  const flame = new FlameGraphView(el.flameCanvas, el.flameTip);
+
+  // uPlot chart instances
+  const charts = { cpu: null, mem: null, gfx: null, net: null };
+  const syncKey = uPlot.sync(`agy-prof-${platform}`);
+
+  function makeEventDrawHook(getEventsFn) {
+    return (u) => {
+      const evts = getEventsFn();
+      if (!evts.length) return;
+      const c = themeColors(isAndroid);
+      const { left, top, width, height } = u.bbox;
+      const ctx = u.ctx;
+      ctx.save();
+      for (const ev of evts) {
+        const x = u.valToPos(ev.ts / 1000, "x", true);
+        if (x < left || x > left + width) continue;
+        ctx.strokeStyle = ev.kind === "error" ? c.eventErr : ev.kind === "warn" ? c.eventWarn : c.eventInfo;
+        ctx.lineWidth = 1.5;
+        ctx.globalAlpha = 0.72;
+        ctx.beginPath();
+        ctx.moveTo(x, top);
+        ctx.lineTo(x, top + height);
+        ctx.stroke();
+        ctx.fillStyle = ctx.strokeStyle;
+        ctx.beginPath();
+        ctx.arc(x, top + 4, 3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    };
+  }
+
+  function buildCharts() {
+    const c = themeColors(isAndroid);
+    const w = Math.max(240, el.chartCpu.clientWidth || 380);
+    const h = 92;
+
+    const allEvents = () => {
+      const extra = typeof getCorrelatedEvents === "function" ? getCorrelatedEvents() || [] : [];
+      return [...st.events, ...extra];
+    };
+
+    const baseOpts = (series, yLabel, yRange, drawExtra) => ({
+      width: w,
+      height: h,
+      cursor: { sync: { key: syncKey.key, setSeries: false }, drag: { x: false, y: false } },
+      legend: { show: false },
+      scales: {
+        x: { time: true },
+        y: yRange ? { auto: false, range: yRange } : { auto: true, range: (u, min, max) => [0, Math.max(10, max * 1.15)] },
+      },
+      axes: [
+        {
+          stroke: c.axis,
+          grid: { stroke: c.grid, width: 1 },
+          ticks: { stroke: c.grid, width: 1, size: 4 },
+          font: '10px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif',
+          size: 20,
+        },
+        {
+          stroke: c.axis,
+          grid: { stroke: c.grid, width: 1 },
+          ticks: { show: false },
+          font: '10px ui-monospace, SFMono-Regular, Menlo, monospace',
+          size: 38,
+          values: (u, vals) => vals.map((v) => `${Math.round(v)}${yLabel}`),
+        },
+      ],
+      series,
+      hooks: {
+        draw: [makeEventDrawHook(allEvents), ...(drawExtra ? [drawExtra] : [])],
+      },
+    });
+
+    for (const k of Object.keys(charts)) {
+      if (charts[k]) {
+        charts[k].destroy();
+        charts[k] = null;
+      }
+    }
+
+    el.chartCpu.innerHTML = "";
+    charts.cpu = new uPlot(
+      baseOpts(
+        [
+          {},
+          { label: "App %", stroke: c.cpuApp, fill: c.cpuAppFill, width: 1.75 },
+          { label: "System %", stroke: c.cpuSys, width: 1.25, dash: [4, 3] },
+          { label: "RN JS %", stroke: c.cpuRn, width: 1.5 },
+        ],
+        "%",
+        [0, 100]
+      ),
+      [[], [], [], []],
+      el.chartCpu
+    );
+
+    el.chartMem.innerHTML = "";
+    charts.mem = new uPlot(
+      baseOpts(
+        isAndroid
+          ? [
+              {},
+              { label: "Total PSS", stroke: c.memNative, fill: c.cpuAppFill, width: 1.75 },
+              { label: "Native", stroke: c.memJava, width: 1.25 },
+              { label: "Java", stroke: c.memCode, width: 1.25 },
+              { label: "Graphics", stroke: c.memGfx, width: 1.25 },
+            ]
+          : [
+              {},
+              { label: "Footprint", stroke: c.cpuApp, fill: c.cpuAppFill, width: 1.75 },
+              { label: "RSS", stroke: c.cpuSys, width: 1.2, dash: [4, 3] },
+            ],
+        "M",
+        null
+      ),
+      isAndroid ? [[], [], [], [], []] : [[], [], []],
+      el.chartMem
+    );
+
+    el.chartGfx.innerHTML = "";
+    charts.gfx = new uPlot(
+      baseOpts(
+        isAndroid
+          ? [
+              {},
+              { label: "FPS", stroke: c.fpsLine, fill: c.fpsFill, width: 1.6 },
+              { label: "P95 ms", stroke: c.p95Line, width: 1.4 },
+            ]
+          : [
+              {},
+              { label: "Wakeups/s", stroke: c.cpuRn, fill: "rgba(245, 158, 11, 0.12)", width: 1.6 },
+              { label: "Disk KB/s", stroke: c.fpsLine, width: 1.4 },
+            ],
+        "",
+        isAndroid ? [0, 120] : null,
+        isAndroid
+          ? (u) => {
+              // 16.6ms (60fps) frame budget reference line
+              const y = u.valToPos(16.6, "y", true);
+              if (y >= u.bbox.top && y <= u.bbox.top + u.bbox.height) {
+                const ctx = u.ctx;
+                ctx.save();
+                ctx.strokeStyle = "rgba(245, 158, 11, 0.45)";
+                ctx.setLineDash([3, 3]);
+                ctx.lineWidth = 1;
+                ctx.beginPath();
+                ctx.moveTo(u.bbox.left, y);
+                ctx.lineTo(u.bbox.left + u.bbox.width, y);
+                ctx.stroke();
+                ctx.restore();
+              }
+            }
+          : null
+      ),
+      [[], [], []],
+      el.chartGfx
+    );
+
+    el.chartNet.innerHTML = "";
+    charts.net = new uPlot(
+      baseOpts(
+        [
+          {},
+          { label: "RX KB/s", stroke: c.netRx, fill: "rgba(45, 212, 191, 0.12)", width: 1.6 },
+          { label: "TX KB/s", stroke: c.netTx, width: 1.4 },
+        ],
+        "K",
+        null
+      ),
+      [[], [], []],
+      el.chartNet
+    );
+  }
+
+  function resizeCharts() {
+    if (!st.open) return;
+    if (st.subview === "monitor") {
+      const w = Math.max(240, el.chartCpu.clientWidth || 380);
+      for (const k of Object.keys(charts)) {
+        if (charts[k]) charts[k].setSize({ width: w, height: 92 });
+      }
+    } else if (st.subview === "cpu") {
+      flame.render();
+    }
+  }
+
+  if (typeof ResizeObserver !== "undefined") {
+    const ro = new ResizeObserver(() => resizeCharts());
+    ro.observe(container);
+  }
+
+  function updateChartsData() {
+    if (!charts.cpu) buildCharts();
+    const cutoff = Date.now() - st.windowSec * 1000;
+    const vis = st.samples.filter((s) => s.ts >= cutoff);
+    if (!vis.length) return;
+
+    const xs = vis.map((s) => s.ts / 1000);
+    const hasRn = vis.some((s) => s.cpu?.rnDetected);
+    el.legRn.classList.toggle("hidden", !hasRn);
+
+    charts.cpu.setData([
+      xs,
+      vis.map((s) => s.cpu?.appPct ?? 0),
+      vis.map((s) => s.cpu?.totalPct ?? 0),
+      vis.map((s) => (hasRn ? s.cpu?.rnJsThreadPct ?? 0 : null)),
+    ]);
+
+    if (isAndroid) {
+      charts.mem.setData([
+        xs,
+        vis.map((s) => s.memory?.appPssMB ?? 0),
+        vis.map((s) => s.memory?.nativeMB ?? 0),
+        vis.map((s) => s.memory?.javaMB ?? 0),
+        vis.map((s) => s.memory?.graphicsMB ?? 0),
+      ]);
+      charts.gfx.setData([
+        xs,
+        vis.map((s) => s.graphics?.fps ?? 0),
+        vis.map((s) => Math.min(120, s.graphics?.p95 ?? 0)),
+      ]);
+    } else {
+      charts.mem.setData([
+        xs,
+        vis.map((s) => s.memory?.appPssMB ?? 0),
+        vis.map((s) => s.memory?.appRssMB ?? 0),
+      ]);
+      charts.gfx.setData([
+        xs,
+        vis.map((s) => s.battery?.wakeupsPerSec ?? 0),
+        vis.map((s) => (s.storage?.readKBps || 0) + (s.storage?.writeKBps || 0)),
+      ]);
+    }
+
+    charts.net.setData([
+      xs,
+      vis.map((s) => s.network?.rxKBps ?? 0),
+      vis.map((s) => s.network?.txKBps ?? 0),
+    ]);
+  }
+
+  function renderHud(latest) {
+    if (!hudEl) return;
+    if (!st.hudPinned || !latest) {
+      hudEl.classList.add("hidden");
+      return;
+    }
+    hudEl.classList.remove("hidden");
+    const cpu = `${(latest.cpu?.appPct ?? 0).toFixed(0)}%`;
+    const mem = fmtMB(latest.memory?.appPssMB ?? 0);
+    const third = isAndroid
+      ? `${Math.round(latest.graphics?.fps || 0)}fps`
+      : `${Math.round(latest.battery?.wakeupsPerSec || 0)}w/s`;
+    const hasErr = st.anomalies.some((a) => a.severity === "error");
+    hudEl.classList.toggle("warn", hasErr);
+    hudEl.textContent = `CPU ${cpu} · ${mem} · ${third}`;
+  }
+
+  function renderMonitor() {
+    const latest = st.samples[st.samples.length - 1];
+    renderHud(latest);
+
+    // Process label
+    if (st.targetPackage === "__foreground__") {
+      el.procLabel.textContent = st.resolvedPackage ? `Auto · ${st.resolvedPackage}` : "Auto (Foreground)";
+    } else if (st.targetPackage === "__system__") {
+      el.procLabel.textContent = "System (All Processes)";
+    } else {
+      const found = st.processes.find((p) => String(p.packageName) === String(st.targetPackage));
+      el.procLabel.textContent = found?.displayName || st.resolvedPackage || st.targetPackage;
+    }
+
+    // Alerts
+    if (st.anomalies.length) {
+      el.alerts.classList.remove("hidden");
+      el.alerts.innerHTML = st.anomalies
+        .map(
+          (a) =>
+            `<div class="prof-alert ${esc(a.severity)}">
+              <div class="prof-alert-body">
+                <strong>${esc(a.title)}</strong>
+                <span>${esc(a.detail)}</span>
+              </div>
+              <button type="button" class="prof-mini-btn" data-prof-act="attach">Ask AI</button>
+            </div>`
+        )
+        .join("");
+    } else {
+      el.alerts.classList.add("hidden");
+      el.alerts.innerHTML = "";
+    }
+
+    if (!latest) return;
+
+    // KPI Cards
+    el.kpiCpu.textContent = `${(latest.cpu?.appPct ?? 0).toFixed(1)}%`;
+    el.kpiCpuSub.textContent = `Sys ${(latest.cpu?.totalPct ?? 0).toFixed(0)}% · ${latest.cpu?.threadCount || 0} threads · load ${latest.cpu?.load1m ?? 0}`;
+    if (latest.cpu?.rnDetected) {
+      el.kpiRnBadge.classList.remove("hidden");
+      el.kpiRnBadge.textContent = `RN JS ${(latest.cpu.rnJsThreadPct || 0).toFixed(0)}%`;
+      el.kpiRnBadge.classList.toggle("hot", (latest.cpu.rnJsThreadPct || 0) >= 65);
+    } else {
+      el.kpiRnBadge.classList.add("hidden");
+    }
+
+    el.kpiMem.textContent = fmtMB(latest.memory?.appPssMB || latest.memory?.sysUsedMB || 0);
+    el.kpiMemSub.textContent = isAndroid
+      ? `Sys ${fmtMB(latest.memory?.sysUsedMB)} / ${fmtMB(latest.memory?.sysTotalMB)} · ${latest.memory?.views || 0} views · ${latest.memory?.activities || 0} act`
+      : `RSS ${fmtMB(latest.memory?.appRssMB)} · Host ${fmtMB(latest.memory?.sysUsedMB)} / ${fmtMB(latest.memory?.sysTotalMB)}`;
+
+    if (isAndroid) {
+      const g = latest.graphics || {};
+      el.kpiFps.textContent = g.fps ? `${Math.round(g.fps)} fps` : "—";
+      const gpuTxt = g.gpuBusyPct !== null && g.gpuBusyPct !== undefined ? ` · GPU ${g.gpuBusyPct}%` : "";
+      el.kpiFpsSub.textContent = `Jank ${g.jankyPct ?? 0}% · P95 ${g.p95 ?? 0}ms${gpuTxt}`;
+
+      if (g.causes && g.totalFrames > 0) {
+        const c = g.causes;
+        el.jankStrip.classList.remove("hidden");
+        el.jankStrip.innerHTML = `
+          <span>P50 <b>${g.p50}ms</b></span>
+          <span>P90 <b>${g.p90}ms</b></span>
+          <span>P99 <b>${g.p99}ms</b></span>
+          <span class="${c.slowUiThread > 0 ? "warn" : ""}">Slow UI <b>${c.slowUiThread}</b></span>
+          <span class="${c.slowIssueDraw > 0 ? "warn" : ""}">Slow Draw <b>${c.slowIssueDraw}</b></span>
+          <span class="${c.slowBitmapUploads > 0 ? "warn" : ""}">Bitmap <b>${c.slowBitmapUploads}</b></span>
+          <span class="${c.missedVsync > 0 ? "warn" : ""}">VSync <b>${c.missedVsync}</b></span>
+        `;
+      } else {
+        el.jankStrip.classList.add("hidden");
+      }
+    } else {
+      el.kpiFps.textContent = "Metal";
+      el.kpiFpsSub.textContent = "Use Instruments → Animation Hitches for hitch trace";
+    }
+
+    el.kpiNet.textContent = `↓ ${fmtRate(latest.network?.rxKBps || 0)}`;
+    el.kpiNetSub.textContent = `↑ ${fmtRate(latest.network?.txKBps || 0)}`;
+
+    if (isAndroid) {
+      const b = latest.battery || {};
+      const th = latest.thermal || {};
+      el.kpiBat.textContent = b.level != null ? `${b.level}%${th.primaryTempC != null ? ` · ${th.primaryTempC}°C` : ""}` : "—";
+      const pwrTxt = b.currentMa ? `${b.currentMa}mA${b.powerMw ? ` (${(b.powerMw / 1000).toFixed(1)}W)` : ""} · ` : "";
+      el.kpiBatSub.textContent = `${pwrTxt}${b.powerSource || "Battery"} · ${th.statusLabel || "Nominal"}`;
+
+      const s = latest.storage || {};
+      el.kpiDisk.textContent = s.totalGB ? `${s.usedGB} / ${s.totalGB} GB` : "—";
+      el.kpiDiskSub.textContent = s.writeKBps ? `Free ${s.availGB} GB · Write ${fmtRate(s.writeKBps)}` : `Free ${s.availGB || 0} GB`;
+    } else {
+      const b = latest.battery || {};
+      el.kpiBat.textContent = b.energyLabel || "Low";
+      el.kpiBatSub.textContent = `${Math.round(b.wakeupsPerSec || 0)} wakeups/s · Score ${b.energyScore ?? 0}/20 (Sim)`;
+
+      const s = latest.storage || {};
+      el.kpiDisk.textContent = `R ${fmtRate(s.readKBps || 0)}`;
+      el.kpiDiskSub.textContent = `W ${fmtRate(s.writeKBps || 0)}`;
+    }
+
+    // Per-core bars (Android)
+    const cores = latest.cpu?.cores || [];
+    if (cores.length) {
+      el.coresBar.classList.remove("hidden");
+      el.coresBar.innerHTML = cores
+        .map(
+          (co) =>
+            `<div class="prof-core-chip">
+              <span class="prof-core-id">${esc(co.core.toUpperCase())}</span>
+              <div class="prof-core-track"><div class="prof-core-fill" style="width:${Math.min(100, co.pct)}%"></div></div>
+              <span class="prof-core-val">${Math.round(co.pct)}%${co.mhz ? ` · ${(co.mhz / 1000).toFixed(1)}G` : ""}</span>
+            </div>`
+        )
+        .join("");
+    } else {
+      el.coresBar.classList.add("hidden");
+    }
+
+    // Live threads table
+    const threads = latest.threads || [];
+    el.threadMeta.textContent = threads.length ? `(${threads.length} shown · ${latest.cpu?.threadCount || threads.length} total)` : "";
+    if (threads.length) {
+      el.threadsList.innerHTML = threads
+        .slice(0, 14)
+        .map(
+          (t) =>
+            `<div class="prof-thread-row role-${esc(t.role)}">
+              <span class="prof-thr-badge role-${esc(t.role)}">${t.role === "react-native" ? "RN" : esc(t.role)}</span>
+              <span class="prof-thr-name" title="${esc(t.name)}">${esc(t.name)}</span>
+              <span class="prof-thr-state">${esc(t.state)}</span>
+              <div class="prof-thr-bar"><div style="width:${Math.min(100, t.cpuPct)}%"></div></div>
+              <span class="prof-thr-cpu">${t.cpuPct.toFixed(1)}%</span>
+            </div>`
+        )
+        .join("");
+    }
+
+    // Hardware card
+    if (st.hardware) {
+      const hw = st.hardware;
+      el.hwSummary.textContent = `${hw.model || "Device"} · ${hw.connectionType || ""}`;
+      const rows = [
+        ["Device", `${hw.manufacturer ? `${hw.manufacturer} ` : ""}${hw.model || ""}`],
+        ["Connection", hw.connectionType || ""],
+        ["SoC / CPU", `${hw.soc || "—"} (${hw.cpuCores || "?"} cores${hw.cpuMaxMhz ? ` @ ${(hw.cpuMaxMhz / 1000).toFixed(2)} GHz` : ""})`],
+        ["ABI / OS", `${hw.abi || "—"} · ${hw.androidVersion ? `Android ${hw.androidVersion} (API ${hw.apiLevel})` : hw.osVersion || ""}`],
+        ["RAM", hw.totalRamMB ? fmtMB(hw.totalRamMB) : "—"],
+        ["GPU / Render", hw.gpuRenderer || "—"],
+        ["Display", `${hw.displaySize || "—"}${hw.refreshRateHz ? ` @ ${hw.refreshRateHz}Hz` : ""}${hw.displayDensity ? ` (${hw.displayDensity} dpi)` : ""}`],
+        [
+          "Native Tools",
+          isAndroid
+            ? `Perfetto ${hw.tools?.perfetto ? "✓" : "✗"} · Simpleperf ${hw.tools?.simpleperf ? "✓" : "✗"}`
+            : `sim-profiler ${hw.tools?.nativeProfiler ? "✓" : "fallback"} · xctrace ${hw.tools?.xctrace ? "✓" : "✗"}`,
+        ],
+      ];
+      el.hwGrid.innerHTML = rows
+        .map(([k, v]) => `<div class="prof-hw-row"><span class="prof-hw-k">${esc(k)}</span><span class="prof-hw-v">${esc(v)}</span></div>`)
+        .join("");
+    }
+
+    updateChartsData();
+  }
+
+  function renderProcessMenu() {
+    const items = [
+      { value: "__foreground__", label: "Auto (Foreground App)", sub: st.resolvedPackage || "Follows active app" },
+      { value: "__system__", label: "System (All Processes)", sub: isAndroid ? "Device-wide counters" : "All Simulator processes" },
+      ...st.processes.slice(0, 20).map((p) => ({
+        value: String(p.packageName),
+        label: p.displayName || p.packageName,
+        sub: `PID ${p.pid} · ${fmtMB(p.rssMB)}${p.isForeground ? " · Foreground" : ""}${p.isUserApp ? " · User App" : ""}`,
+      })),
+    ];
+    el.procMenu.innerHTML = items
+      .map(
+        (it) =>
+          `<button type="button" class="prof-proc-opt ${String(st.targetPackage) === it.value ? "active" : ""}" data-proc-val="${esc(it.value)}" role="option">
+            <span class="prof-proc-opt-title">${esc(it.label)}</span>
+            <span class="prof-proc-opt-sub">${esc(it.sub)}</span>
+          </button>`
+      )
+      .join("");
+  }
+
+  function renderCpuView() {
+    const rec = st.recordings.cpu;
+    el.cpuRecBtn.classList.toggle("recording", Boolean(rec));
+    el.cpuRecLabel.textContent = rec
+      ? `Stop (${Math.max(1, Math.round((Date.now() - rec.startedAt) / 1000))}s / ${rec.durationSec}s)`
+      : "Record CPU";
+
+    const cpuCaps = st.captures.filter((c) => c.kind === "cpu");
+    if (!st.selectedCpuCaptureId && cpuCaps.length) {
+      st.selectedCpuCaptureId = cpuCaps[0].id;
+    }
+    const cur = cpuCaps.find((c) => c.id === st.selectedCpuCaptureId) || cpuCaps[0] || null;
+
+    if (cur) {
+      el.cpuMeta.textContent = `${cur.packageName} · ${cur.engine} · ${cur.durationSec}s${cur.sampleCount ? ` · ${cur.sampleCount} samples` : ""}`;
+      flame.setData(cur.flameRoot);
+      if (cur.hotFunctions?.length) {
+        el.hotTable.innerHTML = `<table class="prof-table">
+          <thead><tr><th>Function / Symbol</th><th>Cat</th><th class="num">Self %</th><th class="num">Total %</th></tr></thead>
+          <tbody>${cur.hotFunctions
+            .slice(0, 35)
+            .map(
+              (f) => `<tr>
+                <td class="mono clip" title="${esc(f.name)}">${esc(f.name)}</td>
+                <td><span class="fg-cat-pill cat-${esc(f.category)}">${esc(f.category === "react-native" ? "RN" : f.category)}</span></td>
+                <td class="num mono">${f.selfPct.toFixed(1)}%</td>
+                <td class="num mono">${f.totalPct.toFixed(1)}%</td>
+              </tr>`
+            )
+            .join("")}</tbody></table>`;
+      } else {
+        el.hotTable.innerHTML = `<div class="prof-empty-sm">${esc(cur.note || "No symbol frames parsed for this trace.")}</div>`;
+      }
+    } else {
+      el.cpuMeta.textContent = "No capture yet";
+      flame.setData(null);
+    }
+
+    el.cpuCapList.innerHTML = cpuCaps.length
+      ? cpuCaps
+          .map(
+            (c) => `<div class="prof-cap-row ${cur && c.id === cur.id ? "active" : ""}" data-select-cpu="${esc(c.id)}">
+              <div class="prof-cap-info">
+                <strong>${esc(c.packageName)}</strong>
+                <span>${esc(c.engine)} · ${c.durationSec}s · ${fmtTime(c.ts)}${c.note ? ` · ${esc(c.note.slice(0, 50))}` : ""}</span>
+              </div>
+              <div class="prof-cap-actions">
+                ${c.filePath ? `<button type="button" class="prof-mini-btn" data-open-cap="${esc(c.filePath)}" data-reveal="1">Reveal</button>` : ""}
+                ${c.filePath && c.filePath.endsWith(".trace") ? `<button type="button" class="prof-mini-btn" data-open-cap="${esc(c.filePath)}">Instruments</button>` : ""}
+                <button type="button" class="prof-mini-btn danger" data-del-cap="${esc(c.id)}">×</button>
+              </div>
+            </div>`
+          )
+          .join("")
+      : `<div class="prof-empty-sm">No CPU traces captured yet.</div>`;
+  }
+
+  function renderMemoryView() {
+    const memCaps = st.captures.filter((c) => c.kind === "memory");
+    if (!memCaps.length) {
+      el.diffBar.classList.add("hidden");
+      return;
+    }
+
+    if (!st.selectedMemB || !memCaps.some((c) => c.id === st.selectedMemB)) {
+      st.selectedMemB = memCaps[0].id;
+    }
+    if (memCaps.length >= 2) {
+      if (!st.selectedMemA || !memCaps.some((c) => c.id === st.selectedMemA)) {
+        st.selectedMemA = memCaps[1].id;
+      }
+      el.diffBar.classList.remove("hidden");
+      const optsHtml = memCaps
+        .map((c, idx) => `<option value="${esc(c.id)}">#${memCaps.length - idx} · ${fmtMB((c.meminfo?.totalPssKB || 0) / 1024)} (${fmtTime(c.ts)})</option>`)
+        .join("");
+      el.selMemA.innerHTML = `<option value="">Single Snapshot</option>${optsHtml}`;
+      el.selMemB.innerHTML = optsHtml;
+      el.selMemA.value = st.selectedMemA || "";
+      el.selMemB.value = st.selectedMemB || "";
+    } else {
+      el.diffBar.classList.add("hidden");
+      st.selectedMemA = "";
+    }
+
+    const snapB = memCaps.find((c) => c.id === st.selectedMemB) || memCaps[0];
+    const snapA = st.selectedMemA && st.selectedMemA !== snapB.id ? memCaps.find((c) => c.id === st.selectedMemA) : null;
+    const m = snapB.meminfo || {};
+    const totalKB = Math.max(1, m.totalPssKB || 1);
+
+    const segs = [
+      { label: isAndroid ? "Java Heap" : "JS / JIT", kb: m.javaHeapKB || 0, color: "#60a5fa" },
+      { label: isAndroid ? "Native Heap" : "Malloc / Native", kb: m.nativeHeapKB || 0, color: "#3ddc84" },
+      { label: "Graphics", kb: m.graphicsKB || 0, color: "#fbbf24" },
+      { label: "Code", kb: m.codeKB || 0, color: "#c084fc" },
+      { label: "Stack", kb: m.stackKB || 0, color: "#f472b6" },
+      { label: "Other", kb: (m.privateOtherKB || 0) + (m.systemKB || 0), color: "#94a3b8" },
+    ];
+
+    const deltaPss = snapA ? round1Diff((m.totalPssKB - (snapA.meminfo?.totalPssKB || 0)) / 1024) : null;
+
+    el.memBarCard.innerHTML = `
+      <div class="prof-mem-summary">
+        <div>
+          <strong>${esc(snapB.packageName)}</strong>
+          <span class="prof-muted"> · ${fmtTime(snapB.ts)}${snapB.hprof?.leakCount ? ` · <b class="txt-err">${snapB.hprof.leakCount} leaks</b>` : ""}</span>
+        </div>
+        <div class="prof-mem-total">
+          ${fmtMB(totalKB / 1024)}
+          ${deltaPss !== null ? `<span class="prof-delta ${deltaPss > 0 ? "up" : "down"}">${deltaPss > 0 ? "+" : ""}${deltaPss} MB</span>` : ""}
+        </div>
+      </div>
+      <div class="prof-stack-bar">
+        ${segs
+          .filter((s) => s.kb > 0)
+          .map((s) => `<div style="width:${Math.max(1.5, (s.kb / totalKB) * 100)}%;background:${s.color}" title="${esc(s.label)}: ${fmtKB(s.kb)}"></div>`)
+          .join("")}
+      </div>
+      <div class="prof-mem-cats">
+        ${segs
+          .map((s) => `<span><i class="prof-dot" style="background:${s.color}"></i>${esc(s.label)} <b>${fmtKB(s.kb)}</b></span>`)
+          .join("")}
+      </div>
+      ${
+        isAndroid
+          ? `<div class="prof-mem-objs">
+              <span>Views <b>${m.views || 0}</b></span>
+              <span>Activities <b>${m.activities || 0}</b></span>
+              <span>WebViews <b>${m.webViews || 0}</b></span>
+              <span>Binders <b>${(m.localBinders || 0) + (m.proxyBinders || 0)}</b></span>
+              <span>Swap <b>${fmtKB(m.totalSwapPssKB || 0)}</b></span>
+            </div>`
+          : ""
+      }
+      ${snapB.note ? `<div class="prof-note">${esc(snapB.note)}</div>` : ""}
+    `;
+
+    // Suspected leaks
+    const suspects = snapB.hprof?.suspects || [];
+    if (suspects.length) {
+      el.memSuspects.classList.remove("hidden");
+      el.memSuspects.innerHTML = suspects
+        .slice(0, 8)
+        .map(
+          (su) => `<div class="prof-alert warn">
+            <div class="prof-alert-body">
+              <strong>${esc(su.name)} (${su.count}× · ${fmtKB(su.shallowKB)})</strong>
+              <span>${esc(su.reason)}</span>
+            </div>
+          </div>`
+        )
+        .join("");
+    } else {
+      el.memSuspects.classList.add("hidden");
+    }
+
+    // Classes / Diff Table
+    const classesB = snapB.hprof?.topClasses || [];
+    if (snapA && classesB.length) {
+      const mapA = new Map((snapA.hprof?.topClasses || []).map((c) => [c.name, c]));
+      const rows = classesB
+        .map((c) => {
+          const prev = mapA.get(c.name);
+          return {
+            name: c.name,
+            count: c.count,
+            dCount: c.count - (prev?.count || 0),
+            kb: c.shallowKB,
+            dKB: Math.round((c.shallowKB - (prev?.shallowKB || 0)) * 10) / 10,
+          };
+        })
+        .sort((a, b) => b.dKB - a.dKB || b.kb - a.kb);
+
+      el.memTableTitle.textContent = "Heap Diff (A → B Growth)";
+      el.memTableMeta.textContent = `${rows.length} classes`;
+      el.memTable.innerHTML = `<table class="prof-table">
+        <thead><tr><th>Class</th><th class="num">Δ Count</th><th class="num">Δ Size</th><th class="num">Total</th></tr></thead>
+        <tbody>${rows
+          .slice(0, 35)
+          .map(
+            (r) => `<tr>
+              <td class="mono clip" title="${esc(r.name)}">${esc(r.name)}</td>
+              <td class="num mono ${r.dCount > 0 ? "txt-err" : r.dCount < 0 ? "txt-ok" : ""}">${r.dCount > 0 ? `+${r.dCount}` : r.dCount}</td>
+              <td class="num mono ${r.dKB > 0 ? "txt-err" : r.dKB < 0 ? "txt-ok" : ""}">${r.dKB > 0 ? `+${fmtKB(r.dKB)}` : fmtKB(r.dKB)}</td>
+              <td class="num mono">${fmtKB(r.kb)}</td>
+            </tr>`
+          )
+          .join("")}</tbody></table>`;
+    } else if (classesB.length) {
+      el.memTableTitle.textContent = `Top Heap Classes (${snapB.hprof?.uniqueClasses || classesB.length} unique)`;
+      el.memTableMeta.textContent = snapB.hprof?.totalShallowMB ? `Total shallow ${snapB.hprof.totalShallowMB} MB` : "";
+      el.memTable.innerHTML = `<table class="prof-table">
+        <thead><tr><th>Class</th><th class="num">Instances</th><th class="num">Size</th></tr></thead>
+        <tbody>${classesB
+          .slice(0, 35)
+          .map(
+            (c) => `<tr>
+              <td class="mono clip" title="${esc(c.name)}">${esc(c.name)}</td>
+              <td class="num mono">${c.count.toLocaleString()}</td>
+              <td class="num mono">${fmtKB(c.shallowKB)}</td>
+            </tr>`
+          )
+          .join("")}</tbody></table>`;
+    } else if (snapB.regions?.length) {
+      el.memTableTitle.textContent = "VM Memory Regions (vmmap)";
+      el.memTableMeta.textContent = `${snapB.regions.length} regions`;
+      el.memTable.innerHTML = `<table class="prof-table">
+        <thead><tr><th>Region</th><th class="num">Dirty</th><th class="num">Resident</th></tr></thead>
+        <tbody>${snapB.regions
+          .map(
+            (r) => `<tr>
+              <td class="mono clip">${esc(r.name)}</td>
+              <td class="num mono">${fmtKB(r.dirtyKB)}</td>
+              <td class="num mono">${fmtKB(r.residentKB)}</td>
+            </tr>`
+          )
+          .join("")}</tbody></table>`;
+    } else {
+      el.memTable.innerHTML = `<div class="prof-empty-sm">Detailed class table requires a debuggable build; Meminfo category breakdown above is complete.</div>`;
+    }
+  }
+
+  function renderSystemView() {
+    const rec = st.recordings.system;
+    el.sysRecBtn.classList.toggle("recording", Boolean(rec));
+    el.sysRecLabel.textContent = rec
+      ? `Stop (${Math.max(1, Math.round((Date.now() - rec.startedAt) / 1000))}s / ${rec.durationSec}s)`
+      : "Record Trace";
+
+    const sysCaps = st.captures.filter((c) => c.kind === "system");
+    el.sysCapList.innerHTML = sysCaps.length
+      ? sysCaps
+          .map(
+            (c) => `<div class="prof-cap-row">
+              <div class="prof-cap-info">
+                <strong>${esc(c.preset || c.engine)} · ${esc(c.packageName)}</strong>
+                <span>${c.durationSec}s · ${fmtKB(c.sizeKB)} · Avg CPU ${c.summary?.avgCpuPct ?? 0}% · Peak RAM ${fmtMB(c.summary?.peakMemMB || 0)}${c.summary?.jankyPct != null ? ` · Jank ${c.summary.jankyPct}%` : ""} · ${fmtTime(c.ts)}</span>
+                ${c.schemas?.length ? `<span class="prof-schemas">Tables: ${esc(c.schemas.slice(0, 5).join(", "))}</span>` : ""}
+              </div>
+              <div class="prof-cap-actions">
+                ${
+                  isAndroid && c.filePath
+                    ? `<button type="button" class="prof-mini-btn accent" data-open-perfetto="${esc(c.filePath)}">Perfetto UI</button>`
+                    : ""
+                }
+                ${
+                  !isAndroid && c.filePath
+                    ? `<button type="button" class="prof-mini-btn accent" data-open-cap="${esc(c.filePath)}">Instruments</button>`
+                    : ""
+                }
+                ${c.filePath ? `<button type="button" class="prof-mini-btn" data-open-cap="${esc(c.filePath)}" data-reveal="1">Reveal</button>` : ""}
+                <button type="button" class="prof-mini-btn" data-attach-sys="${esc(c.id)}">Attach</button>
+                <button type="button" class="prof-mini-btn danger" data-del-cap="${esc(c.id)}">×</button>
+              </div>
+            </div>`
+          )
+          .join("")
+      : `<div class="prof-empty-sm">No ${isAndroid ? "Perfetto" : "Xcode Instruments"} traces recorded yet.</div>`;
+  }
+
+  function round1Diff(v) {
+    return Math.round(v * 10) / 10;
+  }
+
+  function applyPollData(data) {
+    if (!data) return;
+    st.live = Boolean(data.running);
+    el.liveBtn.classList.toggle("active", st.live);
+    el.liveLabel.textContent = st.live ? "Live" : "Paused";
+    onLiveChange?.(st.live);
+
+    if (data.hardware) st.hardware = data.hardware;
+    if (Array.isArray(data.processes)) st.processes = data.processes;
+    if (data.resolvedPackage !== undefined) st.resolvedPackage = data.resolvedPackage;
+    if (data.resolvedPid !== undefined) st.resolvedPid = data.resolvedPid;
+    if (Array.isArray(data.events)) st.events = data.events;
+    if (Array.isArray(data.anomalies)) st.anomalies = data.anomalies;
+    if (data.recordings) st.recordings = data.recordings;
+    if (Array.isArray(data.captures)) st.captures = data.captures;
+
+    if (Array.isArray(data.samples) && data.samples.length) {
+      for (const s of data.samples) {
+        if (!st.samples.length || s.seq > st.samples[st.samples.length - 1].seq) {
+          st.samples.push(s);
+        }
+      }
+      if (st.samples.length > 360) st.samples.splice(0, st.samples.length - 360);
+      st.latestSeq = st.samples[st.samples.length - 1].seq;
+    }
+
+    renderMonitor();
+    if (st.procMenuOpen) renderProcessMenu();
+    if (st.subview === "cpu") renderCpuView();
+    if (st.subview === "memory") renderMemoryView();
+    if (st.subview === "system") renderSystemView();
+  }
+
+  async function pollOnce() {
+    if (st.polling) return;
+    st.polling = true;
+    try {
+      const res = await callProfiler("poll", { sinceSeq: st.latestSeq });
+      applyPollData(res);
+    } catch {
+      // ignore transient poll errors
+    } finally {
+      st.polling = false;
+    }
+  }
+
+  function ensurePollLoop() {
+    if (st.pollTimer) return;
+    st.pollTimer = setInterval(() => {
+      if (!st.open && !st.hudPinned && !st.recordings.cpu && !st.recordings.system) {
+        clearInterval(st.pollTimer);
+        st.pollTimer = null;
+        return;
+      }
+      pollOnce();
+    }, 1000);
+  }
+
+  async function startLive() {
+    try {
+      const res = await callProfiler("start", { packageName: st.targetPackage, intervalMs: 1000 });
+      applyPollData(res);
+      ensurePollLoop();
+    } catch (e) {
+      showToast?.(e?.message || "Failed to start profiler", 2800);
+    }
+  }
+
+  async function stopLive() {
+    try {
+      await callProfiler("stop", {});
+      st.live = false;
+      el.liveBtn.classList.remove("active");
+      el.liveLabel.textContent = "Paused";
+      onLiveChange?.(false);
+    } catch {}
+  }
+
+  function buildAttachSummary(mode = "monitor", sysCapId = null) {
+    const hw = st.hardware || {};
+    const latest = st.samples[st.samples.length - 1];
+    const lines = [
+      `# ${isAndroid ? "Android" : "iOS Simulator"} Profiler Report (${hw.model || "Device"})`,
+      `- Target: ${st.resolvedPackage || st.targetPackage}${st.resolvedPid ? ` (PID ${st.resolvedPid})` : ""}`,
+      `- Environment: ${hw.connectionType || platform} · ${hw.soc || ""} · ${hw.abi || ""} · RAM ${fmtMB(hw.totalRamMB || 0)}`,
+    ];
+
+    if (mode === "cpu") {
+      const cur = st.captures.find((c) => c.kind === "cpu" && c.id === st.selectedCpuCaptureId) || st.captures.find((c) => c.kind === "cpu");
+      if (cur) {
+        lines.push(`- CPU Capture: ${cur.engine}, ${cur.durationSec}s, ${cur.sampleCount || 0} samples`);
+        if (cur.hotFunctions?.length) {
+          lines.push("\n## Top Hot Functions (Bottom-Up)");
+          for (const f of cur.hotFunctions.slice(0, 15)) {
+            lines.push(`- [${f.category}] ${f.name} — Self ${f.selfPct}% | Total ${f.totalPct}%`);
+          }
+        }
+      }
+    } else if (mode === "memory") {
+      const memCaps = st.captures.filter((c) => c.kind === "memory");
+      const snapB = memCaps.find((c) => c.id === st.selectedMemB) || memCaps[0];
+      const snapA = st.selectedMemA ? memCaps.find((c) => c.id === st.selectedMemA) : null;
+      if (snapB) {
+        const m = snapB.meminfo || {};
+        lines.push(`- Memory Snapshot (${snapB.packageName}): Total ${fmtMB((m.totalPssKB || 0) / 1024)} (Java/JS ${fmtKB(m.javaHeapKB)}, Native ${fmtKB(m.nativeHeapKB)}, Graphics ${fmtKB(m.graphicsKB)}, Code ${fmtKB(m.codeKB)})`);
+        if (snapA) {
+          const dMB = round1Diff(((m.totalPssKB || 0) - (snapA.meminfo?.totalPssKB || 0)) / 1024);
+          lines.push(`- Snapshot Diff (A → B): ${dMB >= 0 ? "+" : ""}${dMB} MB`);
+        }
+        if (snapB.hprof?.suspects?.length) {
+          lines.push("\n## Suspected Leaks");
+          for (const s of snapB.hprof.suspects.slice(0, 10)) {
+            lines.push(`- ${s.name} (${s.count}×, ${fmtKB(s.shallowKB)}): ${s.reason}`);
+          }
+        }
+        if (snapB.hprof?.topClasses?.length) {
+          lines.push("\n## Top Heap Classes");
+          for (const c of snapB.hprof.topClasses.slice(0, 15)) {
+            lines.push(`- ${c.name}: ${c.count} instances (${fmtKB(c.shallowKB)})`);
+          }
+        }
+      }
+    } else if (mode === "system" && sysCapId) {
+      const c = st.captures.find((x) => x.id === sysCapId);
+      if (c) {
+        lines.push(`- Trace: ${c.engine} (${c.preset}), ${c.durationSec}s, ${fmtKB(c.sizeKB)}, file: ${c.filePath || "n/a"}`);
+        if (c.summary) {
+          lines.push(`- Window Metrics: Avg CPU ${c.summary.avgCpuPct}%, Peak CPU ${c.summary.peakCpuPct}%, Peak RAM ${fmtMB(c.summary.peakMemMB || 0)}${c.summary.jankyPct != null ? `, Jank ${c.summary.jankyPct}%, P95 ${c.summary.p95Ms}ms` : ""}`);
+        }
+      }
+    } else if (latest) {
+      const win = st.samples.slice(-Math.min(st.samples.length, st.windowSec));
+      const avgCpu = (win.reduce((a, s) => a + (s.cpu?.appPct || 0), 0) / win.length).toFixed(1);
+      const peakCpu = Math.max(...win.map((s) => s.cpu?.appPct || 0)).toFixed(1);
+      const peakMem = Math.max(...win.map((s) => s.memory?.appPssMB || 0)).toFixed(1);
+      lines.push(`- Live Window (${win.length}s): App CPU avg ${avgCpu}% / peak ${peakCpu}% · Peak RAM ${peakMem} MB · RN detected: ${latest.cpu?.rnDetected ? `yes (JS thread ${latest.cpu.rnJsThreadPct}%)` : "no"}`);
+      if (isAndroid) {
+        const g = latest.graphics || {};
+        lines.push(`- Graphics: ${g.fps || 0} fps · Jank ${g.jankyPct || 0}% · P50/P90/P95/P99 = ${g.p50}/${g.p90}/${g.p95}/${g.p99}ms${g.gpuBusyPct != null ? ` · GPU ${g.gpuBusyPct}%` : ""}`);
+        lines.push(`- Battery & Thermal: ${latest.battery?.level ?? "?"}% · ${latest.thermal?.primaryTempC ?? "?"}°C (${latest.thermal?.statusLabel || "Nominal"})${latest.battery?.currentMa ? ` · ${latest.battery.currentMa}mA` : ""}`);
+      } else {
+        lines.push(`- Energy & Disk: ${latest.battery?.energyLabel || "Low"} (${latest.battery?.wakeupsPerSec || 0} wakeups/s) · Disk R ${fmtRate(latest.storage?.readKBps || 0)} / W ${fmtRate(latest.storage?.writeKBps || 0)}`);
+      }
+      if (st.anomalies.length) {
+        lines.push("\n## Detected Anomalies");
+        for (const a of st.anomalies) lines.push(`- [${a.severity.toUpperCase()}] ${a.title}: ${a.detail}`);
+      }
+      if (latest.threads?.length) {
+        lines.push("\n## Top Active Threads");
+        for (const t of latest.threads.slice(0, 8)) {
+          lines.push(`- [${t.role}] ${t.name} (TID ${t.tid}): ${t.cpuPct}% (${t.state})`);
+        }
+      }
+    }
+
+    return {
+      label: `${isAndroid ? "Android" : "iOS"} Profiler (${st.resolvedPackage || hw.model || "Live"})`,
+      description: `Hardware & App performance telemetry (${mode})`,
+      text: lines.join("\n"),
+    };
+  }
+
+  // Event delegation
+  container.addEventListener("click", async (e) => {
+    const subBtn = e.target.closest("[data-prof-view]");
+    if (subBtn) {
+      st.subview = subBtn.dataset.profView;
+      container.querySelectorAll("[data-prof-view]").forEach((b) => {
+        const active = b.dataset.profView === st.subview;
+        b.classList.toggle("active", active);
+        b.setAttribute("aria-selected", String(active));
+      });
+      container.querySelectorAll("[data-prof-panel]").forEach((p) => {
+        p.classList.toggle("hidden", p.dataset.profPanel !== st.subview);
+      });
+      if (st.subview === "monitor") resizeCharts();
+      if (st.subview === "cpu") renderCpuView();
+      if (st.subview === "memory") renderMemoryView();
+      if (st.subview === "system") renderSystemView();
+      return;
+    }
+
+    const winBtn = e.target.closest("[data-prof-win]");
+    if (winBtn) {
+      st.windowSec = Number(winBtn.dataset.profWin) || 60;
+      container.querySelectorAll("[data-prof-win]").forEach((b) => b.classList.toggle("active", b === winBtn));
+      updateChartsData();
+      return;
+    }
+
+    const engBtn = e.target.closest("[data-cpu-eng]");
+    if (engBtn) {
+      st.cpuEngine = engBtn.dataset.cpuEng;
+      container.querySelectorAll("[data-cpu-eng]").forEach((b) => b.classList.toggle("active", b === engBtn));
+      return;
+    }
+
+    const durBtn = e.target.closest("[data-cpu-dur]");
+    if (durBtn) {
+      st.cpuDuration = Number(durBtn.dataset.cpuDur) || 6;
+      container.querySelectorAll("[data-cpu-dur]").forEach((b) => b.classList.toggle("active", b === durBtn));
+      return;
+    }
+
+    const sysDurBtn = e.target.closest("[data-sys-dur]");
+    if (sysDurBtn) {
+      st.sysDuration = Number(sysDurBtn.dataset.sysDur) || 8;
+      container.querySelectorAll("[data-sys-dur]").forEach((b) => b.classList.toggle("active", b === sysDurBtn));
+      return;
+    }
+
+    const procOpt = e.target.closest("[data-proc-val]");
+    if (procOpt) {
+      st.targetPackage = procOpt.dataset.procVal;
+      st.procMenuOpen = false;
+      el.procMenu.classList.add("hidden");
+      el.procBtn.setAttribute("aria-expanded", "false");
+      if (st.live) await startLive();
+      else renderMonitor();
+      return;
+    }
+
+    const selCpu = e.target.closest("[data-select-cpu]");
+    if (selCpu && !e.target.closest("button")) {
+      st.selectedCpuCaptureId = selCpu.dataset.selectCpu;
+      renderCpuView();
+      return;
+    }
+
+    const openPerf = e.target.closest("[data-open-perfetto]");
+    if (openPerf) {
+      const fp = openPerf.dataset.openPerfetto;
+      await callProfiler("open_trace", { filePath: fp, reveal: true }).catch(() => {});
+      onOpenExternalUrl?.("https://ui.perfetto.dev");
+      showToast?.("Revealed .perfetto-trace — drag it onto ui.perfetto.dev", 3200);
+      return;
+    }
+
+    const openCap = e.target.closest("[data-open-cap]");
+    if (openCap) {
+      try {
+        await callProfiler("open_trace", { filePath: openCap.dataset.openCap, reveal: openCap.dataset.reveal === "1" });
+      } catch (err) {
+        showToast?.(err?.message || "Failed to open trace", 2600);
+      }
+      return;
+    }
+
+    const delCap = e.target.closest("[data-del-cap]");
+    if (delCap) {
+      await callProfiler("delete_capture", { id: delCap.dataset.delCap }).catch(() => {});
+      await pollOnce();
+      return;
+    }
+
+    const attachSys = e.target.closest("[data-attach-sys]");
+    if (attachSys) {
+      onAttachToChat?.(buildAttachSummary("system", attachSys.dataset.attachSys));
+      return;
+    }
+
+    const actBtn = e.target.closest("[data-prof-act]");
+    if (!actBtn) return;
+    const act = actBtn.dataset.profAct;
+
+    if (act === "toggle-live") {
+      if (st.live) await stopLive();
+      else await startLive();
+    } else if (act === "toggle-proc-menu") {
+      st.procMenuOpen = !st.procMenuOpen;
+      el.procMenu.classList.toggle("hidden", !st.procMenuOpen);
+      el.procBtn.setAttribute("aria-expanded", String(st.procMenuOpen));
+      if (st.procMenuOpen) renderProcessMenu();
+    } else if (act === "toggle-hud") {
+      st.hudPinned = !st.hudPinned;
+      el.hudBtn.classList.toggle("active", st.hudPinned);
+      if (st.hudPinned && !st.live) await startLive();
+      renderHud(st.samples[st.samples.length - 1]);
+    } else if (act === "clear") {
+      st.samples = [];
+      st.events = [];
+      st.anomalies = [];
+      st.latestSeq = 0;
+      await callProfiler("clear", {}).catch(() => {});
+      if (charts.cpu) buildCharts();
+      renderMonitor();
+    } else if (act === "toggle-hw") {
+      st.hwExpanded = !st.hwExpanded;
+      el.hwGrid.classList.toggle("hidden", !st.hwExpanded);
+      el.hwToggle.setAttribute("aria-expanded", String(st.hwExpanded));
+    } else if (act === "attach") {
+      onAttachToChat?.(buildAttachSummary(st.subview));
+    } else if (act === "attach-cpu") {
+      onAttachToChat?.(buildAttachSummary("cpu"));
+    } else if (act === "attach-mem") {
+      onAttachToChat?.(buildAttachSummary("memory"));
+    } else if (act === "flame-reset") {
+      flame.resetZoom();
+    } else if (act === "rec-cpu") {
+      try {
+        if (st.recordings.cpu) {
+          showToast?.("Finalizing CPU Flame Graph…");
+          const res = await callProfiler("cpu_trace_stop", {});
+          if (res?.capture?.id) st.selectedCpuCaptureId = res.capture.id;
+        } else {
+          await callProfiler("cpu_trace_start", {
+            packageName: st.targetPackage,
+            engine: st.cpuEngine,
+            durationSec: st.cpuDuration,
+          });
+          ensurePollLoop();
+        }
+        await pollOnce();
+      } catch (err) {
+        showToast?.(err?.message || "CPU trace failed", 3000);
+      }
+    } else if (act === "mem-snap") {
+      el.memSnapBtn.disabled = true;
+      el.memSnapStatus.textContent = "Capturing heap & leaks…";
+      try {
+        const res = await callProfiler("memory_snapshot", { packageName: st.targetPackage, includeHeap: true });
+        if (res?.capture?.id) {
+          st.selectedMemA = st.selectedMemB || "";
+          st.selectedMemB = res.capture.id;
+        }
+        await pollOnce();
+        el.memSnapStatus.textContent = "Captured";
+      } catch (err) {
+        el.memSnapStatus.textContent = "";
+        showToast?.(err?.message || "Memory snapshot failed", 3000);
+      } finally {
+        el.memSnapBtn.disabled = false;
+      }
+    } else if (act === "force-gc") {
+      try {
+        await callProfiler("force_gc", { packageName: st.targetPackage });
+        showToast?.(isAndroid ? "Triggered ART GC" : "Triggered iOS Memory Warning");
+        await pollOnce();
+      } catch (err) {
+        showToast?.(err?.message || "GC failed", 2400);
+      }
+    } else if (act === "rec-sys") {
+      try {
+        if (st.recordings.system) {
+          showToast?.("Pulling trace bundle…");
+          await callProfiler("system_trace_stop", {});
+        } else {
+          await callProfiler("system_trace_start", {
+            packageName: st.targetPackage,
+            preset: el.sysPresetSel.value || st.sysPreset,
+            durationSec: st.sysDuration,
+          });
+          ensurePollLoop();
+        }
+        await pollOnce();
+      } catch (err) {
+        showToast?.(err?.message || "System trace failed", 3000);
+      }
+    }
+  });
+
+  el.flameSearch.addEventListener("input", () => flame.setSearch(el.flameSearch.value));
+  el.selMemA.addEventListener("change", () => {
+    st.selectedMemA = el.selMemA.value;
+    renderMemoryView();
+  });
+  el.selMemB.addEventListener("change", () => {
+    st.selectedMemB = el.selMemB.value;
+    renderMemoryView();
+  });
+
+  document.addEventListener("pointerdown", (e) => {
+    if (st.procMenuOpen && !el.procPicker.contains(e.target)) {
+      st.procMenuOpen = false;
+      el.procMenu.classList.add("hidden");
+      el.procBtn.setAttribute("aria-expanded", "false");
+    }
+  });
+
+  return {
+    async setOpen(open) {
+      st.open = Boolean(open);
+      if (st.open) {
+        if (!charts.cpu) buildCharts();
+        else resizeCharts();
+        if (!st.live) {
+          await startLive();
+        } else {
+          ensurePollLoop();
+          await pollOnce();
+        }
+      } else if (!st.hudPinned && !st.recordings.cpu && !st.recordings.system) {
+        await stopLive();
+      }
+    },
+    onThemeChanged() {
+      if (charts.cpu) {
+        buildCharts();
+        updateChartsData();
+      }
+      if (st.subview === "cpu") flame.render();
+    },
+    onDeviceChanged() {
+      st.samples = [];
+      st.events = [];
+      st.anomalies = [];
+      st.latestSeq = 0;
+      st.hardware = null;
+      if (st.open || st.hudPinned) {
+        startLive();
+      }
+    },
+    getState() {
+      return st;
+    },
+  };
+}

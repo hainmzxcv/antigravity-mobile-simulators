@@ -203,6 +203,7 @@ install_ios_plugin() {
       --exclude='node_modules' \
       --exclude='data' \
       --exclude='bin/sim-streamer' \
+      --exclude='bin/sim-profiler' \
       --exclude='.DS_Store' \
       "${src}/" "${dst}/"
     success "Copied bundle to ${dst} (preserved custom data/)"

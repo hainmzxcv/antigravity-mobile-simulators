@@ -47,6 +47,7 @@
       </div>
 
       <div class="topbar-right">
+        <button id="profHudPill" type="button" class="prof-hud-pill hidden" data-tip="Live Profiler HUD — click to open Profiler"></button>
         <div class="fps-seg" role="group" aria-label="Refresh rate">
           <button id="btnFps60" type="button" class="fps-opt active" data-fps="60" data-tip="60 FPS stream">60</button>
           <button id="btnFps120" type="button" class="fps-opt" data-fps="120" data-tip="120 FPS stream">120</button>
@@ -163,6 +164,10 @@
               <span id="dockNetDot" class="dock-tab-dot hidden"></span>
               <span>Network</span>
               <span id="netCountBadge" class="dock-tab-cnt">0</span>
+            </button>
+            <button type="button" class="dock-tab" data-dock-tab="profiler" role="tab" aria-selected="false">
+              <span id="dockProfDot" class="dock-tab-dot hidden"></span>
+              <span>Profiler</span>
             </button>
             <button type="button" class="dock-tab" data-dock-tab="apps" role="tab" aria-selected="false">
               <span>Apps</span>
@@ -717,6 +722,9 @@
             </div>
           </section>
 
+          <!-- Docked Pane 4.5: Hardware Monitor & Deep Profiler -->
+          <section id="profilerDrawer" class="drawer dock-pane profiler-drawer hidden" aria-label="Hardware Monitor and Profiler"></section>
+
           <!-- Docked Pane 5: Capture Settings & Keyboard Shortcuts -->
           <section id="settingsDrawer" class="drawer dock-pane settings-drawer hidden" aria-label="Settings and Shortcuts">
             <div class="drawer-body settings-body">
@@ -866,6 +874,12 @@
               <span class="rail-label">Network</span>
               <span id="netRailDot" class="rail-live-dot hidden"></span>
               <kbd class="rail-kbd">⌘⇧N</kbd>
+            </button>
+            <button id="btnProfiler" type="button" class="rail-btn" data-tip="Hardware Monitor & Deep Profiler (CPU, RAM, FPS, Flame Graph, Perfetto)" data-kbd="⌘⇧O">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2.8 10h3l2.1-5.2 3.3 10.4 2.2-5.2h3.8"/></svg>
+              <span class="rail-label">Profiler</span>
+              <span id="profRailDot" class="rail-live-dot hidden"></span>
+              <kbd class="rail-kbd">⌘⇧O</kbd>
             </button>
             <button id="btnExtended" type="button" class="rail-btn" data-tip="Extended Controls (GPS, Battery, Network, Phone, Snapshots)" data-kbd="⌘⇧E">
               <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 6h4M12 6h4M4 10h8M16 10h0M4 14h2M10 14h6"/><circle cx="10" cy="6" r="1.8"/><circle cx="14" cy="10" r="1.8"/><circle cx="8" cy="14" r="1.8"/></svg>

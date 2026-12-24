@@ -53,6 +53,7 @@
       </div>
 
       <div class="topbar-right">
+        <button id="profHudPill" type="button" class="prof-hud-pill hidden" data-tip="Live Profiler HUD — click to open Profiler"></button>
         <span id="streamMeta" class="meta-pill" data-tip="Live frame rate, codec, and logical display size">--</span>
         <div id="fpsSegment" class="seg-pill" role="radiogroup" aria-label="Max Frame Rate" data-tip="Max stream frame rate">
           <button type="button" class="seg-btn" data-fps="30" role="radio" aria-checked="false">30</button>
@@ -180,6 +181,10 @@
               <span id="dockNetDot" class="dock-tab-dot hidden"></span>
               <span>Network</span>
               <span id="netCountBadge" class="dock-tab-cnt">0</span>
+            </button>
+            <button type="button" class="dock-tab" data-dock-tab="profiler" role="tab" aria-selected="false">
+              <span id="dockProfDot" class="dock-tab-dot hidden"></span>
+              <span>Profiler</span>
             </button>
             <button type="button" class="dock-tab" data-dock-tab="apps" role="tab" aria-selected="false">
               <span>Apps</span>
@@ -467,6 +472,9 @@
             </div>
           </section>
 
+          <!-- Docked Pane 3.5: Hardware Monitor & Deep Profiler -->
+          <section id="profilerDrawer" class="drawer dock-pane profiler-drawer hidden" aria-label="Hardware Monitor and Profiler"></section>
+
           <!-- Docked Pane 4: Capture Settings & Keyboard Shortcuts -->
           <section id="settingsDrawer" class="drawer dock-pane settings-drawer hidden" aria-label="Settings and Shortcuts">
             <div class="settings-body">
@@ -651,6 +659,15 @@
             <span class="rail-label">Network</span>
             <span id="netRailDot" class="rail-live-dot hidden"></span>
             <span class="rail-kbd">⌘⇧N</span>
+          </button>
+
+          <button id="btnProfiler" class="rail-btn" data-tip="Hardware Monitor & Xcode Instruments Profiler" data-kbd="⌘⇧O" aria-label="Hardware Profiler">
+            <svg class="rail-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M2.8 10h3l2.1-5.2 3.3 10.4 2.2-5.2h3.8"/>
+            </svg>
+            <span class="rail-label">Profiler</span>
+            <span id="profRailDot" class="rail-live-dot hidden"></span>
+            <span class="rail-kbd">⌘⇧O</span>
           </button>
 
           <button id="btnShot" class="rail-btn" data-tip="Save PNG screenshot (~/Desktop)" data-kbd="⌘S" aria-label="Screenshot">

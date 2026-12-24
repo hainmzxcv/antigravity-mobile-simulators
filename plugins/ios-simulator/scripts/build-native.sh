@@ -5,15 +5,27 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PLUGIN_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 SRC="${PLUGIN_ROOT}/native/sim_streamer.m"
 OUT="${PLUGIN_ROOT}/bin/sim-streamer"
+PROF_SRC="${PLUGIN_ROOT}/native/sim_profiler.c"
+PROF_OUT="${PLUGIN_ROOT}/bin/sim-profiler"
 
 if [ "$(uname -s)" != "Darwin" ]; then
-  echo "Error: sim-streamer requires macOS with Xcode Command Line Tools." >&2
+  echo "Error: native iOS Simulator helpers require macOS with Xcode Command Line Tools." >&2
   exit 1
 fi
 
 if ! command -v clang >/dev/null 2>&1; then
   echo "Error: clang not found. Install Xcode Command Line Tools via: xcode-select --install" >&2
   exit 1
+fi
+
+mkdir -p "$(dirname "$OUT")"
+
+# Always build sim-profiler first (uses only standard macOS libproc/Mach headers — no AXe required)
+if [ -f "$PROF_SRC" ]; then
+  echo "Building sim-profiler ($(uname -m))..."
+  clang -O2 -Wall -Wextra "$PROF_SRC" -o "$PROF_OUT"
+  chmod +x "$PROF_OUT"
+  echo "Built ${PROF_OUT} successfully."
 fi
 
 # Locate AXe bundled FBControlCore / FBSimulatorControl frameworks

@@ -1,11 +1,13 @@
 # Dependencies
 node_modules/
 
-# Compiled native macOS binary (built automatically per-architecture by scripts/install.sh)
+# Compiled native macOS binaries (built automatically per-architecture by scripts/install.sh)
 plugins/ios-simulator/bin/sim-streamer
+plugins/ios-simulator/bin/sim-profiler
 
 # User-specific runtime data
 plugins/android-emulator/data/
+plugins/ios-simulator/data/
 
 # OS & Editor files
 .DS_Store

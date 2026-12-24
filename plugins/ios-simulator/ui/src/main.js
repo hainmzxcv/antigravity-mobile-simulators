@@ -20,6 +20,7 @@ import {
   createInspectorTreeController,
   getNodeBounds,
 } from "./inspector_tree.js";
+import { createProfilerController } from "./profiler.js";
 
 const FLAG_KEYFRAME = 0x01;
 const FLAG_CONFIG = 0x02;
@@ -93,6 +94,7 @@ const els = {
   deviceSearchInput: document.getElementById("deviceSearchInput"),
   deviceMenuList: document.getElementById("deviceMenuList"),
   refreshBtn: document.getElementById("refreshBtn"),
+  profHudPill: document.getElementById("profHudPill"),
   streamMeta: document.getElementById("streamMeta"),
   fpsSegment: document.getElementById("fpsSegment"),
   streamToggleBtn: document.getElementById("streamToggleBtn"),
@@ -122,6 +124,7 @@ const els = {
   dockPanel: document.getElementById("dockPanel"),
   dockTabs: document.getElementById("dockTabs"),
   dockNetDot: document.getElementById("dockNetDot"),
+  dockProfDot: document.getElementById("dockProfDot"),
   btnDockPosition: document.getElementById("btnDockPosition"),
   dockIconBottom: document.getElementById("dockIconBottom"),
   dockIconSide: document.getElementById("dockIconSide"),
@@ -161,6 +164,8 @@ const els = {
   btnLogs: document.getElementById("btnLogs"),
   btnNetwork: document.getElementById("btnNetwork"),
   netRailDot: document.getElementById("netRailDot"),
+  btnProfiler: document.getElementById("btnProfiler"),
+  profRailDot: document.getElementById("profRailDot"),
   btnShot: document.getElementById("btnShot"),
   btnStatusBar: document.getElementById("btnStatusBar"),
   btnAttachCtx: document.getElementById("btnAttachCtx"),
@@ -179,6 +184,7 @@ const els = {
   inspSplitResizer: document.getElementById("inspSplitResizer"),
   inspPropsPane: document.getElementById("inspPropsPane"),
   settingsDrawer: document.getElementById("settingsDrawer"),
+  profilerDrawer: document.getElementById("profilerDrawer"),
   settingShotDir: document.getElementById("settingShotDir"),
   btnBrowseShotDir: document.getElementById("btnBrowseShotDir"),
   btnOpenShotDir: document.getElementById("btnOpenShotDir"),
@@ -281,11 +287,14 @@ function showToast(msg, ms = 2200) {
   toastTimer = setTimeout(() => els.toast.classList.add("hidden"), ms);
 }
 
+let profilerCtrl = null;
+
 function applyTheme(ctx) {
   if (!ctx) return;
   if (ctx.theme) {
     applyDocumentTheme(ctx.theme);
     document.documentElement.setAttribute("data-theme", ctx.theme);
+    profilerCtrl?.onThemeChanged();
   }
   if (ctx.styles?.variables) {
     applyHostStyleVariables(ctx.styles.variables);
@@ -1402,6 +1411,7 @@ function renderState() {
 
 function applyServerState(data) {
   if (!data) return;
+  const prevUdid = state.activeDevice?.udid;
   if (Array.isArray(data.devices)) state.devices = data.devices;
   if (data.activeDevice !== undefined) state.activeDevice = data.activeDevice;
   if (data.display) state.display = data.display;
@@ -1411,6 +1421,9 @@ function applyServerState(data) {
   if (data.settings) applySettingsState(data.settings);
   if (data.network) applyIosNetworkStatus(data.network);
   renderState();
+  if (prevUdid !== state.activeDevice?.udid) {
+    profilerCtrl?.onDeviceChanged();
+  }
 }
 
 async function refreshState(udid) {
@@ -2854,6 +2867,7 @@ window.addEventListener("keydown", (e) => {
       if (matchKey(e, "p")) { e.preventDefault(); setActiveDrawer("apps"); return; }
       if (matchKey(e, "l")) { e.preventDefault(); setActiveDrawer("logs"); return; }
       if (matchKey(e, "n")) { e.preventDefault(); setActiveDrawer("network"); return; }
+      if (matchKey(e, "o")) { e.preventDefault(); setActiveDrawer("profiler"); return; }
     }
 
     // Booted simulator device & tool actions
@@ -4492,12 +4506,14 @@ function setActiveDrawer(name, { forceOpen = false } = {}) {
   els.appsDrawer.classList.toggle("hidden", nextDrawer !== "apps");
   els.logsDrawer.classList.toggle("hidden", nextDrawer !== "logs");
   els.networkDrawer.classList.toggle("hidden", nextDrawer !== "network");
+  els.profilerDrawer?.classList.toggle("hidden", nextDrawer !== "profiler");
   els.settingsDrawer?.classList.toggle("hidden", nextDrawer !== "settings");
 
   els.btnInspector.classList.toggle("active", nextDrawer === "inspector" && state.inspectorOpen);
   els.btnApps.classList.toggle("active", nextDrawer === "apps");
   els.btnLogs.classList.toggle("active", nextDrawer === "logs");
   els.btnNetwork.classList.toggle("active", nextDrawer === "network");
+  els.btnProfiler?.classList.toggle("active", nextDrawer === "profiler");
   els.btnSettings?.classList.toggle("active", nextDrawer === "settings");
 
   els.dockTabs?.querySelectorAll(".dock-tab").forEach((tab) => {
@@ -4544,6 +4560,7 @@ function setActiveDrawer(name, { forceOpen = false } = {}) {
   } else if (typeof stopIosNetworkPoller === "function") {
     stopIosNetworkPoller();
   }
+  profilerCtrl?.setOpen(nextDrawer === "profiler");
 }
 
 function setAppsDrawerOpen(open) {
@@ -6490,6 +6507,76 @@ function setNetworkDrawerOpen(open) {
 els.btnNetwork.addEventListener("click", () => {
   setActiveDrawer("network");
 });
+els.btnProfiler?.addEventListener("click", () => {
+  setActiveDrawer("profiler");
+});
+els.profHudPill?.addEventListener("click", () => {
+  setActiveDrawer("profiler", { forceOpen: true });
+});
+
+if (els.profilerDrawer) {
+  profilerCtrl = createProfilerController({
+    platform: "ios",
+    container: els.profilerDrawer,
+    hudEl: els.profHudPill,
+    callProfiler: (action, payload = {}) =>
+      callServer("app_profiler", {
+        udid: state.activeDevice?.udid || undefined,
+        action,
+        ...payload,
+      }),
+    getCorrelatedEvents: () => {
+      const evts = [];
+      for (const e of (iosNetState.entries || []).slice(-60)) {
+        const ts = e.startedAt || e.timestamp;
+        if (!ts) continue;
+        if (e.error || (e.status && e.status >= 400)) {
+          evts.push({ ts, kind: "error", label: `${e.method || "REQ"} ${e.status || "ERR"}` });
+        } else if (e.durationMs >= 1000) {
+          evts.push({ ts, kind: "warn", label: `Slow ${e.durationMs}ms` });
+        }
+      }
+      return evts;
+    },
+    onAttachToChat: async (payload) => {
+      if (!payload?.text) return;
+      const canCtx = Boolean(state.capabilities?.updateModelContext);
+      if (!canCtx) {
+        const ok = await copyTextToClipboard(payload.text);
+        showToast(ok ? "Copied profiler report — paste into chat" : "Chat attachment unavailable", 2600);
+        return;
+      }
+      try {
+        await app.updateModelContext({
+          content: [
+            {
+              type: "text",
+              text: payload.text,
+              _meta: {
+                "com.google.antigravity/ui": {
+                  label: payload.label || "iOS Profiler",
+                  description: payload.description || "Hardware & app performance report",
+                },
+              },
+            },
+          ],
+        });
+        showToast(`Attached ${payload.label || "Profiler report"} to chat`);
+      } catch (err) {
+        showToast(`Attach failed: ${err?.message || err}`, 3000);
+      }
+    },
+    onOpenExternalUrl: (url) => {
+      if (typeof app.openLink === "function") app.openLink({ url }).catch(() => {});
+      else window.open(url, "_blank", "noopener,noreferrer");
+    },
+    onLiveChange: (live) => {
+      els.dockProfDot?.classList.toggle("hidden", !live);
+      els.profRailDot?.classList.toggle("hidden", !live);
+    },
+    showToast,
+  });
+}
 els.btnNetToggle.addEventListener("click", toggleIosNetworkCapture);
 els.netSourceSeg.querySelectorAll(".net-src-btn").forEach((btn) => {
   btn.addEventListener("click", () => {
@@ -6704,6 +6791,7 @@ const IOS_SHORTCUTS = [
   { label: "Apps & Deep Links", kbd: "⌘⇧P" },
   { label: "Simulator Logs", kbd: "⌘⇧L" },
   { label: "Network Inspector", kbd: "⌘⇧N" },
+  { label: "Hardware Profiler", kbd: "⌘⇧O" },
   { label: "Take Screenshot", kbd: "⌘S" },
   { label: "9:41 Status Bar", kbd: "⌘⇧B" },
   { label: "Attach Chat Context", kbd: "⌘⇧K" },

@@ -21,7 +21,13 @@ async function build() {
   });
 
   const jsCode = result.outputFiles[0].text;
-  const cssCode = await fs.readFile(path.join(__dirname, "src/styles.css"), "utf8");
+  let uplotCss = "";
+  try {
+    uplotCss = await fs.readFile(path.join(root, "node_modules/uplot/dist/uPlot.min.css"), "utf8");
+  } catch {
+    // uplot CSS optional fallback
+  }
+  const cssCode = `${uplotCss}\n${await fs.readFile(path.join(__dirname, "src/styles.css"), "utf8")}`;
   const template = await fs.readFile(path.join(__dirname, "src/template.html"), "utf8");
 
   const safeJs = jsCode.replace(/<\/script>/gi, "<\\/script>");

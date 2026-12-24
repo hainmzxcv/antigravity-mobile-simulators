@@ -1,6 +1,6 @@
 ---
 name: ios-simulator
-description: Control and interact with macOS iOS Simulators directly inside Antigravity (live streaming side pane, tap/swipe/type, accessibility tree inspection, app installation/launch, deep links, dark mode, GPS location, push notifications, live unified logs, and HTTP/HTTPS Network Inspector). Use whenever the user wants to open, inspect, test, control, or debug an iOS app or iOS Simulator.
+description: Control and interact with macOS iOS Simulators directly inside Antigravity (live streaming side pane, tap/swipe/type, accessibility tree inspection, app installation/launch, deep links, dark mode, GPS location, push notifications, live unified logs, HTTP/HTTPS Network Inspector, and Hardware Monitor & Xcode Instruments Profiler). Use whenever the user wants to open, inspect, test, control, profile, or debug an iOS app or iOS Simulator.
 ---
 
 # iOS Simulator Control Workflow
@@ -31,6 +31,9 @@ Use the bundled `ios-simulator` MCP tools (`sim`) to drive iOS Simulators native
    - To debug API calls, call `read_network`:
      - **Direct App CDP (`source="cdp"`) — Zero macOS Proxy, Zero Root CA**: best for React Native / Expo apps connected to Metro (`:8081/:8082/:19000`). Call `read_network(action="list_cdp_targets")` then `read_network(action="start", source="cdp")` to inspect decrypted HTTPS directly from that single app.
      - **App-Focused MITM Proxy (`source="proxy"`)**: works for Native Swift/Obj-C, Flutter, RN & WebView. Use `focusDomains=["*.myapp.com"]` with `captureMode="focus"` (or `action="add_focus"`) so ONLY your app's domains are decrypted & recorded while all other apps pass through silently untouched. Auto-trusts local Root CA in Simulator keychain via `simctl keychain` and safely restores macOS proxy on `read_network(action="stop")` or exit.
+   - To profile performance, call `read_profiler`:
+     - `action="snapshot"` (default): real-time macOS Mach/`libproc` telemetry (CPU %, per-thread breakdown with React Native JS/Hermes spotlight, Xcode Memory Gauge `ri_phys_footprint` & RSS, Disk Read/Write KB/s, Network RX/TX, Energy Impact & Wakeups/s, anomalies).
+     - Deep captures: `cpu_trace_start`/`cpu_trace_stop` (`/usr/bin/sample` 1kHz Flame Graph or `xctrace` Time Profiler), `memory_snapshot` (`vmmap` + `leaks` + `heap` classes) & `force_gc` (Simulated Memory Warning), and `system_trace_start`/`system_trace_stop` (Xcode Instruments `.trace` via `xcrun xctrace` — `Animation Hitches`, `SwiftUI`, `App Launch`, `Allocations`, `Leaks`, `Metal System Trace`, `System Trace`).
 
 ## Tips & Guardrails
 

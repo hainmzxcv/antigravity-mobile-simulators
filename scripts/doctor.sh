@@ -97,6 +97,16 @@ else
     else
       warn "bin/sim-streamer not compiled — run: (cd ${IOS_DIR} && npm run build:native)"
     fi
+    if [ -x "${IOS_DIR}/bin/sim-profiler" ]; then
+      ok "Native Mach profiler helper compiled ($(file -b "${IOS_DIR}/bin/sim-profiler"))"
+    else
+      warn "bin/sim-profiler not compiled — run: (cd ${IOS_DIR} && npm run build:native)"
+    fi
+    if xcrun xctrace version >/dev/null 2>&1; then
+      ok "Xcode Instruments CLI ready ($(xcrun xctrace version 2>&1 | head -n 1))"
+    else
+      warn "xcrun xctrace not available — Xcode Instruments deep tracing disabled"
+    fi
   else
     warn "ios-simulator plugin is not installed in ${TARGET_DIR}"
   fi

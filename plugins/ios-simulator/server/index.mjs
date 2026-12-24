@@ -15,6 +15,7 @@ import {
 import { z } from "zod";
 import { SimulatorManager } from "./simulator.mjs";
 import { LocalStreamServer } from "./stream_ws.mjs";
+import { IosProfiler } from "./profiler.mjs";
 
 const execFileAsync = promisify(execFile);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -142,6 +143,7 @@ async function openHostFolder(rawPath) {
 
 const sim = new SimulatorManager();
 const streamServer = new LocalStreamServer(sim);
+const profiler = new IosProfiler(sim, path.resolve(__dirname, "../data"));
 const MAX_COMPONENT_SNAPSHOTS = 32;
 const componentSnapshots = new Map();
 
@@ -906,6 +908,142 @@ server.registerTool(
   }
 );
 
+async function runIosProfilerAction(args = {}) {
+  const action = args.action || "snapshot";
+  switch (action) {
+    case "stop":
+      return profiler.stop();
+    case "clear":
+      return profiler.clear();
+    case "poll":
+    case "status":
+      return profiler.poll({ sinceSeq: Number(args.sinceSeq) || 0 });
+    case "cpu_trace_stop":
+      return await profiler.stopCpuTrace();
+    case "system_trace_stop":
+      return await profiler.stopSystemTrace();
+    case "open_trace":
+      return await profiler.openCaptureExternally(args.filePath, { reveal: Boolean(args.reveal) });
+    case "delete_capture":
+      return profiler.deleteCapture(args.id);
+    default:
+      break;
+  }
+
+  const target = await sim.resolveUdid(args.udid || args.device, { requireBooted: true });
+  const udid = target.udid;
+
+  switch (action) {
+    case "hardware":
+      return { device: target.name, udid, hardware: await profiler.getHardwareInfo(udid) };
+    case "processes":
+      return { device: target.name, udid, processes: await profiler.listProcesses(udid) };
+    case "start":
+      return await profiler.start(udid, {
+        packageName: args.packageName,
+        intervalMs: args.intervalMs,
+      });
+    case "cpu_trace_start":
+      return await profiler.startCpuTrace(udid, {
+        packageName: args.packageName,
+        engine: args.engine || "sample",
+        durationSec: args.durationSec || 5,
+      });
+    case "memory_snapshot":
+      return await profiler.takeMemorySnapshot(udid, {
+        packageName: args.packageName,
+        includeHeap: args.includeHeap !== false,
+      });
+    case "force_gc":
+      return await profiler.forceGc(udid);
+    case "system_trace_start":
+      return await profiler.startSystemTrace(udid, {
+        packageName: args.packageName,
+        preset: args.preset || "Animation Hitches",
+        durationSec: args.durationSec || 8,
+      });
+    case "snapshot": {
+      const wasRunning = profiler.running && profiler.udid === udid;
+      if (!wasRunning) {
+        await profiler.start(udid, { packageName: args.packageName || "__foreground__", intervalMs: 1000 });
+        await new Promise((r) => setTimeout(r, 1300));
+      }
+      const data = profiler.poll({ sinceSeq: 0 });
+      const latest = data.samples[data.samples.length - 1] || null;
+      return {
+        device: target.name,
+        udid,
+        hardware: data.hardware,
+        resolvedPackage: data.resolvedPackage,
+        resolvedPid: data.resolvedPid,
+        latestSample: latest,
+        anomalies: data.anomalies,
+        recentCaptures: data.captures.slice(0, 5),
+        sampleCount: data.samples.length,
+      };
+    }
+    default:
+      throw new Error(`Unknown profiler action: ${action}`);
+  }
+}
+
+server.registerTool(
+  "read_profiler",
+  {
+    title: "iOS Simulator Hardware Monitor & Xcode Instruments Profiler",
+    description:
+      "Inspect real-time iOS Simulator hardware & app performance via native macOS Mach/libproc telemetry (CPU %, per-thread breakdown with React Native JS/Hermes spotlight, Xcode Memory Gauge ri_phys_footprint & RSS, Disk Read/Write KB/s, Network RX/TX, Energy Impact & Wakeups/s) and run deep recordings (1kHz Callstack Flame Graph via /usr/bin/sample or xctrace Time Profiler, vmmap/leaks/heap Memory Snapshot & Diff, and Xcode Instruments .trace bundles via xcrun xctrace).",
+    inputSchema: {
+      device: z.string().optional().describe("Simulator UDID or name."),
+      action: z
+        .enum([
+          "snapshot",
+          "start",
+          "stop",
+          "poll",
+          "status",
+          "clear",
+          "hardware",
+          "processes",
+          "cpu_trace_start",
+          "cpu_trace_stop",
+          "memory_snapshot",
+          "force_gc",
+          "system_trace_start",
+          "system_trace_stop",
+          "open_trace",
+          "delete_capture",
+        ])
+        .optional()
+        .describe("Profiler action (default 'snapshot' returns full live metrics + anomalies)."),
+      packageName: z
+        .string()
+        .optional()
+        .describe("Target process PID, '__foreground__' (auto active iOS app), or '__system__'."),
+      intervalMs: z.number().int().min(500).max(5000).optional().describe("Live telemetry interval in ms (default 1000)."),
+      sinceSeq: z.number().int().optional().describe("Return samples after sequence number when action='poll'."),
+      engine: z.enum(["sample", "xctrace"]).optional().describe("CPU trace engine (default 'sample')."),
+      preset: z
+        .string()
+        .optional()
+        .describe("Xcode Instruments template (Animation Hitches, SwiftUI, App Launch, Allocations, Leaks, Metal System Trace, System Trace)."),
+      durationSec: z.number().int().min(2).max(60).optional().describe("Recording duration in seconds."),
+      includeHeap: z.boolean().optional().describe("Include leaks + heap top classes in memory_snapshot (default true)."),
+      filePath: z.string().optional().describe("Capture .trace file path for action='open_trace'."),
+      reveal: z.boolean().optional().describe("Reveal file in Finder instead of opening in Instruments."),
+      id: z.string().optional().describe("Capture ID for action='delete_capture'."),
+    },
+  },
+  async (args = {}) => {
+    try {
+      const res = await runIosProfilerAction(args);
+      return { content: [{ type: "text", text: jsonText(res) }] };
+    } catch (err) {
+      return errorResult(err);
+    }
+  }
+);
+
 // =============================================================================
 // 3. App-Only Tools (Hidden from model; called exclusively by the Side Pane UI)
 // =============================================================================
@@ -1277,6 +1415,56 @@ server.registerTool(
   }
 );
 
+server.registerTool(
+  "app_profiler",
+  {
+    title: "App Hardware Monitor & Profiler",
+    description: "App-only: live Mach/libproc telemetry, CPU flame graph, memory snapshots, and Xcode Instruments traces for the side pane Profiler tab.",
+    inputSchema: {
+      udid: z.string().optional(),
+      device: z.string().optional(),
+      action: z
+        .enum([
+          "start",
+          "stop",
+          "poll",
+          "status",
+          "clear",
+          "hardware",
+          "processes",
+          "cpu_trace_start",
+          "cpu_trace_stop",
+          "memory_snapshot",
+          "force_gc",
+          "system_trace_start",
+          "system_trace_stop",
+          "open_trace",
+          "delete_capture",
+        ])
+        .optional(),
+      packageName: z.string().optional(),
+      intervalMs: z.number().optional(),
+      sinceSeq: z.number().optional(),
+      engine: z.enum(["sample", "xctrace"]).optional(),
+      preset: z.string().optional(),
+      durationSec: z.number().optional(),
+      includeHeap: z.boolean().optional(),
+      filePath: z.string().optional(),
+      reveal: z.boolean().optional(),
+      id: z.string().optional(),
+    },
+    _meta: APP_ONLY_META,
+  },
+  async (args = {}) => {
+    try {
+      const res = await runIosProfilerAction(args);
+      return { content: [{ type: "text", text: "ok" }], structuredContent: res };
+    } catch (err) {
+      return errorResult(err);
+    }
+  }
+);
+
 async function main() {
   try {
     await streamServer.start();
@@ -1285,6 +1473,20 @@ async function main() {
   }
   registerUiResource();
   registerComponentSnapshotResource();
+
+  const cleanup = () => {
+    profiler.dispose();
+  };
+  process.once("SIGINT", () => {
+    cleanup();
+    process.exit(0);
+  });
+  process.once("SIGTERM", () => {
+    cleanup();
+    process.exit(0);
+  });
+  process.once("exit", cleanup);
+
   const transport = new StdioServerTransport();
   await server.connect(transport);
 }

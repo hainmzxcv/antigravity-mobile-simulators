@@ -15,6 +15,7 @@ import {
 import { z } from "zod";
 import { AndroidManager } from "./android.mjs";
 import { AndroidStreamServer } from "./stream_ws.mjs";
+import { AndroidProfiler } from "./profiler.mjs";
 
 const execFileAsync = promisify(execFile);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -222,6 +223,7 @@ async function deleteGpsPreset(id) {
 
 const android = new AndroidManager();
 const streamServer = new AndroidStreamServer(android);
+const profiler = new AndroidProfiler(android, path.resolve(__dirname, "../data"));
 const MAX_COMPONENT_SNAPSHOTS = 32;
 const componentSnapshots = new Map();
 
@@ -1120,8 +1122,138 @@ server.registerTool(
   }
 );
 
-// =============================================================================
-// 3. App-Only Internal Tools (hidden from model, called by side pane UI)
+async function runProfilerAction(args = {}) {
+  const action = args.action || "snapshot";
+  switch (action) {
+    case "stop":
+      return profiler.stop();
+    case "clear":
+      return profiler.clear();
+    case "poll":
+    case "status":
+      return profiler.poll({ sinceSeq: Number(args.sinceSeq) || 0 });
+    case "cpu_trace_stop":
+      return await profiler.stopCpuTrace();
+    case "system_trace_stop":
+      return await profiler.stopSystemTrace();
+    case "open_trace":
+      return await profiler.openCaptureExternally(args.filePath, { reveal: Boolean(args.reveal) });
+    case "delete_capture":
+      return profiler.deleteCapture(args.id);
+    default:
+      break;
+  }
+
+  const target = await android.resolveDevice(args.device);
+  const serial = target.serial;
+
+  switch (action) {
+    case "hardware":
+      return { device: target.name, serial, hardware: await profiler.getHardwareInfo(serial) };
+    case "processes":
+      return { device: target.name, serial, processes: await profiler.listProcesses(serial) };
+    case "start":
+      return await profiler.start(serial, {
+        packageName: args.packageName,
+        intervalMs: args.intervalMs,
+      });
+    case "cpu_trace_start":
+      return await profiler.startCpuTrace(serial, {
+        packageName: args.packageName,
+        engine: args.engine || "simpleperf",
+        durationSec: args.durationSec || 6,
+      });
+    case "memory_snapshot":
+      return await profiler.takeMemorySnapshot(serial, {
+        packageName: args.packageName,
+        includeHeap: args.includeHeap !== false,
+      });
+    case "force_gc":
+      return await profiler.forceGc(serial, args.packageName);
+    case "system_trace_start":
+      return await profiler.startSystemTrace(serial, {
+        packageName: args.packageName,
+        preset: args.preset || "ui_jank",
+        durationSec: args.durationSec || 8,
+      });
+    case "snapshot": {
+      const wasRunning = profiler.running && profiler.serial === serial;
+      if (!wasRunning) {
+        await profiler.start(serial, { packageName: args.packageName || "__foreground__", intervalMs: 1000 });
+        await new Promise((r) => setTimeout(r, 1300));
+      }
+      const data = profiler.poll({ sinceSeq: 0 });
+      const latest = data.samples[data.samples.length - 1] || null;
+      return {
+        device: target.name,
+        serial,
+        hardware: data.hardware,
+        resolvedPackage: data.resolvedPackage,
+        resolvedPid: data.resolvedPid,
+        latestSample: latest,
+        anomalies: data.anomalies,
+        recentCaptures: data.captures.slice(0, 5),
+        sampleCount: data.samples.length,
+      };
+    }
+    default:
+      throw new Error(`Unknown profiler action: ${action}`);
+  }
+}
+
+server.registerTool(
+  "read_profiler",
+  {
+    title: "Android Hardware Monitor & Deep Profiler",
+    description:
+      "Inspect real-time Android hardware & app performance (CPU total/per-core/MHz, Memory PSS/Java/Native/Graphics/Views/Activities, Frame FPS/Jank/P50-P99, GPU busy %, Battery current/power mW, Thermal zones, Network & Disk I/O, React Native JS/Hermes thread spotlight) and run deep recordings (Simpleperf/ART CPU Flame Graph, HPROF Heap Dump & Leak Detection, Perfetto .perfetto-trace). Works on both Android Emulators and physical USB/Wi-Fi devices.",
+    inputSchema: {
+      device: z.string().optional().describe("Device serial or AVD name."),
+      action: z
+        .enum([
+          "snapshot",
+          "start",
+          "stop",
+          "poll",
+          "status",
+          "clear",
+          "hardware",
+          "processes",
+          "cpu_trace_start",
+          "cpu_trace_stop",
+          "memory_snapshot",
+          "force_gc",
+          "system_trace_start",
+          "system_trace_stop",
+          "open_trace",
+          "delete_capture",
+        ])
+        .optional()
+        .describe("Profiler action (default 'snapshot' returns full live hardware + app metrics + anomalies)."),
+      packageName: z
+        .string()
+        .optional()
+        .describe("Target package name, '__foreground__' (auto active app), or '__system__'."),
+      intervalMs: z.number().int().min(500).max(5000).optional().describe("Live telemetry interval in ms (default 1000)."),
+      sinceSeq: z.number().int().optional().describe("Return samples after sequence number when action='poll'."),
+      engine: z.enum(["simpleperf", "art"]).optional().describe("CPU trace engine (default 'simpleperf')."),
+      preset: z.enum(["ui_jank", "full", "memory"]).optional().describe("Perfetto trace preset (default 'ui_jank')."),
+      durationSec: z.number().int().min(2).max(60).optional().describe("Recording duration in seconds."),
+      includeHeap: z.boolean().optional().describe("Include HPROF heap dump & leak suspects in memory_snapshot (default true)."),
+      filePath: z.string().optional().describe("Capture file path for action='open_trace'."),
+      reveal: z.boolean().optional().describe("Reveal file in Finder instead of opening."),
+      id: z.string().optional().describe("Capture ID for action='delete_capture'."),
+    },
+  },
+  async (args = {}) => {
+    try {
+      const res = await runProfilerAction(args);
+      return { content: [{ type: "text", text: jsonText(res) }] };
+    } catch (err) {
+      return errorResult(err);
+    }
+  }
+);
 // =============================================================================
 registerAppTool(
   server,
@@ -1624,6 +1756,56 @@ registerAppTool(
 
 registerAppTool(
   server,
+  "app_profiler",
+  {
+    title: "Hardware Monitor & Profiler UI Control",
+    description: "App-only: live telemetry stream, CPU flame graph, memory snapshots, and Perfetto traces for the side pane Profiler tab.",
+    inputSchema: {
+      device: z.string().optional(),
+      action: z
+        .enum([
+          "start",
+          "stop",
+          "poll",
+          "status",
+          "clear",
+          "hardware",
+          "processes",
+          "cpu_trace_start",
+          "cpu_trace_stop",
+          "memory_snapshot",
+          "force_gc",
+          "system_trace_start",
+          "system_trace_stop",
+          "open_trace",
+          "delete_capture",
+        ])
+        .optional(),
+      packageName: z.string().optional(),
+      intervalMs: z.number().optional(),
+      sinceSeq: z.number().optional(),
+      engine: z.enum(["simpleperf", "art"]).optional(),
+      preset: z.enum(["ui_jank", "full", "memory"]).optional(),
+      durationSec: z.number().optional(),
+      includeHeap: z.boolean().optional(),
+      filePath: z.string().optional(),
+      reveal: z.boolean().optional(),
+      id: z.string().optional(),
+    },
+    _meta: { ui: { visibility: ["app"] } },
+  },
+  async (args = {}) => {
+    try {
+      const res = await runProfilerAction(args);
+      return { content: [{ type: "text", text: "ok" }], structuredContent: res };
+    } catch (err) {
+      return errorResult(err);
+    }
+  }
+);
+
+registerAppTool(
+  server,
   "app_attach_component",
   {
     title: "Store Inspected Android Component Snapshot",
@@ -1659,6 +1841,7 @@ async function main() {
   registerComponentSnapshotResource();
 
   const cleanupNetwork = () => {
+    profiler.dispose();
     android.stopNetworkCaptureSync();
     android._cleanupWebViewForwardsSync();
   };
