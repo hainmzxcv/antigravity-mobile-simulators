@@ -1488,7 +1488,7 @@ registerAppTool(
   async ({ device } = {}) => {
     try {
       const target = await android.resolveDevice(device);
-      const res = await android.describeUI(target.serial, { mode: "compact" });
+      const res = await android.describeUI(target.serial, { mode: "full" });
       return { content: [{ type: "text", text: "ok" }], structuredContent: res };
     } catch (err) {
       return errorResult(err);

@@ -1133,7 +1133,7 @@ server.registerTool(
           break;
         }
         case "describe_ui":
-          result = await sim.describeUI(udid, { mode: "compact" });
+          result = await sim.describeUI(udid, { mode: "compact", includeFull: true });
           break;
         case "boot":
           result = await sim.bootSimulator(udid);

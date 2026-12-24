@@ -168,6 +168,10 @@
       <section id="dockPanel" class="dock-panel hidden" aria-label="Developer Tools">
         <header class="dock-bar">
           <div id="dockTabs" class="dock-tabs" role="tablist" aria-label="Tool Panels">
+            <button type="button" class="dock-tab" data-dock-tab="inspector" role="tab" aria-selected="false">
+              <span>Inspector</span>
+              <span id="inspCountBadge" class="dock-tab-cnt">0</span>
+            </button>
             <button type="button" class="dock-tab" data-dock-tab="logs" role="tab" aria-selected="false">
               <span>Logs</span>
               <span id="logCountBadge" class="dock-tab-cnt">0</span>
@@ -204,6 +208,40 @@
         </header>
 
         <div id="dockBody" class="dock-body">
+          <!-- Docked Pane 0: Layout Inspector UI Hierarchy Tree & Properties (Option A) -->
+          <section id="inspectorDrawer" class="drawer dock-pane inspector-drawer hidden" aria-label="Layout Inspector">
+            <div class="insp-toolbar">
+              <div class="insp-search-wrap">
+                <svg class="insp-search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg>
+                <input id="inspSearchInput" class="insp-search-input" type="text" placeholder="Filter role, id, label…" autocomplete="off" spellcheck="false" />
+                <button id="btnInspSearchClear" type="button" class="insp-search-clear hidden" aria-label="Clear filter">
+                  <svg viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 4l6 6M10 4l-6 6"/></svg>
+                </button>
+              </div>
+              <div id="inspModeSeg" class="insp-mode-seg" role="tablist" aria-label="Tree Detail Mode">
+                <button type="button" class="insp-mode-btn active" data-insp-mode="smart" role="tab" aria-selected="true" data-tip="Smart tree — hides empty wrapper groups">Smart</button>
+                <button type="button" class="insp-mode-btn" data-insp-mode="full" role="tab" aria-selected="false" data-tip="Full raw AXe accessibility hierarchy">Full</button>
+              </div>
+              <button id="btnInspExpandToggle" type="button" class="insp-icon-btn" data-tip="Expand / Collapse all tree nodes" aria-label="Expand or collapse tree">
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 6.2L8 3l3.5 3.2M4.5 9.8L8 13l3.5-3.2"/></svg>
+              </button>
+              <button id="btnInspRefresh" type="button" class="insp-icon-btn" data-tip="Refresh UI hierarchy" aria-label="Refresh UI hierarchy">
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13.3 8a5.3 5.3 0 1 1-1.4-3.6"/><path d="M13.5 2.7v2.8h-2.8"/></svg>
+              </button>
+            </div>
+            <div class="insp-meta-strip">
+              <span id="inspTreeMeta" class="insp-tree-meta">0 nodes</span>
+              <span class="insp-meta-hint">Click screen or tree · scroll layer · dbl-click attach</span>
+            </div>
+            <div id="inspSplit" class="insp-split">
+              <div id="inspTreeList" class="insp-tree-list" role="tree" aria-label="UI Hierarchy Tree"></div>
+              <div id="inspSplitResizer" class="insp-split-resizer" role="separator" aria-orientation="horizontal" data-tip="Drag to resize · Double-click to reset">
+                <span class="insp-split-pill"></span>
+              </div>
+              <div id="inspPropsPane" class="insp-props-pane" aria-label="Selected Component Properties"></div>
+            </div>
+          </section>
+
           <!-- Docked Pane 1: Apps & Deep Links -->
           <section id="appsDrawer" class="drawer dock-pane apps-drawer hidden" aria-label="Apps and Deep Links">
             <div class="apps-dock-layout">

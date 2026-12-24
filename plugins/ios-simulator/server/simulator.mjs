@@ -1256,7 +1256,87 @@ export class SimulatorManager {
     return { elements: out, appName, screenTitle, treeBounds };
   }
 
-  async describeUI(udid, { mode = "compact", x, y, view = "reading", web = false } = {}) {
+  flattenFullAccessibilityTree(nodes, display = null) {
+    const out = [];
+    if (!Array.isArray(nodes)) return out;
+    let boundsW = display?.width || 402;
+    let boundsH = display?.height || 874;
+    for (const root of nodes) {
+      if (root?.frame?.width > 0 && root?.frame?.height > 0) {
+        boundsW = Math.round(root.frame.width);
+        boundsH = Math.round(root.frame.height);
+        break;
+      }
+    }
+
+    const walk = (list, depth, parentIndex, crumbPath) => {
+      if (!Array.isArray(list)) return;
+      for (const node of list) {
+        if (!node || typeof node !== "object") continue;
+        const role = node.role || node.type || "AXElement";
+        const roleDesc = node.role_description || "";
+        const subrole = node.subrole || "";
+        const rawLabel = node.AXLabel || node.title || null;
+        const label = rawLabel !== null && rawLabel !== undefined ? String(rawLabel).trim() || null : null;
+        const id = node.AXUniqueId ? String(node.AXUniqueId).trim() || null : null;
+        const value =
+          node.AXValue !== undefined && node.AXValue !== null && node.AXValue !== ""
+            ? String(node.AXValue)
+            : null;
+        const help = node.help ? String(node.help).trim() || null : null;
+        const traits = Array.isArray(node.traits)
+          ? node.traits.filter((t) => typeof t === "string" && t.trim())
+          : [];
+        const customActions = Array.isArray(node.custom_actions)
+          ? node.custom_actions.filter((a) => typeof a === "string" && a.trim())
+          : [];
+        const frame = node.frame || {};
+        const x = Math.round(frame.x || 0);
+        const y = Math.round(frame.y || 0);
+        const w = Math.round(frame.width || 0);
+        const h = Math.round(frame.height || 0);
+        const visLeft = Math.max(0, x);
+        const visTop = Math.max(0, y);
+        const visRight = Math.min(boundsW, x + w);
+        const visBottom = Math.min(boundsH, y + h);
+        const cx = Math.round((visLeft + visRight) / 2);
+        const cy = Math.round((visTop + visBottom) / 2);
+        const crumb = this._nodeCrumb(node);
+        const fullPath = [...crumbPath, crumb];
+        const compactPath = fullPath.length > 6 ? fullPath.slice(fullPath.length - 6) : fullPath;
+
+        const index = out.length;
+        out.push({
+          index,
+          parentIndex,
+          role,
+          subrole: subrole || undefined,
+          roleDescription: roleDesc || undefined,
+          label: label || undefined,
+          id: id || undefined,
+          value: value || undefined,
+          help: help || undefined,
+          traits: traits.length > 0 ? traits : undefined,
+          customActions: customActions.length > 0 ? customActions : undefined,
+          enabled: node.enabled !== false,
+          frame: { x, y, width: w, height: h },
+          cx,
+          cy,
+          depth,
+          path: compactPath,
+        });
+
+        if (Array.isArray(node.children) && node.children.length > 0) {
+          walk(node.children, depth + 1, index, fullPath);
+        }
+      }
+    };
+
+    walk(nodes, 0, null, []);
+    return out;
+  }
+
+  async describeUI(udid, { mode = "compact", x, y, view = "reading", web = false, includeFull = false } = {}) {
     if (!(await this.hasAxe())) {
       throw new Error("AXe CLI is required for describe_ui. Install with: brew install cameroncooke/axe/axe");
     }
@@ -1310,6 +1390,7 @@ export class SimulatorManager {
       screenTitle: screenTitle || undefined,
       elementCount: elements.length,
       elements,
+      ...(includeFull ? { fullElements: this.flattenFullAccessibilityTree(tree, effectiveDisplay) } : {}),
     };
   }
 

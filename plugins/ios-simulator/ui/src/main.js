@@ -16,6 +16,10 @@ import {
   getHeaderCaseInsensitive,
   renderNetworkBodyContent,
 } from "./network_inspect.js";
+import {
+  createInspectorTreeController,
+  getNodeBounds,
+} from "./inspector_tree.js";
 
 const FLAG_KEYFRAME = 0x01;
 const FLAG_CONFIG = 0x02;
@@ -162,6 +166,18 @@ const els = {
   btnAttachCtx: document.getElementById("btnAttachCtx"),
   btnSettings: document.getElementById("btnSettings"),
   btnToggleRail: document.getElementById("btnToggleRail"),
+  inspectorDrawer: document.getElementById("inspectorDrawer"),
+  inspCountBadge: document.getElementById("inspCountBadge"),
+  inspSearchInput: document.getElementById("inspSearchInput"),
+  btnInspSearchClear: document.getElementById("btnInspSearchClear"),
+  inspModeSeg: document.getElementById("inspModeSeg"),
+  btnInspExpandToggle: document.getElementById("btnInspExpandToggle"),
+  btnInspRefresh: document.getElementById("btnInspRefresh"),
+  inspTreeMeta: document.getElementById("inspTreeMeta"),
+  inspSplit: document.getElementById("inspSplit"),
+  inspTreeList: document.getElementById("inspTreeList"),
+  inspSplitResizer: document.getElementById("inspSplitResizer"),
+  inspPropsPane: document.getElementById("inspPropsPane"),
   settingsDrawer: document.getElementById("settingsDrawer"),
   settingShotDir: document.getElementById("settingShotDir"),
   btnBrowseShotDir: document.getElementById("btnBrowseShotDir"),
@@ -2790,10 +2806,16 @@ window.addEventListener("keydown", (e) => {
   if (!inTextField && state.inspectorOpen) {
     if (e.key === "Escape") {
       e.preventDefault();
-      els.btnInspector.click();
+      setActiveDrawer(null);
       return;
     }
-    if (!e.metaKey && !e.ctrlKey && !e.altKey) {
+    if (
+      !e.defaultPrevented &&
+      !e.target?.closest?.("#inspTreeList") &&
+      !e.metaKey &&
+      !e.ctrlKey &&
+      !e.altKey
+    ) {
       if (e.key === "ArrowUp" && state.selectedElement?.parentIndex != null) {
         e.preventDefault();
         els.inspParentBtn.click();
@@ -3283,7 +3305,7 @@ async function syncAttachedToChat() {
 
 function updateDockVisibility() {
   const count = state.attachedElements.length;
-  const showBar = state.inspectorOpen;
+  const showBar = state.inspectorOpen && state.activeDrawer !== "inspector";
   const showTray = count > 0;
   els.inspectorBar.classList.toggle("hidden", !showBar);
   els.attachedTray.classList.toggle("hidden", !showTray);
@@ -3338,12 +3360,7 @@ function renderAttachedTray() {
     chip.addEventListener("click", () => {
       const match = state.inspectorElements.find((candidate) => elementKey(candidate) === item.key);
       if (match) {
-        state.selectedElement = match;
-        if (state.inspectorOpen) {
-          renderInspectorBoxes();
-          updateInspectorBar(match);
-          showInspectorTooltip(match);
-        }
+        selectInspectorElement(match);
       } else if (!canCtx) {
         copyTextToClipboard(buildComponentMarkdown(item, idx + 1)).then((ok) => {
           if (ok) showToast("Copied component context to clipboard", 1800);
@@ -3408,6 +3425,7 @@ async function attachElement(el) {
   renderAttachedTray();
   renderInspectorBoxes();
   updateInspectorBar(state.hoveredElement || state.selectedElement);
+  inspectorTree.syncAttached();
 
   const canCtx = Boolean(state.capabilities?.updateModelContext);
   if (canCtx) {
@@ -3435,6 +3453,7 @@ async function detachElementAt(idx) {
   renderAttachedTray();
   renderInspectorBoxes();
   updateInspectorBar(state.hoveredElement || state.selectedElement);
+  inspectorTree.syncAttached();
 
   if (state.capabilities?.updateModelContext) {
     try {
@@ -3454,6 +3473,7 @@ async function clearAttachedElements(silent = false) {
     renderInspectorBoxes();
     updateInspectorBar(state.hoveredElement || state.selectedElement);
   }
+  inspectorTree.syncAttached();
   if (state.capabilities?.updateModelContext) {
     try {
       await syncAttachedToChat();
@@ -3510,7 +3530,71 @@ function hitTestElements(lx, ly) {
   return candidates.map((c) => c.el);
 }
 
-function setHoveredElement(el, stackInfo = null) {
+let inspectorLoadSeq = 0;
+
+const inspectorTree = createInspectorTreeController({
+  platform: "ios",
+  els: {
+    countBadge: els.inspCountBadge,
+    modeSeg: els.inspModeSeg,
+    treeMeta: els.inspTreeMeta,
+    searchInput: els.inspSearchInput,
+    searchClear: els.btnInspSearchClear,
+    btnExpandToggle: els.btnInspExpandToggle,
+    btnRefresh: els.btnInspRefresh,
+    treeList: els.inspTreeList,
+    splitContainer: els.inspSplit,
+    splitResizer: els.inspSplitResizer,
+    propsPane: els.inspPropsPane,
+  },
+  onHoverNode: (el) => setHoveredElement(el, null, { fromTree: true }),
+  onSelectNode: (el) => selectInspectorElement(el, { fromTree: true }),
+  onTapNode: async (el) => {
+    if (!el || state.activeDevice?.state !== "Booted") return;
+    const b = getNodeBounds(el);
+    try {
+      await interact("tap", { x: b.cx, y: b.cy });
+      showToast(`Tapped ${elementDisplayName(el)}`, 1400);
+      setTimeout(() => {
+        if (state.activeDrawer === "inspector" && state.activeDevice?.state === "Booted") {
+          loadInspector({ silent: true });
+        }
+      }, 480);
+    } catch (e) {
+      showToast(e.message, 2800);
+    }
+  },
+  onAttachNode: async (el) => {
+    if (!el) return;
+    const idx = findAttachedIndex(el);
+    if (idx !== -1) {
+      await detachElementAt(idx);
+    } else {
+      await attachElement(el);
+    }
+  },
+  onCopyJson: async (el) => {
+    if (!el) return;
+    const ok = await copyTextToClipboard(JSON.stringify(el, null, 2));
+    showToast(ok ? "Copied element JSON" : "Failed to copy element JSON", ok ? 1800 : 2600);
+  },
+  onCopyText: async (text, label) => {
+    const ok = await copyTextToClipboard(String(text ?? ""));
+    showToast(ok ? `Copied ${label || "value"}` : "Copy failed", ok ? 1500 : 2400);
+  },
+  onRefresh: () => loadInspector(),
+  onModeChange: (mode, activeElements) => {
+    state.inspectorElements = activeElements;
+    inspectorHit.hits = [];
+    inspectorHit.stackIdx = 0;
+    inspectorHit.hitsSig = "";
+    renderInspectorBoxes();
+    showToast(`Inspector tree: ${mode === "full" ? "Full AXe" : "Smart"} (${activeElements.length} elements)`, 1500);
+  },
+  getAttachedIndex: (el) => findAttachedIndex(el),
+});
+
+function setHoveredElement(el, stackInfo = null, { fromTree = false } = {}) {
   const prev = state.hoveredElement;
   if (prev && prev !== el) {
     const prevBox = inspectorHit.boxByElement.get(prev);
@@ -3526,9 +3610,12 @@ function setHoveredElement(el, stackInfo = null) {
     updateInspectorBar(state.selectedElement);
     hideInspectorTooltip();
   }
+  if (!fromTree) {
+    inspectorTree.hoverExternalNode(el || null);
+  }
 }
 
-function selectInspectorElement(el) {
+function selectInspectorElement(el, { fromTree = false } = {}) {
   state.selectedElement = el || null;
   if (state.hoveredElement) {
     const hb = inspectorHit.boxByElement.get(state.hoveredElement);
@@ -3541,6 +3628,9 @@ function selectInspectorElement(el) {
     showInspectorTooltip(state.selectedElement);
   } else {
     hideInspectorTooltip();
+  }
+  if (!fromTree) {
+    inspectorTree.selectExternalNode(state.selectedElement, { scrollTree: true });
   }
 }
 
@@ -3609,8 +3699,10 @@ function showInspectorTooltip(el, stackInfo = null) {
   els.inspTooltip.style.transform = `translate3d(${Math.round(left)}px, ${Math.round(top)}px, 0)`;
 }
 
-async function loadInspector() {
+async function loadInspector({ silent = false } = {}) {
   if (!state.activeDevice || state.activeDevice.state !== "Booted") return;
+  const seq = ++inspectorLoadSeq;
+  inspectorTree.setLoading(true);
   els.inspRole.textContent = "Inspect";
   els.inspLabel.textContent = "Scanning UI components…";
   els.inspMeta.textContent = "";
@@ -3618,6 +3710,7 @@ async function loadInspector() {
   hideInspectorTooltip();
   try {
     const res = await interact("describe_ui");
+    if (seq !== inspectorLoadSeq) return;
     const payload = res.result || res;
     if (payload.display?.width && payload.display?.height) {
       const changed =
@@ -3630,7 +3723,16 @@ async function loadInspector() {
       appName: payload.appName || null,
       screenTitle: payload.screenTitle || null,
     };
-    state.inspectorElements = payload.elements || [];
+    const smartList = payload.elements || [];
+    const fullList = payload.fullElements || smartList;
+    const activeElements = inspectorTree.setData({
+      smartNodes: smartList,
+      rawNodes: fullList,
+      display: payload.display || state.display,
+      appLabel: payload.appName || "",
+      screenTitle: payload.screenTitle || "",
+    });
+    state.inspectorElements = activeElements;
     state.hoveredElement = null;
     inspectorHit.hits = [];
     inspectorHit.stackIdx = 0;
@@ -3639,10 +3741,19 @@ async function loadInspector() {
       const prevKey = elementKey(state.selectedElement);
       state.selectedElement =
         state.inspectorElements.find((candidate) => elementKey(candidate) === prevKey) || null;
+      if (state.selectedElement) {
+        inspectorTree.selectExternalNode(state.selectedElement, { scrollTree: false });
+      }
     }
     renderInspectorBoxes();
     updateInspectorBar(state.selectedElement);
+    if (!silent) {
+      const modeLbl = inspectorTree.getMode() === "smart" ? "smart" : "total";
+      showToast(`Inspected ${activeElements.length} ${modeLbl} elements (${fullList.length} raw)`, 1600);
+    }
   } catch (err) {
+    if (seq !== inspectorLoadSeq) return;
+    inspectorTree.setError(err.message || "Failed to inspect iOS UI hierarchy");
     showToast(err.message, 3200);
   }
 }
@@ -4011,26 +4122,48 @@ els.btnTheme.addEventListener("click", async () => {
   }
 });
 
-els.btnInspector.addEventListener("click", async () => {
-  state.inspectorOpen = !state.inspectorOpen;
+function activateInspectorOverlay() {
+  if (state.activeDevice?.state !== "Booted") {
+    deactivateInspectorOverlay();
+    return;
+  }
+  state.inspectorOpen = true;
   state.hoveredElement = null;
   hideInspectorTooltip();
   endWheelTouch();
   endTrackpadPinch();
   if (pointerState) endPointerTouch();
   renderTouchIndicators();
-  els.btnInspector.classList.toggle("active", state.inspectorOpen);
-  els.inspectorLayer.classList.toggle("hidden", !state.inspectorOpen);
-  if (!state.inspectorOpen) {
-    state.selectedElement = null;
-    els.coordBadge.classList.add("hidden");
-  }
+  els.btnInspector.classList.add("active");
+  els.inspectorLayer.classList.remove("hidden");
   updateDockVisibility();
-  fitViewport();
-  if (state.inspectorOpen) {
-    await loadInspector();
+}
+
+function deactivateInspectorOverlay() {
+  state.inspectorOpen = false;
+  state.hoveredElement = null;
+  state.selectedElement = null;
+  hideInspectorTooltip();
+  els.btnInspector.classList.remove("active");
+  els.inspectorLayer.classList.add("hidden");
+  els.coordBadge.classList.add("hidden");
+  inspectorTree.hoverExternalNode(null);
+  updateDockVisibility();
+}
+
+function toggleInspector() {
+  if (!state.activeDevice || state.activeDevice.state !== "Booted") {
+    showToast("Boot an iOS Simulator first", 2200);
+    return;
   }
-});
+  if (state.activeDrawer === "inspector" && state.inspectorOpen) {
+    setActiveDrawer(null);
+  } else {
+    setActiveDrawer("inspector", { forceOpen: true });
+  }
+}
+
+els.btnInspector.addEventListener("click", toggleInspector);
 
 els.inspectorLayer.addEventListener("pointermove", (e) => {
   if (!state.inspectorOpen) return;
@@ -4085,32 +4218,30 @@ els.inspectorLayer.addEventListener(
   { passive: false }
 );
 
-els.inspectorLayer.addEventListener("click", async (e) => {
+els.inspectorLayer.addEventListener("click", (e) => {
   if (!state.inspectorOpen) return;
   e.stopPropagation();
   const pt = toScreenPoint(e.clientX, e.clientY);
   const w = state.display?.width || 402;
   const h = state.display?.height || 874;
   const target = state.hoveredElement || hitTestElements(pt.rx * w, pt.ry * h)[0] || null;
+  selectInspectorElement(target);
+});
 
-  if (!target) {
-    if (state.selectedElement) {
-      selectInspectorElement(null);
-    }
-    return;
-  }
-
+els.inspectorLayer.addEventListener("dblclick", async (e) => {
+  if (!state.inspectorOpen) return;
+  e.stopPropagation();
+  const pt = toScreenPoint(e.clientX, e.clientY);
+  const w = state.display?.width || 402;
+  const h = state.display?.height || 874;
+  const target = state.selectedElement || state.hoveredElement || hitTestElements(pt.rx * w, pt.ry * h)[0] || null;
+  if (!target) return;
+  selectInspectorElement(target);
   const idx = findAttachedIndex(target);
-  if (idx === -1) {
-    state.selectedElement = target;
-    await attachElement(target);
-  } else if (state.selectedElement !== target) {
-    state.selectedElement = target;
-    renderInspectorBoxes();
-    updateInspectorBar(target);
-    showInspectorTooltip(target);
-  } else {
+  if (idx !== -1) {
     await detachElementAt(idx);
+  } else {
+    await attachElement(target);
   }
 });
 
@@ -4333,11 +4464,13 @@ function setActiveDrawer(name, { forceOpen = false } = {}) {
   els.dockPanel?.classList.toggle("hidden", !isOpen);
   els.dockResizer?.classList.toggle("hidden", !isOpen);
 
+  els.inspectorDrawer?.classList.toggle("hidden", nextDrawer !== "inspector");
   els.appsDrawer.classList.toggle("hidden", nextDrawer !== "apps");
   els.logsDrawer.classList.toggle("hidden", nextDrawer !== "logs");
   els.networkDrawer.classList.toggle("hidden", nextDrawer !== "network");
   els.settingsDrawer?.classList.toggle("hidden", nextDrawer !== "settings");
 
+  els.btnInspector.classList.toggle("active", nextDrawer === "inspector" && state.inspectorOpen);
   els.btnApps.classList.toggle("active", nextDrawer === "apps");
   els.btnLogs.classList.toggle("active", nextDrawer === "logs");
   els.btnNetwork.classList.toggle("active", nextDrawer === "network");
@@ -4349,12 +4482,25 @@ function setActiveDrawer(name, { forceOpen = false } = {}) {
     tab.setAttribute("aria-selected", String(active));
   });
 
+  if (nextDrawer === "inspector") {
+    activateInspectorOverlay();
+  } else if (prevDrawer === "inspector" || state.inspectorOpen) {
+    deactivateInspectorOverlay();
+  }
+
   syncDockLayout();
   requestAnimationFrame(() => fitViewport());
 
   closeAgySelect();
   if (nextDrawer && deviceMenuState.open) setDeviceMenuOpen(false);
 
+  if (nextDrawer === "inspector") {
+    if (state.activeDevice?.state === "Booted") {
+      loadInspector();
+    } else {
+      inspectorTree.setError("Boot an iOS Simulator to inspect its UI hierarchy.");
+    }
+  }
   if (nextDrawer === "apps") {
     renderAppsList();
   }
