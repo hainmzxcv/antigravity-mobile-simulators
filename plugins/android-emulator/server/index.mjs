@@ -1,7 +1,9 @@
 import crypto from "node:crypto";
+import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
@@ -14,11 +16,151 @@ import { z } from "zod";
 import { AndroidManager } from "./android.mjs";
 import { AndroidStreamServer } from "./stream_ws.mjs";
 
+const execFileAsync = promisify(execFile);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const APP_URI = "ui://android-emulator/app.html";
 const APP_HTML_PATH =
   process.env.ANDROID_EMULATOR_APP_HTML || path.resolve(__dirname, "../ui/app.html");
 const GPS_PRESETS_PATH = path.resolve(__dirname, "../data/gps-presets.json");
+const SETTINGS_PATH = path.resolve(__dirname, "../data/settings.json");
+const DEFAULT_CAPTURE_DIR = path.join(os.homedir(), "Desktop");
+
+function resolveUserDir(rawPath, fallback = DEFAULT_CAPTURE_DIR) {
+  let s = String(rawPath || "").trim();
+  if (!s) return fallback;
+  if (s === "~") return os.homedir();
+  if (s.startsWith("~/") || s.startsWith("~\\")) {
+    s = path.join(os.homedir(), s.slice(2));
+  }
+  const resolved = path.resolve(s);
+  return resolved.length > 1 ? resolved.replace(/[\\/]+$/, "") : resolved;
+}
+
+function formatDisplayDir(absPath) {
+  const home = os.homedir();
+  if (absPath === home) return "~";
+  if (absPath.startsWith(home + path.sep)) return `~${absPath.slice(home.length)}`;
+  return absPath;
+}
+
+async function loadPluginSettings() {
+  let saved = {};
+  try {
+    const raw = await fs.readFile(SETTINGS_PATH, "utf8");
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === "object") saved = parsed;
+  } catch {
+    // default settings
+  }
+  const screenshotDir = resolveUserDir(saved.screenshotDir, DEFAULT_CAPTURE_DIR);
+  const videoDir = resolveUserDir(saved.videoDir, DEFAULT_CAPTURE_DIR);
+  return {
+    screenshotDir,
+    videoDir,
+    screenshotDirDisplay: formatDisplayDir(screenshotDir),
+    videoDirDisplay: formatDisplayDir(videoDir),
+    defaultDir: DEFAULT_CAPTURE_DIR,
+    defaultDirDisplay: formatDisplayDir(DEFAULT_CAPTURE_DIR),
+  };
+}
+
+async function savePluginSettings(patch = {}) {
+  const current = await loadPluginSettings();
+  const nextScreenshot =
+    patch.screenshotDir !== undefined
+      ? resolveUserDir(patch.screenshotDir, DEFAULT_CAPTURE_DIR)
+      : current.screenshotDir;
+  const nextVideo =
+    patch.videoDir !== undefined ? resolveUserDir(patch.videoDir, DEFAULT_CAPTURE_DIR) : current.videoDir;
+
+  for (const [label, dir] of [
+    ["Screenshot folder", nextScreenshot],
+    ["Video folder", nextVideo],
+  ]) {
+    try {
+      const st = await fs.stat(dir);
+      if (!st.isDirectory()) {
+        throw new Error(`${label} path points to a file, not a folder: ${dir}`);
+      }
+    } catch (err) {
+      if (err?.code !== "ENOENT") throw err;
+    }
+  }
+
+  await fs.mkdir(path.dirname(SETTINGS_PATH), { recursive: true });
+  await fs.writeFile(
+    SETTINGS_PATH,
+    JSON.stringify({ screenshotDir: nextScreenshot, videoDir: nextVideo }, null, 2),
+    "utf8"
+  );
+  return loadPluginSettings();
+}
+
+async function pickHostFolder({ prompt = "Choose save folder", defaultDir } = {}) {
+  const def = resolveUserDir(defaultDir, DEFAULT_CAPTURE_DIR);
+  let existingDef = "";
+  try {
+    const st = await fs.stat(def);
+    if (st.isDirectory()) existingDef = def;
+  } catch {
+    // ignore
+  }
+
+  if (process.platform === "darwin") {
+    const script = [
+      "on run argv",
+      "  set promptText to item 1 of argv",
+      "  set defPath to item 2 of argv",
+      '  if defPath is not "" then',
+      "    try",
+      "      return POSIX path of (choose folder with prompt promptText default location (POSIX file defPath))",
+      "    on error errMsg number errNum",
+      "      if errNum is -128 then error errMsg number errNum",
+      "    end try",
+      "  end if",
+      "  return POSIX path of (choose folder with prompt promptText)",
+      "end run",
+    ].join("\n");
+    try {
+      const { stdout } = await execFileAsync("osascript", ["-e", script, prompt, existingDef], {
+        timeout: 120_000,
+      });
+      const chosen = resolveUserDir(stdout.trim(), "");
+      if (!chosen) return { ok: true, cancelled: true };
+      return { ok: true, cancelled: false, path: chosen, displayPath: formatDisplayDir(chosen) };
+    } catch (err) {
+      const msg = `${err?.stderr || ""} ${err?.message || ""}`;
+      if (/-128|User canceled|cancelled/i.test(msg)) {
+        return { ok: true, cancelled: true };
+      }
+      throw new Error(`Folder picker failed: ${err?.message || err}`);
+    }
+  }
+
+  if (process.platform === "linux") {
+    try {
+      const args = ["--file-selection", "--directory", `--title=${prompt}`];
+      if (existingDef) args.push(`--filename=${existingDef}/`);
+      const { stdout } = await execFileAsync("zenity", args, { timeout: 120_000 });
+      const chosen = resolveUserDir(stdout.trim(), "");
+      return chosen
+        ? { ok: true, cancelled: false, path: chosen, displayPath: formatDisplayDir(chosen) }
+        : { ok: true, cancelled: true };
+    } catch {
+      return { ok: true, cancelled: true, unsupported: true };
+    }
+  }
+
+  return { ok: true, cancelled: true, unsupported: true };
+}
+
+async function openHostFolder(rawPath) {
+  const dir = resolveUserDir(rawPath, DEFAULT_CAPTURE_DIR);
+  await fs.mkdir(dir, { recursive: true });
+  const cmd = process.platform === "darwin" ? "open" : process.platform === "win32" ? "explorer" : "xdg-open";
+  await execFileAsync(cmd, [dir], { timeout: 10_000 });
+  return { ok: true, path: dir };
+}
 
 async function loadGpsPresets() {
   try {
@@ -269,9 +411,11 @@ async function buildUiState(requestedDevice) {
 
   const conn = streamServer.getConnectionInfo();
   const gpsPresets = await loadGpsPresets();
+  const settings = await loadPluginSettings();
   const network = android.getNetworkStatus(active?.serial || null);
   return {
     scrcpyReady,
+    settings,
     stream: conn
       ? {
           wsOrigin: conn.wsOrigin,
@@ -1071,6 +1215,10 @@ registerAppTool(
         "toggle_record",
         "save_gps_preset",
         "delete_gps_preset",
+        "get_settings",
+        "save_settings",
+        "pick_folder",
+        "open_folder",
       ]),
       x: z.number().optional(),
       y: z.number().optional(),
@@ -1160,6 +1308,27 @@ registerAppTool(
         return { content: [{ type: "text", text: "deleted" }], structuredContent: { ok: true, ...res } };
       }
 
+      if (action === "get_settings") {
+        const settings = await loadPluginSettings();
+        return { content: [{ type: "text", text: "ok" }], structuredContent: { ok: true, settings } };
+      }
+
+      if (action === "save_settings") {
+        const settings = await savePluginSettings(args.payload || {});
+        streamServer.broadcastEvent({ type: "settings_changed", settings });
+        return { content: [{ type: "text", text: "saved" }], structuredContent: { ok: true, settings } };
+      }
+
+      if (action === "pick_folder") {
+        const picked = await pickHostFolder(args.payload || {});
+        return { content: [{ type: "text", text: "ok" }], structuredContent: picked };
+      }
+
+      if (action === "open_folder") {
+        const opened = await openHostFolder(args.payload?.path);
+        return { content: [{ type: "text", text: "ok" }], structuredContent: opened };
+      }
+
       const target = await android.resolveDevice(args.device);
       const serial = target.serial;
       const activeStream = streamServer.streams.get(serial);
@@ -1182,13 +1351,28 @@ registerAppTool(
         case "key":
           result = await android.typeText(serial, { key: args.key, keycode: args.keycode });
           break;
-        case "button":
-          if (activeStream && !args.longPress && activeStream.sendHardwareButton(args.button)) {
+        case "button": {
+          const btnLower = String(args.button || "").toLowerCase();
+          if (
+            btnLower === "notifications" ||
+            btnLower === "notification-shade" ||
+            btnLower === "toggle-notifications" ||
+            btnLower === "quick-settings" ||
+            btnLower === "settings-panel" ||
+            btnLower === "toggle-quick-settings"
+          ) {
+            const quickSettings =
+              btnLower === "quick-settings" ||
+              btnLower === "settings-panel" ||
+              btnLower === "toggle-quick-settings";
+            result = await android.toggleNotificationShade(serial, { quickSettings, stream: activeStream });
+          } else if (activeStream && !args.longPress && activeStream.sendHardwareButton(args.button)) {
             result = { ok: true, button: args.button, nativeScrcpy: true };
           } else {
             result = await android.pressButton(serial, { button: args.button, longPress: Boolean(args.longPress) });
           }
           break;
+        }
         case "rotate":
           result = await android.rotate(serial, args.direction || "left");
           if (activeStream && result?.display) {
@@ -1265,16 +1449,20 @@ registerAppTool(
           result = await android.getLogApps(serial);
           break;
         case "save_screenshot": {
+          const settings = await loadPluginSettings();
+          await fs.mkdir(settings.screenshotDir, { recursive: true });
           const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
-          const savePath = path.join(os.homedir(), "Desktop", `Android-${target.name.replace(/\s+/g, "-")}-${stamp}.png`);
+          const savePath = path.join(settings.screenshotDir, `Android-${target.name.replace(/\s+/g, "-")}-${stamp}.png`);
           const shot = await android.captureScreenshot(serial, { format: "png", savePath, maxWidth: 0 });
           result = { ok: true, savedPath: shot.savedPath };
           break;
         }
-        case "toggle_record":
-          result = await android.toggleRecording(serial);
+        case "toggle_record": {
+          const settings = await loadPluginSettings();
+          result = await android.toggleRecording(serial, { outputDir: settings.videoDir });
           streamServer.broadcastEvent({ type: "state_changed", reason: "recording" });
           break;
+        }
         default:
           throw new Error(`Unsupported app_interact action: ${action}`);
       }

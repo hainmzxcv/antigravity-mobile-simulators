@@ -261,6 +261,7 @@ export class AndroidManager {
     this.activeId = null; // serial (when running) or "avd:<name>" (when stopped)
     this.displayCache = new Map();
     this.recordings = new Map(); // serial -> { proc, remotePath, localPath, startedAt }
+    this.notifShadeState = new Map(); // serial -> boolean fallback
     this.stoppingSerials = new Set(); // serials actively shutting down via emu kill
     this.networkProxy = new NetworkProxyServer({
       defaultPassthroughHosts: ANDROID_DEFAULT_PASSTHROUGH,
@@ -1354,19 +1355,64 @@ export class AndroidManager {
     }
   }
 
+  async isNotificationShadeOpen(serial) {
+    try {
+      const { stdout } = await this.adb(serial, ["shell", "dumpsys", "window", "displays"], { timeout: 3000 });
+      const matches = [...stdout.matchAll(/mCurrentFocus=([^\r\n]+)/g)]
+        .map((m) => m[1].trim())
+        .filter((v) => v && v !== "null");
+      if (matches.length > 0) {
+        const focusedShade = matches.some((m) =>
+          /NotificationShade|ControlCenter|StatusBarExpanded|QuickSettings|\bStatusBar\b/i.test(m)
+        );
+        this.notifShadeState.set(serial, focusedShade);
+        return focusedShade;
+      }
+    } catch {
+      // Fall back to tracked toggle state
+    }
+    return Boolean(this.notifShadeState.get(serial));
+  }
+
+  async toggleNotificationShade(serial, { quickSettings = false, stream = null } = {}) {
+    const isOpen = await this.isNotificationShadeOpen(serial);
+    const label = quickSettings ? "quick-settings" : "notifications";
+    if (isOpen) {
+      if (!(stream && stream.sendHardwareButton("collapse"))) {
+        await this.adb(serial, ["shell", "cmd", "statusbar", "collapse"]);
+      }
+      this.notifShadeState.set(serial, false);
+      return { ok: true, button: label, expanded: false, action: "collapsed" };
+    }
+    if (!(stream && stream.sendHardwareButton(label))) {
+      await this.adb(serial, ["shell", "cmd", "statusbar", quickSettings ? "expand-settings" : "expand-notifications"]);
+    }
+    this.notifShadeState.set(serial, true);
+    return { ok: true, button: label, expanded: true, action: "expanded" };
+  }
+
   async pressButton(serial, { button, longPress = false } = {}) {
     const b = String(button || "").toLowerCase();
-    if (b === "notifications" || b === "notification-shade") {
-      await this.adb(serial, ["shell", "cmd", "statusbar", "expand-notifications"]);
-      return { ok: true, button: b };
+    if (b === "notifications" || b === "notification-shade" || b === "toggle-notifications") {
+      return this.toggleNotificationShade(serial, { quickSettings: false });
     }
-    if (b === "quick-settings" || b === "settings-panel") {
+    if (b === "quick-settings" || b === "settings-panel" || b === "toggle-quick-settings") {
+      return this.toggleNotificationShade(serial, { quickSettings: true });
+    }
+    if (b === "expand-notifications") {
+      await this.adb(serial, ["shell", "cmd", "statusbar", "expand-notifications"]);
+      this.notifShadeState.set(serial, true);
+      return { ok: true, button: b, expanded: true };
+    }
+    if (b === "expand-settings") {
       await this.adb(serial, ["shell", "cmd", "statusbar", "expand-settings"]);
-      return { ok: true, button: b };
+      this.notifShadeState.set(serial, true);
+      return { ok: true, button: b, expanded: true };
     }
     if (b === "collapse" || b === "collapse-panels") {
       await this.adb(serial, ["shell", "cmd", "statusbar", "collapse"]);
-      return { ok: true, button: b };
+      this.notifShadeState.set(serial, false);
+      return { ok: true, button: b, expanded: false };
     }
     const code = ANDROID_KEYCODES[b];
     if (code === undefined) {
@@ -1772,7 +1818,7 @@ export class AndroidManager {
     return { ok: true, applied: results };
   }
 
-  async toggleRecording(serial) {
+  async toggleRecording(serial, { outputDir } = {}) {
     if (this.recordings.has(serial)) {
       const rec = this.recordings.get(serial);
       this.recordings.delete(serial);
@@ -1792,7 +1838,9 @@ export class AndroidManager {
 
     const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
     const remotePath = `/sdcard/agy_rec_${Date.now()}.mp4`;
-    const localPath = path.join(os.homedir(), "Desktop", `Android-Recording-${stamp}.mp4`);
+    const baseDir = outputDir ? path.resolve(outputDir) : path.join(os.homedir(), "Desktop");
+    await fs.mkdir(baseDir, { recursive: true });
+    const localPath = path.join(baseDir, `Android-Recording-${stamp}.mp4`);
     const adbBin = await this.resolveAdb();
     const proc = spawn(adbBin, ["-s", serial, "shell", "screenrecord", "--time-limit", "180", remotePath], {
       env: EXEC_ENV,

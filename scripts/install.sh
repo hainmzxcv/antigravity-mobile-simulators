@@ -201,10 +201,11 @@ install_ios_plugin() {
     mkdir -p "$dst"
     rsync -a --delete \
       --exclude='node_modules' \
+      --exclude='data' \
       --exclude='bin/sim-streamer' \
       --exclude='.DS_Store' \
       "${src}/" "${dst}/"
-    success "Copied bundle to ${dst}"
+    success "Copied bundle to ${dst} (preserved custom data/)"
   fi
 
   chmod +x "${dst}/bin/ios-simulator-mcp" "${dst}/scripts/build-native.sh"

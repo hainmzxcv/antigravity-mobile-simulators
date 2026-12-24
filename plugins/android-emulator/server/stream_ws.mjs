@@ -1259,6 +1259,19 @@ export class AndroidStreamServer {
             return;
           }
           if (msg.type === "button") {
+            const b = String(msg.button || "").toLowerCase();
+            if (
+              b === "notifications" ||
+              b === "notification-shade" ||
+              b === "toggle-notifications" ||
+              b === "quick-settings" ||
+              b === "settings-panel" ||
+              b === "toggle-quick-settings"
+            ) {
+              const quickSettings = b === "quick-settings" || b === "settings-panel" || b === "toggle-quick-settings";
+              this.manager.toggleNotificationShade(serial, { quickSettings, stream }).catch(() => {});
+              return;
+            }
             const ok = stream.sendHardwareButton(msg.button, msg.state, msg.holdMs || 0);
             if (!ok) {
               this.manager.pressButton(serial, { button: msg.button, longPress: (msg.holdMs || 0) >= 500 }).catch(() => {});
@@ -1350,6 +1363,18 @@ export class AndroidStreamServer {
         return this.manager.typeText(serial, { key: msg.key, keycode: msg.keycode });
       }
       case "button": {
+        const b = String(msg.button || "").toLowerCase();
+        if (
+          b === "notifications" ||
+          b === "notification-shade" ||
+          b === "toggle-notifications" ||
+          b === "quick-settings" ||
+          b === "settings-panel" ||
+          b === "toggle-quick-settings"
+        ) {
+          const quickSettings = b === "quick-settings" || b === "settings-panel" || b === "toggle-quick-settings";
+          return this.manager.toggleNotificationShade(serial, { quickSettings, stream });
+        }
         if (stream && stream.sendHardwareButton(msg.button, msg.state, msg.holdMs || 0)) {
           return { ok: true, button: msg.button, nativeScrcpy: true };
         }

@@ -166,6 +166,9 @@
             <button type="button" class="dock-tab" data-dock-tab="extended" role="tab" aria-selected="false">
               <span>Controls</span>
             </button>
+            <button type="button" class="dock-tab" data-dock-tab="settings" role="tab" aria-selected="false">
+              <span>Settings</span>
+            </button>
           </div>
           <div class="dock-bar-actions">
             <button id="btnDockPosition" type="button" class="mini-icon-btn" data-tip="Dock panel to bottom" aria-label="Switch dock layout">
@@ -675,6 +678,69 @@
               </div>
             </div>
           </section>
+
+          <!-- Docked Pane 5: Capture Settings & Keyboard Shortcuts -->
+          <section id="settingsDrawer" class="drawer dock-pane settings-drawer hidden" aria-label="Settings and Shortcuts">
+            <div class="drawer-body settings-body">
+              <div class="settings-section">
+                <div class="section-head">
+                  <span class="field-label">Capture Output Folders</span>
+                  <span class="section-hint">Persists across plugin upgrades</span>
+                </div>
+
+                <div class="settings-card">
+                  <div class="settings-field">
+                    <div class="settings-field-head">
+                      <label class="settings-field-title" for="settingShotDir">Screenshots Folder</label>
+                      <span class="settings-field-ext">.png</span>
+                    </div>
+                    <div class="settings-path-row">
+                      <input id="settingShotDir" class="text-input mono settings-path-input" type="text" placeholder="~/Desktop" autocomplete="off" spellcheck="false" />
+                      <button id="btnBrowseShotDir" type="button" class="secondary-btn compact" data-tip="Choose folder">Browse…</button>
+                      <button id="btnOpenShotDir" type="button" class="mini-icon-btn" data-tip="Reveal in Finder" aria-label="Open screenshots folder">
+                        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.2 4.5a1.3 1.3 0 0 1 1.3-1.3h2.8l1.2 1.4h5a1.3 1.3 0 0 1 1.3 1.3v5.6a1.3 1.3 0 0 1-1.3 1.3h-9a1.3 1.3 0 0 1-1.3-1.3V4.5z"/></svg>
+                      </button>
+                      <button id="btnResetShotDir" type="button" class="mini-icon-btn" data-tip="Reset to ~/Desktop" aria-label="Reset screenshots folder">
+                        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3.2 8a4.8 4.8 0 1 0 1.4-3.4L3 6.2"/><path d="M3 3.2v3h3"/></svg>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div class="settings-divider"></div>
+
+                  <div class="settings-field">
+                    <div class="settings-field-head">
+                      <label class="settings-field-title" for="settingVideoDir">Screen Recordings Folder</label>
+                      <span class="settings-field-ext">.mp4</span>
+                    </div>
+                    <div class="settings-path-row">
+                      <input id="settingVideoDir" class="text-input mono settings-path-input" type="text" placeholder="~/Desktop" autocomplete="off" spellcheck="false" />
+                      <button id="btnBrowseVideoDir" type="button" class="secondary-btn compact" data-tip="Choose folder">Browse…</button>
+                      <button id="btnOpenVideoDir" type="button" class="mini-icon-btn" data-tip="Reveal in Finder" aria-label="Open recordings folder">
+                        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.2 4.5a1.3 1.3 0 0 1 1.3-1.3h2.8l1.2 1.4h5a1.3 1.3 0 0 1 1.3 1.3v5.6a1.3 1.3 0 0 1-1.3 1.3h-9a1.3 1.3 0 0 1-1.3-1.3V4.5z"/></svg>
+                      </button>
+                      <button id="btnResetVideoDir" type="button" class="mini-icon-btn" data-tip="Reset to ~/Desktop" aria-label="Reset recordings folder">
+                        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3.2 8a4.8 4.8 0 1 0 1.4-3.4L3 6.2"/><path d="M3 3.2v3h3"/></svg>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div class="settings-foot">
+                    <span id="settingsStatusHint" class="settings-status-hint">Missing folders are created automatically when saving.</span>
+                    <button id="btnSaveSettings" type="button" class="primary-btn compact">Save Paths</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="settings-section">
+                <div class="section-head">
+                  <span class="field-label">Keyboard Shortcuts</span>
+                  <span class="section-hint">Active outside text inputs</span>
+                </div>
+                <div id="shortcutsGrid" class="kbd-grid"></div>
+              </div>
+            </div>
+          </section>
         </div>
       </section>
       </div>
@@ -693,17 +759,17 @@
               <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M10 3.2v6.2"/><path d="M6.3 5.7a6.2 6.2 0 1 0 7.4 0"/></svg>
               <span class="rail-label">Power</span><kbd class="rail-kbd">⌘P</kbd>
             </button>
-            <button id="btnVolUp" type="button" class="rail-btn" data-tip="Volume Up">
+            <button id="btnVolUp" type="button" class="rail-btn" data-tip="Volume Up" data-kbd="⌘↑">
               <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8v4h3.2l3.8 3.2V4.8L6.7 8H3.5z"/><path d="M13.5 10h4M15.5 8v4"/></svg>
-              <span class="rail-label">Volume Up</span>
+              <span class="rail-label">Volume Up</span><kbd class="rail-kbd">⌘↑</kbd>
             </button>
-            <button id="btnVolDown" type="button" class="rail-btn" data-tip="Volume Down">
+            <button id="btnVolDown" type="button" class="rail-btn" data-tip="Volume Down" data-kbd="⌘↓">
               <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8v4h3.2l3.8 3.2V4.8L6.7 8H3.5z"/><path d="M13.5 10h4"/></svg>
-              <span class="rail-label">Volume Down</span>
+              <span class="rail-label">Volume Down</span><kbd class="rail-kbd">⌘↓</kbd>
             </button>
-            <button id="btnMute" type="button" class="rail-btn" data-tip="Mute / Unmute">
+            <button id="btnMute" type="button" class="rail-btn" data-tip="Mute / Unmute" data-kbd="⌘⇧M">
               <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8v4h3.2l3.8 3.2V4.8L6.7 8H3.5z"/><path d="M13.6 7.8l3.6 4.4M17.2 7.8l-3.6 4.4"/></svg>
-              <span class="rail-label">Mute</span>
+              <span class="rail-label">Mute</span><kbd class="rail-kbd">⌘⇧M</kbd>
             </button>
             <button id="btnRotateLeft" type="button" class="rail-btn" data-tip="Rotate Left" data-kbd="⌘←">
               <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 9.2A5.8 5.8 0 1 0 6.5 5"/><path d="M4.2 3.2v3.3h3.3"/></svg>
@@ -731,9 +797,9 @@
               <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linejoin="round"><rect x="5" y="5" width="10" height="10" rx="2"/></svg>
               <span class="rail-label">Recents</span><kbd class="rail-kbd">⌘⇧R</kbd>
             </button>
-            <button id="btnNotif" type="button" class="rail-btn" data-tip="Notification Shade (Shift: Quick Settings)">
+            <button id="btnNotif" type="button" class="rail-btn" data-tip="Toggle Notification Shade (Shift: Quick Settings)" data-kbd="⌘⇧D">
               <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 5h11"/><path d="M10 8v7"/><path d="M7 12.2L10 15.2l3-3"/></svg>
-              <span class="rail-label">Notifications</span>
+              <span class="rail-label">Notifications</span><kbd class="rail-kbd">⌘⇧D</kbd>
             </button>
           </div>
 
@@ -741,53 +807,59 @@
 
           <div class="rail-section">
             <div class="rail-heading">Studio Tools</div>
-            <button id="btnDarkMode" type="button" class="rail-btn" data-tip="Toggle Android Dark Mode">
+            <button id="btnDarkMode" type="button" class="rail-btn" data-tip="Toggle Android Dark Mode" data-kbd="⌘⇧A">
               <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M15.8 11.9A6.2 6.2 0 1 1 8.1 4.2a5 5 0 0 0 7.7 7.7z"/></svg>
-              <span class="rail-label">Dark Mode</span>
+              <span class="rail-label">Dark Mode</span><kbd class="rail-kbd">⌘⇧A</kbd>
             </button>
             <button id="btnInspect" type="button" class="rail-btn" data-tip="Layout Inspector (click view to attach)" data-kbd="⌘I">
               <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3.8 7V4.8a1 1 0 0 1 1-1H7M13 3.8h2.2a1 1 0 0 1 1 1V7M16.2 13v2.2a1 1 0 0 1-1 1H13M7 16.2H4.8a1 1 0 0 1-1-1V13"/><circle cx="10" cy="10" r="2.2"/></svg>
               <span class="rail-label">Layout Inspector</span><kbd class="rail-kbd">⌘I</kbd>
             </button>
-            <button id="btnApps" type="button" class="rail-btn" data-tip="Apps & Deep Links">
+            <button id="btnApps" type="button" class="rail-btn" data-tip="Apps & Deep Links" data-kbd="⌘⇧P">
               <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><rect x="3.8" y="3.8" width="5" height="5" rx="1.2"/><rect x="11.2" y="3.8" width="5" height="5" rx="1.2"/><rect x="3.8" y="11.2" width="5" height="5" rx="1.2"/><rect x="11.2" y="11.2" width="5" height="5" rx="1.2"/></svg>
-              <span class="rail-label">Apps</span>
+              <span class="rail-label">Apps</span><kbd class="rail-kbd">⌘⇧P</kbd>
             </button>
-            <button id="btnLogcat" type="button" class="rail-btn" data-tip="Logcat Viewer">
+            <button id="btnLogcat" type="button" class="rail-btn" data-tip="Logcat Viewer" data-kbd="⌘⇧L">
               <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3.2" y="4" width="13.6" height="12" rx="2"/><path d="M6.4 8.2L8.4 10l-2 1.8M10.4 11.8h3.2"/></svg>
-              <span class="rail-label">Logcat</span>
+              <span class="rail-label">Logcat</span><kbd class="rail-kbd">⌘⇧L</kbd>
             </button>
-            <button id="btnNetwork" type="button" class="rail-btn" data-tip="Network Inspector (HTTP/HTTPS Proxy)">
+            <button id="btnNetwork" type="button" class="rail-btn" data-tip="Network Inspector (HTTP/HTTPS Proxy)" data-kbd="⌘⇧N">
               <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="6.4"/><path d="M3.8 10h12.4M10 3.6a9.6 9.6 0 0 1 0 12.8M10 3.6a9.6 9.6 0 0 0 0 12.8"/></svg>
               <span class="rail-label">Network</span>
               <span id="netRailDot" class="rail-live-dot hidden"></span>
+              <kbd class="rail-kbd">⌘⇧N</kbd>
             </button>
-            <button id="btnExtended" type="button" class="rail-btn" data-tip="Extended Controls (GPS, Battery, Network, Phone, Snapshots)">
+            <button id="btnExtended" type="button" class="rail-btn" data-tip="Extended Controls (GPS, Battery, Network, Phone, Snapshots)" data-kbd="⌘⇧E">
               <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 6h4M12 6h4M4 10h8M16 10h0M4 14h2M10 14h6"/><circle cx="10" cy="6" r="1.8"/><circle cx="14" cy="10" r="1.8"/><circle cx="8" cy="14" r="1.8"/></svg>
-              <span class="rail-label">Extended Controls</span>
+              <span class="rail-label">Extended Controls</span><kbd class="rail-kbd">⌘⇧E</kbd>
             </button>
-            <button id="btnScreenshot" type="button" class="rail-btn" data-tip="Take Screenshot (Desktop)" data-kbd="⌘S">
+            <button id="btnScreenshot" type="button" class="rail-btn" data-tip="Take Screenshot (~/Desktop)" data-kbd="⌘S">
               <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.2 7.2a1.6 1.6 0 0 1 1.6-1.6h1.3l1-1.4h3.8l1 1.4h1.3a1.6 1.6 0 0 1 1.6 1.6v7a1.6 1.6 0 0 1-1.6 1.6H5.8a1.6 1.6 0 0 1-1.6-1.6v-7z"/><circle cx="10" cy="10.6" r="2.4"/></svg>
               <span class="rail-label">Screenshot</span><kbd class="rail-kbd">⌘S</kbd>
             </button>
-            <button id="btnRecord" type="button" class="rail-btn" data-tip="Start / Stop Screen Recording (.mp4)">
+            <button id="btnRecord" type="button" class="rail-btn" data-tip="Start / Stop Screen Recording (~/Desktop)" data-kbd="⌘⇧V">
               <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="10" cy="10" r="6"/><circle cx="10" cy="10" r="2.7" fill="currentColor" stroke="none"/></svg>
-              <span id="recordLabel" class="rail-label">Record Screen</span>
+              <span id="recordLabel" class="rail-label">Record Screen</span><kbd class="rail-kbd">⌘⇧V</kbd>
             </button>
-            <button id="btnAttachChat" type="button" class="rail-btn" data-tip="Attach Screen / Inspected Components to Chat">
+            <button id="btnAttachChat" type="button" class="rail-btn" data-tip="Attach Screen / Inspected Components to Chat" data-kbd="⌘⇧K">
               <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 9.2l-5.7 5.7a3.2 3.2 0 0 1-4.5-4.5l6.4-6.4a2.1 2.1 0 1 1 3 3l-6.1 6.1a1 1 0 0 1-1.4-1.4l5.4-5.4"/></svg>
               <span class="rail-label">Attach to Chat</span>
               <span id="attachBadge" class="rail-badge hidden">0</span>
+              <kbd class="rail-kbd">⌘⇧K</kbd>
+            </button>
+            <button id="btnSettings" type="button" class="rail-btn" data-tip="Settings & Keyboard Shortcuts" data-kbd="⌘,">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="2.5"/><path d="M10 3.3v1.6M10 15.1v1.6M3.3 10h1.6M15.1 10h1.6M5.2 5.2l1.2 1.2M13.6 13.6l1.2 1.2M14.8 5.2l-1.2 1.2M6.4 13.6l-1.2 1.2"/></svg>
+              <span class="rail-label">Settings</span><kbd class="rail-kbd">⌘,</kbd>
             </button>
           </div>
         </div>
 
         <div class="rail-footer">
-          <button id="btnToggleRail" type="button" class="rail-btn rail-toggle" data-tip="Expand / Collapse Toolbar">
+          <button id="btnToggleRail" type="button" class="rail-btn rail-toggle" data-tip="Expand / Collapse Toolbar" data-kbd="⌘\">
             <svg id="railToggleIcon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
               <path d="M12.5 5.5L8 10l4.5 4.5"/>
             </svg>
-            <span class="rail-label">Collapse</span>
+            <span class="rail-label">Collapse</span><kbd class="rail-kbd">⌘\</kbd>
           </button>
         </div>
       </aside>

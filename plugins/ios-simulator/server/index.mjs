@@ -1,7 +1,9 @@
 import crypto from "node:crypto";
+import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
@@ -14,9 +16,129 @@ import { z } from "zod";
 import { SimulatorManager } from "./simulator.mjs";
 import { LocalStreamServer } from "./stream_ws.mjs";
 
+const execFileAsync = promisify(execFile);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const APP_URI = "ui://ios-simulator/app.html";
 const APP_HTML_PATH = process.env.IOS_SIMULATOR_APP_HTML || path.resolve(__dirname, "../ui/app.html");
+const SETTINGS_PATH = path.resolve(__dirname, "../data/settings.json");
+const DEFAULT_CAPTURE_DIR = path.join(os.homedir(), "Desktop");
+
+function resolveUserDir(rawPath, fallback = DEFAULT_CAPTURE_DIR) {
+  let s = String(rawPath || "").trim();
+  if (!s) return fallback;
+  if (s === "~") return os.homedir();
+  if (s.startsWith("~/") || s.startsWith("~\\")) {
+    s = path.join(os.homedir(), s.slice(2));
+  }
+  const resolved = path.resolve(s);
+  return resolved.length > 1 ? resolved.replace(/[\\/]+$/, "") : resolved;
+}
+
+function formatDisplayDir(absPath) {
+  const home = os.homedir();
+  if (absPath === home) return "~";
+  if (absPath.startsWith(home + path.sep)) return `~${absPath.slice(home.length)}`;
+  return absPath;
+}
+
+async function loadPluginSettings() {
+  let saved = {};
+  try {
+    const raw = await fs.readFile(SETTINGS_PATH, "utf8");
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === "object") saved = parsed;
+  } catch {
+    // default settings
+  }
+  const screenshotDir = resolveUserDir(saved.screenshotDir, DEFAULT_CAPTURE_DIR);
+  const videoDir = resolveUserDir(saved.videoDir, DEFAULT_CAPTURE_DIR);
+  return {
+    screenshotDir,
+    videoDir,
+    screenshotDirDisplay: formatDisplayDir(screenshotDir),
+    videoDirDisplay: formatDisplayDir(videoDir),
+    defaultDir: DEFAULT_CAPTURE_DIR,
+    defaultDirDisplay: formatDisplayDir(DEFAULT_CAPTURE_DIR),
+  };
+}
+
+async function savePluginSettings(patch = {}) {
+  const current = await loadPluginSettings();
+  const nextScreenshot =
+    patch.screenshotDir !== undefined
+      ? resolveUserDir(patch.screenshotDir, DEFAULT_CAPTURE_DIR)
+      : current.screenshotDir;
+  const nextVideo =
+    patch.videoDir !== undefined ? resolveUserDir(patch.videoDir, DEFAULT_CAPTURE_DIR) : current.videoDir;
+
+  for (const [label, dir] of [
+    ["Screenshot folder", nextScreenshot],
+    ["Video folder", nextVideo],
+  ]) {
+    try {
+      const st = await fs.stat(dir);
+      if (!st.isDirectory()) {
+        throw new Error(`${label} path points to a file, not a folder: ${dir}`);
+      }
+    } catch (err) {
+      if (err?.code !== "ENOENT") throw err;
+    }
+  }
+
+  await fs.mkdir(path.dirname(SETTINGS_PATH), { recursive: true });
+  await fs.writeFile(
+    SETTINGS_PATH,
+    JSON.stringify({ screenshotDir: nextScreenshot, videoDir: nextVideo }, null, 2),
+    "utf8"
+  );
+  return loadPluginSettings();
+}
+
+async function pickHostFolder({ prompt = "Choose save folder", defaultDir } = {}) {
+  const def = resolveUserDir(defaultDir, DEFAULT_CAPTURE_DIR);
+  let existingDef = "";
+  try {
+    const st = await fs.stat(def);
+    if (st.isDirectory()) existingDef = def;
+  } catch {
+    // ignore
+  }
+  const script = [
+    "on run argv",
+    "  set promptText to item 1 of argv",
+    "  set defPath to item 2 of argv",
+    '  if defPath is not "" then',
+    "    try",
+    "      return POSIX path of (choose folder with prompt promptText default location (POSIX file defPath))",
+    "    on error errMsg number errNum",
+    "      if errNum is -128 then error errMsg number errNum",
+    "    end try",
+    "  end if",
+    "  return POSIX path of (choose folder with prompt promptText)",
+    "end run",
+  ].join("\n");
+  try {
+    const { stdout } = await execFileAsync("osascript", ["-e", script, prompt, existingDef], {
+      timeout: 120_000,
+    });
+    const chosen = resolveUserDir(stdout.trim(), "");
+    if (!chosen) return { ok: true, cancelled: true };
+    return { ok: true, cancelled: false, path: chosen, displayPath: formatDisplayDir(chosen) };
+  } catch (err) {
+    const msg = `${err?.stderr || ""} ${err?.message || ""}`;
+    if (/-128|User canceled|cancelled/i.test(msg)) {
+      return { ok: true, cancelled: true };
+    }
+    throw new Error(`Folder picker failed: ${err?.message || err}`);
+  }
+}
+
+async function openHostFolder(rawPath) {
+  const dir = resolveUserDir(rawPath, DEFAULT_CAPTURE_DIR);
+  await fs.mkdir(dir, { recursive: true });
+  await execFileAsync("open", [dir], { timeout: 10_000 });
+  return { ok: true, path: dir };
+}
 
 const sim = new SimulatorManager();
 const streamServer = new LocalStreamServer(sim);
@@ -180,8 +302,10 @@ async function buildUiState(requestedDevice) {
     ]);
   }
 
+  const settings = await loadPluginSettings();
   return {
     axeReady,
+    settings,
     activeDevice: active ? { ...active, chrome } : null,
     display,
     devices,
@@ -889,7 +1013,7 @@ server.registerTool(
     title: "App Direct Interaction",
     description: "Execute low-latency touch, swipe, keyboard, button, rotate, or UI inspection from the side pane.",
     inputSchema: {
-      udid: z.string(),
+      udid: z.string().optional(),
       action: z.enum([
         "tap",
         "swipe",
@@ -910,6 +1034,10 @@ server.registerTool(
         "status_bar_screenshot",
         "status_bar_clear",
         "save_screenshot",
+        "get_settings",
+        "save_settings",
+        "pick_folder",
+        "open_folder",
       ]),
       x: z.number().optional(),
       y: z.number().optional(),
@@ -930,12 +1058,29 @@ server.registerTool(
       appearance: z.enum(["dark", "light"]).optional(),
       bundleId: z.string().optional(),
       url: z.string().optional(),
+      payload: z.record(z.string(), z.any()).optional(),
     },
     _meta: APP_ONLY_META,
   },
   async (args) => {
     try {
       const { udid, action } = args;
+      if (action === "get_settings") {
+        const settings = await loadPluginSettings();
+        return { content: [{ type: "text", text: "ok" }], structuredContent: { ok: true, action, result: { settings } } };
+      }
+      if (action === "save_settings") {
+        const settings = await savePluginSettings(args.payload || {});
+        return { content: [{ type: "text", text: "ok" }], structuredContent: { ok: true, action, result: { settings } } };
+      }
+      if (action === "pick_folder") {
+        const picked = await pickHostFolder(args.payload || {});
+        return { content: [{ type: "text", text: "ok" }], structuredContent: { ok: true, action, result: picked } };
+      }
+      if (action === "open_folder") {
+        const opened = await openHostFolder(args.payload?.path);
+        return { content: [{ type: "text", text: "ok" }], structuredContent: { ok: true, action, result: opened } };
+      }
       let result = {};
       switch (action) {
         case "tap":
@@ -1022,7 +1167,10 @@ server.registerTool(
           result = await sim.deviceSettings(udid, { statusBarPreset: "clear" });
           break;
         case "save_screenshot": {
-          const outPath = path.join(os.homedir(), "Desktop", `ios-simulator-${Date.now()}.png`);
+          const settings = await loadPluginSettings();
+          await fs.mkdir(settings.screenshotDir, { recursive: true });
+          const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+          const outPath = path.join(settings.screenshotDir, `iOS-Simulator-${stamp}.png`);
           const shot = await sim.captureScreenshot(udid, { format: "png", savePath: outPath, maxWidth: 0 });
           result = { savedPath: shot.savedPath, byteLength: shot.byteLength };
           break;

@@ -61,7 +61,8 @@ const state = {
   railExpanded: false,
   lastExpandedRailWidth: 168,
   railExpandedBeforeDock: null,
-  activeDrawer: null, // "logs" | "network" | "apps" | null
+  activeDrawer: null, // "logs" | "network" | "apps" | "settings" | null
+  settings: null,
   dockMode: readPref("agy_ios_dock_mode", "side") === "bottom" ? "bottom" : "side",
   effectiveDockMode: "side",
   dockWidth: Math.min(960, Math.max(320, Number(readPref("agy_ios_dock_w", DOCK_DEFAULT_W)) || DOCK_DEFAULT_W)),
@@ -159,7 +160,15 @@ const els = {
   btnShot: document.getElementById("btnShot"),
   btnStatusBar: document.getElementById("btnStatusBar"),
   btnAttachCtx: document.getElementById("btnAttachCtx"),
+  btnSettings: document.getElementById("btnSettings"),
   btnToggleRail: document.getElementById("btnToggleRail"),
+  settingsDrawer: document.getElementById("settingsDrawer"),
+  settingShotDir: document.getElementById("settingShotDir"),
+  btnBrowseShotDir: document.getElementById("btnBrowseShotDir"),
+  btnOpenShotDir: document.getElementById("btnOpenShotDir"),
+  btnResetShotDir: document.getElementById("btnResetShotDir"),
+  btnSaveSettings: document.getElementById("btnSaveSettings"),
+  shortcutsGrid: document.getElementById("shortcutsGrid"),
   appsDrawer: document.getElementById("appsDrawer"),
   deepLinkInput: document.getElementById("deepLinkInput"),
   openUrlBtn: document.getElementById("openUrlBtn"),
@@ -1383,6 +1392,7 @@ function applyServerState(data) {
   if (Array.isArray(data.apps)) state.apps = data.apps;
   if (data.axeReady !== undefined) state.axeReady = data.axeReady;
   if (data.stream !== undefined) state.streamInfo = data.stream;
+  if (data.settings) applySettingsState(data.settings);
   if (data.network) applyIosNetworkStatus(data.network);
   renderState();
 }
@@ -2747,6 +2757,16 @@ els.deviceShell.addEventListener(
   { passive: false }
 );
 
+function matchKey(e, ch) {
+  const k = (e.key || "").toLowerCase();
+  if (k === ch) return true;
+  if (ch.length === 1 && ch >= "a" && ch <= "z") return e.code === `Key${ch.toUpperCase()}`;
+  if (ch === "[") return e.code === "BracketLeft";
+  if (ch === "\\") return e.code === "Backslash";
+  if (ch === ",") return e.code === "Comma";
+  return false;
+}
+
 // Track Option & Shift keys globally for Simulator.app pinch-zoom & pan indicators
 window.addEventListener("keydown", (e) => {
   if (isAltKeyEvent(e)) {
@@ -2765,9 +2785,8 @@ window.addEventListener("keydown", (e) => {
     renderTouchIndicators();
   }
 
-  // Native Simulator.app shortcuts (active unless typing inside an <input> / <select>)
-  const tag = (document.activeElement?.tagName || "").toUpperCase();
-  const inTextField = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+  // Native Simulator.app & panel shortcuts (active unless typing inside an <input> / <select>)
+  const inTextField = isTextInputFocused(e);
   if (!inTextField && state.inspectorOpen) {
     if (e.key === "Escape") {
       e.preventDefault();
@@ -2802,37 +2821,84 @@ window.addEventListener("keydown", (e) => {
       }
     }
   }
-  if (!inTextField && state.activeDevice?.state === "Booted" && e.metaKey && !e.ctrlKey && !e.altKey) {
-    const k = e.key.toLowerCase();
-    if (e.shiftKey && k === "c") {
-      e.preventDefault();
-      els.btnInspector.click();
-      return;
+
+  const mod = (e.metaKey || e.ctrlKey) && !e.altKey;
+  if (!inTextField && mod) {
+    // Workspace / drawer actions (always available even while simulator is shutdown)
+    if (!e.shiftKey) {
+      if (matchKey(e, ",")) { e.preventDefault(); setActiveDrawer("settings"); return; }
+      if (matchKey(e, "\\")) { e.preventDefault(); toggleRailExpanded(); return; }
+    } else {
+      if (matchKey(e, "p")) { e.preventDefault(); setActiveDrawer("apps"); return; }
+      if (matchKey(e, "l")) { e.preventDefault(); setActiveDrawer("logs"); return; }
+      if (matchKey(e, "n")) { e.preventDefault(); setActiveDrawer("network"); return; }
     }
-    if (e.shiftKey && k === "h") {
-      e.preventDefault();
-      sendInstantButton("home").catch((err) => showToast(err.message));
-      return;
-    }
-    if (!e.shiftKey && k === "l") {
-      e.preventDefault();
-      sendInstantButton("lock").catch((err) => showToast(err.message));
-      return;
-    }
-    if (!e.shiftKey && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
-      e.preventDefault();
-      performRotate(e.key === "ArrowLeft" ? "left" : "right");
-      return;
-    }
-    if (e.shiftKey && k === "a") {
-      e.preventDefault();
-      els.btnTheme.click();
-      return;
-    }
-    if (!e.shiftKey && k === "s") {
-      e.preventDefault();
-      els.btnShot.click();
-      return;
+
+    // Booted simulator device & tool actions
+    if (state.activeDevice?.state === "Booted") {
+      if (!e.shiftKey) {
+        if (matchKey(e, "l")) {
+          e.preventDefault();
+          sendInstantButton("lock").catch((err) => showToast(err.message));
+          return;
+        }
+        if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+          e.preventDefault();
+          performRotate(e.key === "ArrowLeft" ? "left" : "right");
+          return;
+        }
+        if (e.key === "ArrowUp") {
+          e.preventDefault();
+          sendInstantButton("volume-up", 70).catch((err) => showToast(err.message, 2500));
+          return;
+        }
+        if (e.key === "ArrowDown") {
+          e.preventDefault();
+          sendInstantButton("volume-down", 70).catch((err) => showToast(err.message, 2500));
+          return;
+        }
+        if (matchKey(e, "i")) {
+          e.preventDefault();
+          els.btnInspector.click();
+          return;
+        }
+        if (matchKey(e, "s")) {
+          e.preventDefault();
+          els.btnShot.click();
+          return;
+        }
+      } else {
+        if (matchKey(e, "c")) {
+          e.preventDefault();
+          els.btnInspector.click();
+          return;
+        }
+        if (matchKey(e, "h")) {
+          e.preventDefault();
+          sendInstantButton("home").catch((err) => showToast(err.message));
+          return;
+        }
+        if (matchKey(e, "a")) {
+          e.preventDefault();
+          els.btnTheme.click();
+          return;
+        }
+        if (matchKey(e, "m")) {
+          e.preventDefault();
+          els.btnMute.click();
+          return;
+        }
+        if (matchKey(e, "b")) {
+          e.preventDefault();
+          els.btnStatusBar.click();
+          return;
+        }
+        if (matchKey(e, "k") && !els.btnAttachCtx.classList.contains("hidden")) {
+          e.preventDefault();
+          els.btnAttachCtx.click();
+          return;
+        }
+      }
     }
   }
 });
@@ -4270,10 +4336,12 @@ function setActiveDrawer(name, { forceOpen = false } = {}) {
   els.appsDrawer.classList.toggle("hidden", nextDrawer !== "apps");
   els.logsDrawer.classList.toggle("hidden", nextDrawer !== "logs");
   els.networkDrawer.classList.toggle("hidden", nextDrawer !== "network");
+  els.settingsDrawer?.classList.toggle("hidden", nextDrawer !== "settings");
 
   els.btnApps.classList.toggle("active", nextDrawer === "apps");
   els.btnLogs.classList.toggle("active", nextDrawer === "logs");
   els.btnNetwork.classList.toggle("active", nextDrawer === "network");
+  els.btnSettings?.classList.toggle("active", nextDrawer === "settings");
 
   els.dockTabs?.querySelectorAll(".dock-tab").forEach((tab) => {
     const active = tab.dataset.dockTab === nextDrawer;
@@ -4289,6 +4357,10 @@ function setActiveDrawer(name, { forceOpen = false } = {}) {
 
   if (nextDrawer === "apps") {
     renderAppsList();
+  }
+  if (nextDrawer === "settings") {
+    renderShortcutsGrid();
+    if (!state.settings) loadCaptureSettings();
   }
   if (nextDrawer === "logs") {
     refreshIosLogApps({ silent: true });
@@ -6435,10 +6507,143 @@ els.deepLinkInput.addEventListener("keydown", (e) => {
 els.btnShot.addEventListener("click", async () => {
   try {
     const res = await interact("save_screenshot");
-    const saved = res.result?.savedPath || "Desktop";
-    showToast(`Saved: ${saved.split("/").pop()}`, 3000);
+    const saved = res.result?.savedPath || "screenshot.png";
+    const folderLabel = state.settings?.screenshotDirDisplay || "~/Desktop";
+    showToast(`Saved ${saved.split("/").pop()} to ${folderLabel}`, 3000);
   } catch (e) {
     showToast(e.message, 3000);
+  }
+});
+
+// =============================================================================
+// Settings Drawer & Keyboard Shortcuts Reference
+// =============================================================================
+const IOS_SHORTCUTS = [
+  { group: "Device" },
+  { label: "Home", kbd: "⌘⇧H" },
+  { label: "Lock / Wake", kbd: "⌘L" },
+  { label: "Rotate Left", kbd: "⌘←" },
+  { label: "Rotate Right", kbd: "⌘→" },
+  { label: "Dark / Light Mode", kbd: "⌘⇧A" },
+  { group: "Audio" },
+  { label: "Volume Up", kbd: "⌘↑" },
+  { label: "Volume Down", kbd: "⌘↓" },
+  { label: "Ring / Silent", kbd: "⌘⇧M" },
+  { group: "Tools" },
+  { label: "Inspect UI", kbd: "⌘⇧C" },
+  { label: "Apps & Deep Links", kbd: "⌘⇧P" },
+  { label: "Simulator Logs", kbd: "⌘⇧L" },
+  { label: "Network Inspector", kbd: "⌘⇧N" },
+  { label: "Take Screenshot", kbd: "⌘S" },
+  { label: "9:41 Status Bar", kbd: "⌘⇧B" },
+  { label: "Attach Chat Context", kbd: "⌘⇧K" },
+  { label: "Settings & Shortcuts", kbd: "⌘," },
+  { label: "Expand / Collapse Rail", kbd: "⌘\\" },
+];
+
+let iosShortcutsRendered = false;
+function renderShortcutsGrid() {
+  if (!els.shortcutsGrid || iosShortcutsRendered) return;
+  iosShortcutsRendered = true;
+  els.shortcutsGrid.innerHTML = "";
+  for (const item of IOS_SHORTCUTS) {
+    if (item.group) {
+      const h = document.createElement("div");
+      h.className = "kbd-group-title";
+      h.textContent = item.group;
+      els.shortcutsGrid.appendChild(h);
+      continue;
+    }
+    const row = document.createElement("div");
+    row.className = "kbd-row";
+    const lbl = document.createElement("span");
+    lbl.className = "kbd-row-label";
+    lbl.textContent = item.label;
+    const pill = document.createElement("kbd");
+    pill.className = "kbd-pill";
+    pill.textContent = item.kbd;
+    row.append(lbl, pill);
+    els.shortcutsGrid.appendChild(row);
+  }
+}
+
+function applySettingsState(settings) {
+  if (!settings) return;
+  state.settings = settings;
+  const shotDisplay = settings.screenshotDirDisplay || settings.screenshotDir || "~/Desktop";
+  if (els.settingShotDir && document.activeElement !== els.settingShotDir) {
+    els.settingShotDir.value = shotDisplay;
+  }
+  if (els.btnShot) {
+    els.btnShot.dataset.tip = `Save PNG screenshot (${shotDisplay})`;
+  }
+}
+
+async function loadCaptureSettings() {
+  try {
+    const res = await callServer("app_interact", { action: "get_settings" });
+    const settings = res?.result?.settings || res?.settings;
+    if (settings) applySettingsState(settings);
+  } catch {
+    // ignore
+  }
+}
+
+async function saveCaptureSettings(patch, toastMsg = "Screenshot folder saved") {
+  try {
+    const res = await callServer("app_interact", { action: "save_settings", payload: patch });
+    const settings = res?.result?.settings || res?.settings;
+    if (settings) applySettingsState(settings);
+    if (toastMsg) showToast(toastMsg, 2000);
+  } catch (e) {
+    showToast(e.message, 3200);
+  }
+}
+
+async function browseCaptureFolder() {
+  const currentPath = els.settingShotDir?.value?.trim() || state.settings?.screenshotDir;
+  try {
+    const res = await callServer("app_interact", {
+      action: "pick_folder",
+      payload: { prompt: "Choose folder for iOS Simulator screenshots", defaultDir: currentPath },
+    });
+    const picked = res?.result || res;
+    if (picked?.cancelled || !picked?.path) return;
+    if (els.settingShotDir) els.settingShotDir.value = picked.displayPath || picked.path;
+    await saveCaptureSettings(
+      { screenshotDir: picked.path },
+      `Screenshots folder → ${picked.displayPath || picked.path}`
+    );
+  } catch (e) {
+    showToast(e.message, 3200);
+  }
+}
+
+async function openCaptureFolder() {
+  const target = els.settingShotDir?.value?.trim() || state.settings?.screenshotDir;
+  try {
+    await callServer("app_interact", { action: "open_folder", payload: { path: target } });
+  } catch (e) {
+    showToast(e.message, 3000);
+  }
+}
+
+els.btnSettings?.addEventListener("click", () => setActiveDrawer("settings"));
+els.btnBrowseShotDir?.addEventListener("click", browseCaptureFolder);
+els.btnOpenShotDir?.addEventListener("click", openCaptureFolder);
+els.btnResetShotDir?.addEventListener("click", () => {
+  const def = state.settings?.defaultDirDisplay || "~/Desktop";
+  if (els.settingShotDir) els.settingShotDir.value = def;
+  saveCaptureSettings({ screenshotDir: "" }, `Screenshots folder reset to ${def}`);
+});
+els.btnSaveSettings?.addEventListener("click", () => {
+  saveCaptureSettings({ screenshotDir: els.settingShotDir?.value?.trim() ?? "" });
+});
+els.settingShotDir?.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") {
+    e.preventDefault();
+    els.btnSaveSettings?.click();
+    els.settingShotDir.blur();
   }
 });
 

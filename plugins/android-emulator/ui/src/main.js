@@ -113,6 +113,19 @@ const els = {
   recordLabel: $("recordLabel"),
   btnAttachChat: $("btnAttachChat"),
   attachBadge: $("attachBadge"),
+  btnSettings: $("btnSettings"),
+
+  settingsDrawer: $("settingsDrawer"),
+  settingShotDir: $("settingShotDir"),
+  settingVideoDir: $("settingVideoDir"),
+  btnBrowseShotDir: $("btnBrowseShotDir"),
+  btnOpenShotDir: $("btnOpenShotDir"),
+  btnResetShotDir: $("btnResetShotDir"),
+  btnBrowseVideoDir: $("btnBrowseVideoDir"),
+  btnOpenVideoDir: $("btnOpenVideoDir"),
+  btnResetVideoDir: $("btnResetVideoDir"),
+  btnSaveSettings: $("btnSaveSettings"),
+  shortcutsGrid: $("shortcutsGrid"),
 
   extendedDrawer: $("extendedDrawer"),
   gpsActiveCard: $("gpsActiveCard"),
@@ -300,7 +313,9 @@ const state = {
   targetFps: 60,
   transportMode: "h264-ws",
   darkMode: false,
+  notifOpen: false,
   recording: false,
+  settings: null,
   booting: false,
   localBootInFlight: false,
   inspectorOpen: false,
@@ -1395,6 +1410,8 @@ function connectEventBus(wsOrigin) {
         } else if (msg.type === "gps_presets_changed" && Array.isArray(msg.gpsPresets)) {
           state.gpsPresets = msg.gpsPresets;
           renderGpsPresets();
+        } else if (msg.type === "settings_changed" && msg.settings) {
+          applySettingsState(msg.settings);
         } else if (msg.type === "network_changed" && msg.status) {
           applyNetworkStatus(msg.status);
           if (state.activeDrawer === "network") pullNetworkList({ silent: true });
@@ -1743,6 +1760,16 @@ const KEY_TO_ANDROID = {
   End: 123,
 };
 
+function matchKey(e, ch) {
+  const k = (e.key || "").toLowerCase();
+  if (k === ch) return true;
+  if (ch.length === 1 && ch >= "a" && ch <= "z") return e.code === `Key${ch.toUpperCase()}`;
+  if (ch === "[") return e.code === "BracketLeft";
+  if (ch === "\\") return e.code === "Backslash";
+  if (ch === ",") return e.code === "Comma";
+  return false;
+}
+
 window.addEventListener("keydown", (e) => {
   if (isAltKeyEvent(e)) {
     if (!isTextInputFocused(e) && !state.inspectorOpen && state.activeDevice?.isRunning) {
@@ -1757,22 +1784,45 @@ window.addEventListener("keydown", (e) => {
     updateTouchVisuals();
   }
 
-  // Global shortcuts (Cmd/Ctrl)
-  if (e.metaKey || e.ctrlKey) {
-    const k = e.key.toLowerCase();
-    if (k === "h") { e.preventDefault(); triggerButton("home"); return; }
-    if (k === "[") { e.preventDefault(); triggerButton("back"); return; }
-    if (k === "r" && e.shiftKey) { e.preventDefault(); triggerButton("recents"); return; }
-    if (k === "p") { e.preventDefault(); triggerButton("power"); return; }
-    if (k === "i") { e.preventDefault(); toggleInspector(); return; }
-    if (k === "s") { e.preventDefault(); saveScreenshot(); return; }
-    if (e.key === "ArrowLeft") { e.preventDefault(); triggerRotate("left"); return; }
-    if (e.key === "ArrowRight") { e.preventDefault(); triggerRotate("right"); return; }
+  // Never intercept shortcuts or typing while user is focused in an input/textarea/select
+  if (isTextInputFocused(e)) return;
+
+  // Global shortcuts (Cmd on macOS / Ctrl on Win & Linux)
+  const mod = e.metaKey || e.ctrlKey;
+  if (mod && e.altKey && e.shiftKey && matchKey(e, "d")) {
+    e.preventDefault();
+    triggerNotificationToggle(true);
+    return;
   }
 
-  // Forward typing directly when device stage is focused (and not inside an input/textarea)
-  const tag = document.activeElement?.tagName;
-  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+  if (mod && !e.altKey) {
+    if (!e.shiftKey) {
+      if (matchKey(e, ",")) { e.preventDefault(); setActiveDrawer("settings"); return; }
+      if (matchKey(e, "\\")) { e.preventDefault(); applyRailWidth(state.railWidth > 44 ? 44 : state.lastExpandedRailWidth); return; }
+      if (matchKey(e, "p")) { e.preventDefault(); triggerButton("power"); return; }
+      if (e.key === "ArrowUp") { e.preventDefault(); triggerButton("volume-up"); return; }
+      if (e.key === "ArrowDown") { e.preventDefault(); triggerButton("volume-down"); return; }
+      if (e.key === "ArrowLeft") { e.preventDefault(); triggerRotate("left"); return; }
+      if (e.key === "ArrowRight") { e.preventDefault(); triggerRotate("right"); return; }
+      if (matchKey(e, "[")) { e.preventDefault(); triggerButton("back"); return; }
+      if (matchKey(e, "h")) { e.preventDefault(); triggerButton("home"); return; }
+      if (matchKey(e, "i")) { e.preventDefault(); toggleInspector(); return; }
+      if (matchKey(e, "s")) { e.preventDefault(); saveScreenshot(); return; }
+    } else {
+      if (matchKey(e, "m")) { e.preventDefault(); triggerButton("mute"); return; }
+      if (matchKey(e, "h")) { e.preventDefault(); triggerButton("home"); return; }
+      if (matchKey(e, "r")) { e.preventDefault(); triggerButton("recents"); return; }
+      if (matchKey(e, "d")) { e.preventDefault(); triggerNotificationToggle(false); return; }
+      if (matchKey(e, "a")) { e.preventDefault(); els.btnDarkMode.click(); return; }
+      if (matchKey(e, "c")) { e.preventDefault(); toggleInspector(); return; }
+      if (matchKey(e, "p")) { e.preventDefault(); setActiveDrawer("apps"); return; }
+      if (matchKey(e, "l")) { e.preventDefault(); setActiveDrawer("logcat"); return; }
+      if (matchKey(e, "n")) { e.preventDefault(); setActiveDrawer("network"); return; }
+      if (matchKey(e, "e")) { e.preventDefault(); setActiveDrawer("extended"); return; }
+      if (matchKey(e, "v")) { e.preventDefault(); els.btnRecord.click(); return; }
+      if (matchKey(e, "k")) { e.preventDefault(); attachCurrentScreenToChat(); return; }
+    }
+  }
 
   if (
     e.key === "Escape" &&
@@ -2145,11 +2195,13 @@ function setActiveDrawer(name, { forceOpen = false } = {}) {
   els.appsDrawer.classList.toggle("hidden", nextDrawer !== "apps");
   els.logcatDrawer.classList.toggle("hidden", nextDrawer !== "logcat");
   els.networkDrawer.classList.toggle("hidden", nextDrawer !== "network");
+  els.settingsDrawer?.classList.toggle("hidden", nextDrawer !== "settings");
 
   els.btnExtended.classList.toggle("active", nextDrawer === "extended");
   els.btnApps.classList.toggle("active", nextDrawer === "apps");
   els.btnLogcat.classList.toggle("active", nextDrawer === "logcat");
   els.btnNetwork.classList.toggle("active", nextDrawer === "network");
+  els.btnSettings?.classList.toggle("active", nextDrawer === "settings");
 
   els.dockTabs?.querySelectorAll(".dock-tab").forEach((tab) => {
     const active = tab.dataset.dockTab === nextDrawer;
@@ -2164,6 +2216,10 @@ function setActiveDrawer(name, { forceOpen = false } = {}) {
   if (nextDrawer) setDeviceMenuOpen(false);
   if (nextDrawer === "apps") renderAppsList();
   if (nextDrawer === "extended") renderExtendedUI();
+  if (nextDrawer === "settings") {
+    renderShortcutsGrid();
+    if (!state.settings) loadCaptureSettings();
+  }
   if (nextDrawer === "logcat") {
     refreshLogApps({ silent: true });
     pullLogcat();
@@ -4523,12 +4579,49 @@ async function attachCurrentScreenToChat() {
 // ============================================================================
 // Actions & Lifecycle
 // ============================================================================
+function syncNotifButton() {
+  if (!els.btnNotif) return;
+  els.btnNotif.classList.toggle("active", Boolean(state.notifOpen));
+  els.btnNotif.dataset.tip = state.notifOpen
+    ? "Close Notification Shade (Shift: Quick Settings)"
+    : "Open Notification Shade (Shift: Quick Settings)";
+}
+
 function triggerButton(button, opts = {}) {
   if (!state.activeDevice?.isRunning) return;
+  if (button === "home" || button === "back" || button === "power") {
+    state.notifOpen = false;
+    syncNotifButton();
+  }
   if (!opts.longPress && wsSend({ type: "button", button })) return;
   interact("button", { button, longPress: Boolean(opts.longPress) }).catch((e) =>
     showToast(e.message, 2800)
   );
+}
+
+async function triggerNotificationToggle(quickSettings = false) {
+  if (!state.activeDevice?.isRunning) return;
+  try {
+    const res = await interact("button", {
+      button: quickSettings ? "quick-settings" : "notifications",
+    });
+    if (typeof res?.expanded === "boolean") {
+      state.notifOpen = res.expanded;
+    } else {
+      state.notifOpen = !state.notifOpen;
+    }
+    syncNotifButton();
+    showToast(
+      state.notifOpen
+        ? quickSettings
+          ? "Quick Settings opened"
+          : "Notification shade opened"
+        : "Notification shade closed",
+      1500
+    );
+  } catch (e) {
+    showToast(e.message, 2800);
+  }
 }
 
 async function triggerRotate(direction) {
@@ -4550,7 +4643,142 @@ async function saveScreenshot() {
   if (!state.activeDevice?.isRunning) return;
   try {
     const res = await interact("save_screenshot");
-    showToast(`Saved ${res.savedPath?.split("/").pop() || "screenshot"} to Desktop`);
+    const folderLabel = state.settings?.screenshotDirDisplay || "~/Desktop";
+    showToast(`Saved ${res.savedPath?.split("/").pop() || "screenshot"} to ${folderLabel}`);
+  } catch (e) {
+    showToast(e.message, 3000);
+  }
+}
+
+const ANDROID_SHORTCUTS = [
+  { group: "Hardware" },
+  { label: "Power (sleep / wake)", kbd: "⌘P" },
+  { label: "Volume Up", kbd: "⌘↑" },
+  { label: "Volume Down", kbd: "⌘↓" },
+  { label: "Mute / Unmute", kbd: "⌘⇧M" },
+  { label: "Rotate Left", kbd: "⌘←" },
+  { label: "Rotate Right", kbd: "⌘→" },
+  { group: "Navigation" },
+  { label: "Back", kbd: "⌘[" },
+  { label: "Home", kbd: "⌘H" },
+  { label: "Overview / Recents", kbd: "⌘⇧R" },
+  { label: "Toggle Notification Shade", kbd: "⌘⇧D" },
+  { label: "Toggle Quick Settings", kbd: "⌥⌘⇧D" },
+  { group: "Studio Tools" },
+  { label: "Dark / Light Mode", kbd: "⌘⇧A" },
+  { label: "Layout Inspector", kbd: "⌘I" },
+  { label: "Apps & Deep Links", kbd: "⌘⇧P" },
+  { label: "Logcat Viewer", kbd: "⌘⇧L" },
+  { label: "Network Inspector", kbd: "⌘⇧N" },
+  { label: "Extended Controls", kbd: "⌘⇧E" },
+  { label: "Take Screenshot", kbd: "⌘S" },
+  { label: "Record Screen (.mp4)", kbd: "⌘⇧V" },
+  { label: "Attach to Chat", kbd: "⌘⇧K" },
+  { label: "Settings & Shortcuts", kbd: "⌘," },
+  { label: "Expand / Collapse Rail", kbd: "⌘\\" },
+];
+
+let shortcutsRendered = false;
+function renderShortcutsGrid() {
+  if (!els.shortcutsGrid || shortcutsRendered) return;
+  shortcutsRendered = true;
+  els.shortcutsGrid.innerHTML = "";
+  for (const item of ANDROID_SHORTCUTS) {
+    if (item.group) {
+      const h = document.createElement("div");
+      h.className = "kbd-group-title";
+      h.textContent = item.group;
+      els.shortcutsGrid.appendChild(h);
+      continue;
+    }
+    const row = document.createElement("div");
+    row.className = "kbd-row";
+    const lbl = document.createElement("span");
+    lbl.className = "kbd-row-label";
+    lbl.textContent = item.label;
+    const pill = document.createElement("kbd");
+    pill.className = "kbd-pill";
+    pill.textContent = item.kbd;
+    row.append(lbl, pill);
+    els.shortcutsGrid.appendChild(row);
+  }
+}
+
+function applySettingsState(settings) {
+  if (!settings) return;
+  state.settings = settings;
+  const shotDisplay = settings.screenshotDirDisplay || settings.screenshotDir || "~/Desktop";
+  const videoDisplay = settings.videoDirDisplay || settings.videoDir || "~/Desktop";
+  if (els.settingShotDir && document.activeElement !== els.settingShotDir) {
+    els.settingShotDir.value = shotDisplay;
+  }
+  if (els.settingVideoDir && document.activeElement !== els.settingVideoDir) {
+    els.settingVideoDir.value = videoDisplay;
+  }
+  if (els.btnScreenshot) {
+    els.btnScreenshot.dataset.tip = `Take Screenshot (${shotDisplay})`;
+  }
+  if (els.btnRecord) {
+    els.btnRecord.dataset.tip = `Start / Stop Screen Recording (${videoDisplay})`;
+  }
+}
+
+async function loadCaptureSettings() {
+  try {
+    const res = await callServer("app_interact", { action: "get_settings" });
+    if (res?.settings) applySettingsState(res.settings);
+  } catch {
+    // ignore
+  }
+}
+
+async function saveCaptureSettings(patch, toastMsg = "Capture folders saved") {
+  try {
+    const res = await callServer("app_interact", { action: "save_settings", payload: patch });
+    if (res?.settings) applySettingsState(res.settings);
+    if (toastMsg) showToast(toastMsg, 2000);
+  } catch (e) {
+    showToast(e.message, 3200);
+  }
+}
+
+async function browseCaptureFolder(kind) {
+  const isVideo = kind === "video";
+  const currentPath = isVideo
+    ? els.settingVideoDir?.value?.trim() || state.settings?.videoDir
+    : els.settingShotDir?.value?.trim() || state.settings?.screenshotDir;
+  try {
+    const res = await callServer("app_interact", {
+      action: "pick_folder",
+      payload: {
+        prompt: isVideo ? "Choose folder for Android screen recordings" : "Choose folder for Android screenshots",
+        defaultDir: currentPath,
+      },
+    });
+    if (res?.unsupported) {
+      showToast("Folder picker unavailable on this OS — paste folder path directly", 3000);
+      (isVideo ? els.settingVideoDir : els.settingShotDir)?.focus();
+      return;
+    }
+    if (res?.cancelled || !res?.path) return;
+    if (isVideo && els.settingVideoDir) els.settingVideoDir.value = res.displayPath || res.path;
+    if (!isVideo && els.settingShotDir) els.settingShotDir.value = res.displayPath || res.path;
+    await saveCaptureSettings(
+      isVideo ? { videoDir: res.path } : { screenshotDir: res.path },
+      `${isVideo ? "Recordings" : "Screenshots"} folder → ${res.displayPath || res.path}`
+    );
+  } catch (e) {
+    showToast(e.message, 3200);
+  }
+}
+
+async function openCaptureFolder(kind) {
+  const isVideo = kind === "video";
+  const target = isVideo
+    ? els.settingVideoDir?.value?.trim() || state.settings?.videoDir
+    : els.settingShotDir?.value?.trim() || state.settings?.screenshotDir;
+  try {
+    await callServer("app_interact", { action: "open_folder", payload: { path: target } });
   } catch (e) {
     showToast(e.message, 3000);
   }
@@ -4663,9 +4891,14 @@ function applyState(next) {
   state.apps = next.apps || [];
   state.extended = next.extended || null;
   if (Array.isArray(next.gpsPresets)) state.gpsPresets = next.gpsPresets;
+  if (next.settings) applySettingsState(next.settings);
   if (next.network) applyNetworkStatus(next.network);
   state.stream = next.stream || null;
   state.recording = Boolean(next.extended?.recording);
+  if (prevSerial !== state.activeDevice?.serial) {
+    state.notifOpen = false;
+    syncNotifButton();
+  }
 
   if (state.stream?.wsOrigin) {
     connectEventBus(state.stream.wsOrigin);
@@ -4744,7 +4977,7 @@ els.btnRotateRight.addEventListener("click", () => triggerRotate("right"));
 els.btnBack.addEventListener("click", () => triggerButton("back"));
 els.btnHome.addEventListener("click", () => triggerButton("home"));
 els.btnRecents.addEventListener("click", () => triggerButton("recents"));
-els.btnNotif.addEventListener("click", (e) => triggerButton(e.shiftKey ? "quick-settings" : "notifications"));
+els.btnNotif.addEventListener("click", (e) => triggerNotificationToggle(e.shiftKey));
 
 els.btnDarkMode.addEventListener("click", async () => {
   if (!state.activeDevice?.isRunning) return;
@@ -4762,6 +4995,7 @@ els.btnApps.addEventListener("click", () => setActiveDrawer("apps"));
 els.btnLogcat.addEventListener("click", () => setActiveDrawer("logcat"));
 els.btnNetwork.addEventListener("click", () => setActiveDrawer("network"));
 els.btnExtended.addEventListener("click", () => setActiveDrawer("extended"));
+els.btnSettings?.addEventListener("click", () => setActiveDrawer("settings"));
 els.btnScreenshot.addEventListener("click", saveScreenshot);
 els.btnRecord.addEventListener("click", async () => {
   if (!state.activeDevice?.isRunning) return;
@@ -4771,15 +5005,47 @@ els.btnRecord.addEventListener("click", async () => {
     els.recordingBadge.classList.toggle("hidden", !state.recording);
     els.btnRecord.classList.toggle("recording", state.recording);
     els.recordLabel.textContent = state.recording ? "Stop Recording" : "Record Screen";
+    const folderLabel = state.settings?.videoDirDisplay || "~/Desktop";
     showToast(
       state.recording
         ? "Screen recording started (up to 3 min)"
-        : `Saved ${res.savedPath?.split("/").pop() || "recording"} to Desktop`,
+        : `Saved ${res.savedPath?.split("/").pop() || "recording"} to ${folderLabel}`,
       3000
     );
   } catch (e) { showToast(e.message, 3200); }
 });
 els.btnAttachChat.addEventListener("click", attachCurrentScreenToChat);
+
+// Settings Drawer Handlers
+els.btnBrowseShotDir?.addEventListener("click", () => browseCaptureFolder("screenshot"));
+els.btnOpenShotDir?.addEventListener("click", () => openCaptureFolder("screenshot"));
+els.btnResetShotDir?.addEventListener("click", () => {
+  const def = state.settings?.defaultDirDisplay || "~/Desktop";
+  if (els.settingShotDir) els.settingShotDir.value = def;
+  saveCaptureSettings({ screenshotDir: "" }, `Screenshots folder reset to ${def}`);
+});
+els.btnBrowseVideoDir?.addEventListener("click", () => browseCaptureFolder("video"));
+els.btnOpenVideoDir?.addEventListener("click", () => openCaptureFolder("video"));
+els.btnResetVideoDir?.addEventListener("click", () => {
+  const def = state.settings?.defaultDirDisplay || "~/Desktop";
+  if (els.settingVideoDir) els.settingVideoDir.value = def;
+  saveCaptureSettings({ videoDir: "" }, `Recordings folder reset to ${def}`);
+});
+els.btnSaveSettings?.addEventListener("click", () => {
+  saveCaptureSettings({
+    screenshotDir: els.settingShotDir?.value?.trim() ?? "",
+    videoDir: els.settingVideoDir?.value?.trim() ?? "",
+  });
+});
+[els.settingShotDir, els.settingVideoDir].forEach((inp) => {
+  inp?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      els.btnSaveSettings?.click();
+      inp.blur();
+    }
+  });
+});
 
 els.btnInspAttach.addEventListener("click", attachSelectedComponent);
 els.btnInspCopy.addEventListener("click", async () => {
