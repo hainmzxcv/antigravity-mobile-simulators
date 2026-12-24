@@ -3,6 +3,16 @@ import {
   applyDocumentTheme,
   applyHostStyleVariables,
 } from "@modelcontextprotocol/ext-apps";
+import {
+  NET_METHOD_OPTIONS,
+  NET_SORT_OPTIONS,
+  NET_STATUS_OPTIONS,
+  RESOURCE_TYPE_SHORT,
+  classifyEntryResourceType,
+  computeNetworkListFingerprint,
+  filterAndSortNetworkEntries,
+  renderNetworkBodyContent,
+} from "./network_inspect.js";
 
 const FLAG_KEYFRAME = 0x01;
 const FLAG_CONFIG = 0x02;
@@ -26,7 +36,7 @@ function writePref(key, val) {
 
 const DOCK_AUTO_BOTTOM_THRESHOLD = 740;
 const DOCK_DEFAULT_W = 480;
-const DOCK_DEFAULT_H = 350;
+const DOCK_DEFAULT_H = 390;
 
 const state = {
   devices: [],
@@ -195,11 +205,17 @@ const els = {
   netCaStatusPill: document.getElementById("netCaStatusPill"),
   btnNetInstallCa: document.getElementById("btnNetInstallCa"),
   netMethodSelect: document.getElementById("netMethodSelect"),
+  netStatusSelect: document.getElementById("netStatusSelect"),
+  netSortSelect: document.getElementById("netSortSelect"),
   netFilter: document.getElementById("netFilter"),
   btnNetFilterClear: document.getElementById("btnNetFilterClear"),
-  netStatusPills: document.getElementById("netStatusPills"),
+  btnNetRegex: document.getElementById("btnNetRegex"),
+  btnNetInvert: document.getElementById("btnNetInvert"),
+  netTypePills: document.getElementById("netTypePills"),
+  btnNetErrOnly: document.getElementById("btnNetErrOnly"),
   btnNetNoise: document.getElementById("btnNetNoise"),
   netNoiseLabel: document.getElementById("netNoiseLabel"),
+  netMatchCount: document.getElementById("netMatchCount"),
   netSplit: document.getElementById("netSplit"),
   netList: document.getElementById("netList"),
   netDetail: document.getElementById("netDetail"),
@@ -5049,15 +5065,24 @@ const iosNetState = {
   caReady: false,
   caInstalled: false,
   entries: [],
+  visibleEntries: [],
   hiddenNoiseCount: 0,
   selectedId: null,
   selectedDetail: null,
   detailTab: "response",
+  resourceTypes: new Set(),
   statusClass: "ALL",
   method: "",
+  sortBy: "time-asc",
+  errorsOnly: false,
+  regexMode: false,
+  invertMode: false,
   hideNoise: true,
   expanded: false,
   caBannerOpen: false,
+  bodyViewState: { jsonMode: "pretty", mediaBg: "checker", mediaZoom: "fit", svgMode: "preview" },
+  _lastRenderKey: "",
+  _detailReqSeq: 0,
   pollTimer: null,
   polling: false,
 };
@@ -5092,19 +5117,33 @@ const iosNetCdpTargetSelect = createAgySelect({
 const iosNetMethodSelect = createAgySelect({
   mountEl: els.netMethodSelect,
   value: "",
-  menuMaxWidth: 160,
-  options: [
-    { value: "", label: "All methods", shortLabel: "All", dot: "#9a9da6" },
-    { value: "GET", label: "GET", dot: "#60a5fa" },
-    { value: "POST", label: "POST", dot: "#4ade80" },
-    { value: "PUT", label: "PUT", dot: "#fbbf24" },
-    { value: "PATCH", label: "PATCH", dot: "#fbbf24" },
-    { value: "DELETE", label: "DELETE", dot: "#f87171" },
-    { value: "WS", label: "WebSocket", shortLabel: "WS", dot: "#c084fc" },
-  ],
+  menuMaxWidth: 165,
+  options: NET_METHOD_OPTIONS,
   onChange: (val) => {
     iosNetState.method = val;
-    pullIosNetworkList({ silent: true });
+    renderIosNetworkList();
+  },
+});
+
+const iosNetStatusSelect = createAgySelect({
+  mountEl: els.netStatusSelect,
+  value: "ALL",
+  menuMaxWidth: 175,
+  options: NET_STATUS_OPTIONS,
+  onChange: (val) => {
+    iosNetState.statusClass = val;
+    renderIosNetworkList();
+  },
+});
+
+const iosNetSortSelect = createAgySelect({
+  mountEl: els.netSortSelect,
+  value: "time-asc",
+  menuMaxWidth: 195,
+  options: NET_SORT_OPTIONS,
+  onChange: (val) => {
+    iosNetState.sortBy = val;
+    renderIosNetworkList({ forceScrollReset: true });
   },
 });
 
@@ -5325,22 +5364,95 @@ function syncIosNetworkPoller() {
   }
 }
 
-function renderIosNetworkList() {
+function syncIosNetworkFilterControls() {
   const query = els.netFilter.value.trim();
   els.btnNetFilterClear.classList.toggle("hidden", !query);
-  els.netCountBadge.textContent = String(iosNetState.entries.length);
+  els.btnNetRegex.classList.toggle("active", iosNetState.regexMode);
+  els.btnNetRegex.setAttribute("aria-pressed", String(iosNetState.regexMode));
+  els.btnNetInvert.classList.toggle("active", iosNetState.invertMode);
+  els.btnNetInvert.setAttribute("aria-pressed", String(iosNetState.invertMode));
+  els.btnNetErrOnly.classList.toggle("active", iosNetState.errorsOnly);
+  els.btnNetErrOnly.setAttribute("aria-pressed", String(iosNetState.errorsOnly));
+
+  const isAllTypes = iosNetState.resourceTypes.size === 0;
+  els.netTypePills.querySelectorAll(".net-type-chip").forEach((chip) => {
+    const rt = chip.dataset.rtype;
+    const act = rt === "all" ? isAllTypes : iosNetState.resourceTypes.has(rt);
+    chip.classList.toggle("active", act);
+    chip.setAttribute("aria-pressed", String(act));
+  });
+}
+
+function renderIosNetworkList({ force = false, forceScrollReset = false } = {}) {
+  syncIosNetworkFilterControls();
+
+  const query = els.netFilter.value.trim();
+  const { visible, totalNonNoise, hiddenNoiseCount, highlightNeedle, invalidRegex } = filterAndSortNetworkEntries(
+    iosNetState.entries,
+    {
+      hideNoise: iosNetState.hideNoise,
+      resourceTypes: iosNetState.resourceTypes,
+      method: iosNetState.method,
+      statusClass: iosNetState.statusClass,
+      errorsOnly: iosNetState.errorsOnly,
+      query,
+      regexMode: iosNetState.regexMode,
+      invertMode: iosNetState.invertMode,
+      sortBy: iosNetState.sortBy,
+    }
+  );
+
+  iosNetState.visibleEntries = visible;
+  iosNetState.hiddenNoiseCount = hiddenNoiseCount;
+
+  const searchWrap = els.netFilter.closest(".net-search-wrap");
+  if (searchWrap) searchWrap.classList.toggle("is-invalid", invalidRegex);
+
+  els.netCountBadge.textContent = String(totalNonNoise);
+  els.netMatchCount.textContent =
+    visible.length === totalNonNoise ? String(visible.length) : `${visible.length}/${totalNonNoise}`;
+  els.netMatchCount.dataset.tip =
+    visible.length === totalNonNoise
+      ? `${visible.length} request${visible.length === 1 ? "" : "s"}`
+      : `Showing ${visible.length} of ${totalNonNoise} captured requests`;
 
   els.btnNetNoise.classList.toggle("active", iosNetState.hideNoise);
   els.netNoiseLabel.textContent =
-    iosNetState.hideNoise && iosNetState.hiddenNoiseCount > 0
-      ? `Clean · ${iosNetState.hiddenNoiseCount} hidden`
+    iosNetState.hideNoise && hiddenNoiseCount > 0
+      ? `Clean · ${hiddenNoiseCount}`
       : iosNetState.hideNoise
       ? "Clean"
-      : "Raw All";
+      : "Raw";
 
-  if (!iosNetState.entries.length) {
+  const hasActiveFilter =
+    Boolean(query) ||
+    iosNetState.resourceTypes.size > 0 ||
+    Boolean(iosNetState.method) ||
+    iosNetState.statusClass !== "ALL" ||
+    iosNetState.errorsOnly;
+
+  const emptyKey = !visible.length
+    ? `${iosNetState.source}:${iosNetState.running ? 1 : 0}:${iosNetState.captureMode}:${iosNetState.port || 0}:${iosNetState.cdpTargets.length}:${hasActiveFilter ? 1 : 0}:${invalidRegex ? 1 : 0}:${totalNonNoise}`
+    : "";
+
+  const fingerprint = computeNetworkListFingerprint(visible, { highlightNeedle, emptyKey });
+
+  // Zero-flicker fast path: if visible rows didn't change, update selection class in place!
+  if (!force && !forceScrollReset && fingerprint === iosNetState._lastRenderKey) {
+    els.netList.querySelectorAll(".net-row").forEach((r) => {
+      r.classList.toggle("selected", Number(r.dataset.netId) === iosNetState.selectedId);
+    });
+    return;
+  }
+  iosNetState._lastRenderKey = fingerprint;
+
+  if (!visible.length) {
     let emptyMsg;
-    if (iosNetState.source === "cdp") {
+    if (invalidRegex) {
+      emptyMsg = `Invalid regular expression in filter — fix the pattern or disable <code>.*</code> Regex mode.`;
+    } else if (hasActiveFilter && totalNonNoise > 0) {
+      emptyMsg = `No requests match the active filters (${totalNonNoise} captured). Click <strong>All</strong> or clear search to reset.`;
+    } else if (iosNetState.source === "cdp") {
       if (iosNetState.running) {
         emptyMsg = `Connected to <strong>${iosNetState.cdp?.target?.label || "App CDP"}</strong> — trigger API calls in your app (Zero macOS Proxy, Zero CA).`;
       } else if (iosNetState.cdpTargets.length > 0) {
@@ -5362,13 +5474,15 @@ function renderIosNetworkList() {
   }
 
   const prevScrollTop = els.netList.scrollTop;
-  const nearBottom = els.netList.scrollHeight - els.netList.clientHeight - prevScrollTop < 48;
+  const nearBottom = els.netList.scrollHeight - els.netList.clientHeight - prevScrollTop < 44;
 
   const frag = document.createDocumentFragment();
-  for (const e of iosNetState.entries) {
+  for (const e of visible) {
     const row = document.createElement("div");
     const isErr = e.sslError || e.state === "error" || e.status >= 400;
+    const rType = classifyEntryResourceType(e);
     row.className = `net-row${isErr ? " is-err" : ""}${iosNetState.selectedId === e.id ? " selected" : ""}`;
+    row.dataset.netId = String(e.id);
     row.setAttribute("role", "listitem");
 
     const top = document.createElement("div");
@@ -5384,7 +5498,7 @@ function renderIosNetworkList() {
 
     const hostEl = document.createElement("span");
     hostEl.className = "net-host";
-    appendLogHighlighted(hostEl, e.host, query);
+    appendLogHighlighted(hostEl, e.host, highlightNeedle);
 
     const metricsEl = document.createElement("span");
     metricsEl.className = "net-metrics";
@@ -5397,13 +5511,17 @@ function renderIosNetworkList() {
 
     const pathEl = document.createElement("span");
     pathEl.className = `net-path${e.sslError ? " ssl-warn" : ""}`;
-    appendLogHighlighted(pathEl, e.sslError ? e.error || "TLS handshake rejected" : e.path || "/", query);
+    appendLogHighlighted(pathEl, e.sslError ? e.error || "TLS handshake rejected" : e.path || "/", highlightNeedle);
+
+    const rTypeEl = document.createElement("span");
+    rTypeEl.className = `net-rtype-tag rt-${rType}`;
+    rTypeEl.textContent = RESOURCE_TYPE_SHORT[rType] || rType.toUpperCase();
 
     const timeEl = document.createElement("span");
     timeEl.className = "net-time";
     timeEl.textContent = e.time || "";
 
-    bot.append(pathEl, timeEl);
+    bot.append(pathEl, rTypeEl, timeEl);
     row.append(top, bot);
 
     row.addEventListener("click", () => selectIosNetworkEntry(e.id));
@@ -5412,8 +5530,12 @@ function renderIosNetworkList() {
 
   els.netList.innerHTML = "";
   els.netList.appendChild(frag);
-  if (nearBottom) {
+  if (forceScrollReset) {
+    els.netList.scrollTop = iosNetState.sortBy === "time-asc" ? els.netList.scrollHeight : 0;
+  } else if (iosNetState.sortBy === "time-asc" && nearBottom) {
     els.netList.scrollTop = els.netList.scrollHeight;
+  } else if (iosNetState.sortBy === "time-desc" && prevScrollTop < 12) {
+    els.netList.scrollTop = 0;
   } else {
     els.netList.scrollTop = prevScrollTop;
   }
@@ -5507,37 +5629,61 @@ function renderIosNetworkDetail() {
     els.netDetailBody.appendChild(card);
   }
 
+  const copyBodyText = (txt, toastMsg = "Copied") => {
+    if (!txt) return;
+    copyTextToClipboard(txt);
+    showToast(toastMsg);
+  };
+
   if (iosNetState.detailTab === "response") {
-    const pre = document.createElement("pre");
-    pre.className = "net-code";
-    if (entry.error && !entry.resBody) {
+    if (entry.error && !entry.resBody && !entry.resBodyDataUrl) {
+      const pre = document.createElement("pre");
+      pre.className = "net-code";
       pre.textContent = `Error: ${entry.error}`;
-    } else if (!entry.resBody) {
-      pre.textContent = entry.state === "pending" ? "(Waiting for response…)" : "(Empty response body)";
+      els.netDetailBody.appendChild(pre);
     } else {
-      pre.textContent =
-        prettyFormatNetBody(entry.resBody, entry.contentType) +
-        (entry.resBodyTruncated ? "\n\n… [truncated]" : "");
+      renderNetworkBodyContent({
+        container: els.netDetailBody,
+        bodyText: entry.resBody || "",
+        contentType: entry.contentType || "",
+        truncated: Boolean(entry.resBodyTruncated),
+        dataUrl: entry.resBodyDataUrl || "",
+        mediaMime: entry.resMediaMime || "",
+        isBinary: Boolean(entry.resBinary),
+        byteSize: entry.resSize || 0,
+        entryUrl: entry.url || "",
+        emptyLabel: entry.state === "pending" ? "(Waiting for response…)" : "(Empty response body)",
+        viewState: iosNetState.bodyViewState,
+        onRerender: () => renderIosNetworkDetail(),
+        onCopyText: copyBodyText,
+      });
     }
-    els.netDetailBody.appendChild(pre);
   } else if (iosNetState.detailTab === "request") {
-    const pre = document.createElement("pre");
-    pre.className = "net-code";
-    if (!entry.reqBody) {
-      pre.textContent = "(Empty request body)";
-    } else {
-      pre.textContent =
-        prettyFormatNetBody(entry.reqBody, entry.reqHeaders?.["content-type"] || "") +
-        (entry.reqBodyTruncated ? "\n\n… [truncated]" : "");
-    }
-    els.netDetailBody.appendChild(pre);
+    renderNetworkBodyContent({
+      container: els.netDetailBody,
+      bodyText: entry.reqBody || "",
+      contentType: entry.reqHeaders?.["content-type"] || entry.reqHeaders?.["Content-Type"] || "",
+      truncated: Boolean(entry.reqBodyTruncated),
+      dataUrl: entry.reqBodyDataUrl || "",
+      mediaMime: entry.reqMediaMime || "",
+      isBinary: Boolean(entry.reqBinary),
+      byteSize: entry.reqSize || 0,
+      entryUrl: entry.url || "",
+      emptyLabel: "(Empty request body)",
+      viewState: iosNetState.bodyViewState,
+      onRerender: () => renderIosNetworkDetail(),
+      onCopyText: copyBodyText,
+    });
   } else {
+    const rType = classifyEntryResourceType(entry);
     els.netDetailBody.appendChild(
       renderIosHeadersTable("General", {
         URL: entry.url,
         Method: entry.method,
         Status: entry.status ? `${entry.status} ${entry.statusText || ""}`.trim() : entry.state,
+        Type: `${RESOURCE_TYPE_SHORT[rType] || rType} (${rType})`,
         Duration: formatDurationShort(entry.durationMs),
+        Size: formatBytesShort(entry.resSize),
         "Content-Type": entry.contentType || "(none)",
       })
     );
@@ -5547,6 +5693,7 @@ function renderIosNetworkDetail() {
 }
 
 async function selectIosNetworkEntry(id) {
+  const reqSeq = ++iosNetState._detailReqSeq;
   iosNetState.selectedId = id;
   renderIosNetworkList();
   try {
@@ -5555,9 +5702,11 @@ async function selectIosNetworkEntry(id) {
       action: "detail",
       id,
     });
+    if (reqSeq !== iosNetState._detailReqSeq) return;
     iosNetState.selectedDetail = res?.entry || null;
     renderIosNetworkDetail();
   } catch (e) {
+    if (reqSeq !== iosNetState._detailReqSeq) return;
     showToast(e.message, 2600);
   }
 }
@@ -5569,15 +5718,11 @@ async function pullIosNetworkList({ silent = false } = {}) {
     const res = await callServer("app_network", {
       udid: state.activeDevice?.udid,
       action: "list",
-      method: iosNetState.method || undefined,
-      statusClass: iosNetState.statusClass !== "ALL" ? iosNetState.statusClass : undefined,
-      grep: els.netFilter.value.trim() || undefined,
-      hideNoise: iosNetState.hideNoise,
-      limit: 200,
+      hideNoise: false,
+      limit: 500,
     });
     applyIosNetworkStatus(res);
     iosNetState.entries = res?.entries || [];
-    iosNetState.hiddenNoiseCount = res?.hiddenNoiseCount || 0;
     renderIosNetworkList();
     if (iosNetState.selectedId && iosNetState.selectedDetail?.state === "pending") {
       const updated = iosNetState.entries.find((x) => x.id === iosNetState.selectedId);
@@ -5822,18 +5967,19 @@ async function attachIosNetworkToChat(entry = null) {
     return;
   }
 
-  if (!iosNetState.entries.length) {
+  const targetList = iosNetState.visibleEntries.length ? iosNetState.visibleEntries : iosNetState.entries;
+  if (!targetList.length) {
     showToast("No captured requests to attach", 2000);
     return;
   }
-  const lines = iosNetState.entries
+  const lines = targetList
     .slice(-60)
     .map(
       (e) =>
         `[${e.time}] ${e.method} ${netStatusBadgeLabel(e)} ${e.url} (${formatDurationShort(e.durationMs)}, ${formatBytesShort(e.resSize)})${e.error ? ` — ${e.error}` : ""}`
     )
     .join("\n");
-  const text = `iOS Simulator Network Traffic (${devName}, ${iosNetState.entries.length} requests):\n\`\`\`\n${lines.slice(-8000)}\n\`\`\``;
+  const text = `iOS Simulator Network Traffic (${devName}, ${targetList.length} requests):\n\`\`\`\n${lines.slice(-8000)}\n\`\`\``;
   if (!canCtx) {
     copyTextToClipboard(text);
     showToast("Copied traffic summary — open iOS Simulator in chat side pane to attach directly", 2600);
@@ -5909,43 +6055,76 @@ els.btnNetInstallCa.addEventListener("click", triggerInstallIosCa);
 els.btnNetClear.addEventListener("click", async () => {
   await callServer("app_network", { udid: state.activeDevice?.udid, action: "clear" }).catch(() => {});
   iosNetState.entries = [];
+  iosNetState.visibleEntries = [];
   iosNetState.selectedId = null;
   iosNetState.selectedDetail = null;
-  renderIosNetworkList();
+  iosNetState._lastRenderKey = "";
+  renderIosNetworkList({ force: true });
   renderIosNetworkDetail();
   showToast("Cleared network capture");
 });
 els.btnNetAttach.addEventListener("click", () => attachIosNetworkToChat(iosNetState.selectedDetail || null));
 
-let iosNetFilterDebounce = null;
+// Instant 0ms client-side filter & sort handlers (immune to live-poll races)
 els.netFilter.addEventListener("input", () => {
-  els.btnNetFilterClear.classList.toggle("hidden", !els.netFilter.value.trim());
-  if (iosNetFilterDebounce) clearTimeout(iosNetFilterDebounce);
-  iosNetFilterDebounce = setTimeout(() => pullIosNetworkList({ silent: true }), 180);
+  renderIosNetworkList();
 });
 els.netFilter.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
     els.netFilter.value = "";
-    pullIosNetworkList({ silent: true });
+    renderIosNetworkList();
   }
 });
 els.btnNetFilterClear.addEventListener("click", () => {
   els.netFilter.value = "";
-  pullIosNetworkList({ silent: true });
+  renderIosNetworkList();
   els.netFilter.focus();
 });
+els.btnNetRegex.addEventListener("click", () => {
+  iosNetState.regexMode = !iosNetState.regexMode;
+  renderIosNetworkList();
+});
+els.btnNetInvert.addEventListener("click", () => {
+  iosNetState.invertMode = !iosNetState.invertMode;
+  renderIosNetworkList();
+});
 
-els.netStatusPills.querySelectorAll(".lvl-chip").forEach((chip) => {
-  chip.addEventListener("click", () => {
-    iosNetState.statusClass = chip.dataset.status;
-    els.netStatusPills.querySelectorAll(".lvl-chip").forEach((c) => c.classList.toggle("active", c === chip));
-    pullIosNetworkList({ silent: true });
+els.netTypePills.querySelectorAll(".net-type-chip").forEach((chip) => {
+  chip.addEventListener("click", (ev) => {
+    const rt = chip.dataset.rtype;
+    if (rt === "all") {
+      iosNetState.resourceTypes.clear();
+    } else if (ev.metaKey || ev.ctrlKey) {
+      if (iosNetState.resourceTypes.has(rt)) iosNetState.resourceTypes.delete(rt);
+      else iosNetState.resourceTypes.add(rt);
+    } else if (iosNetState.resourceTypes.size === 1 && iosNetState.resourceTypes.has(rt)) {
+      iosNetState.resourceTypes.clear();
+    } else {
+      iosNetState.resourceTypes = new Set([rt]);
+    }
+    renderIosNetworkList();
   });
+});
+
+els.netTypePills.addEventListener(
+  "wheel",
+  (ev) => {
+    if (Math.abs(ev.deltaY) > Math.abs(ev.deltaX) && els.netTypePills.scrollWidth > els.netTypePills.clientWidth) {
+      els.netTypePills.scrollLeft += ev.deltaY;
+      ev.preventDefault();
+    }
+  },
+  { passive: false }
+);
+
+els.btnNetErrOnly.addEventListener("click", () => {
+  iosNetState.errorsOnly = !iosNetState.errorsOnly;
+  renderIosNetworkList();
 });
 
 els.btnNetNoise.addEventListener("click", () => {
   iosNetState.hideNoise = !iosNetState.hideNoise;
-  pullIosNetworkList({ silent: true });
+  renderIosNetworkList();
 });
 
 els.netDetail.querySelectorAll(".net-tab").forEach((tab) => {

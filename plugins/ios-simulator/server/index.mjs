@@ -749,6 +749,10 @@ server.registerTool(
         .enum(["ALL", "2xx", "3xx", "4xx", "5xx", "ERR"])
         .optional()
         .describe("Status class filter when action='list'."),
+      resourceType: z
+        .string()
+        .optional()
+        .describe("Resource type filter when action='list' (comma-separated: fetch,doc,css,js,font,img,media,manifest,ws,wasm,other)."),
       grep: z.string().optional().describe("Substring filter on URL/host/status/error when action='list'."),
       hideNoise: z.boolean().optional().describe("Hide Apple/macOS/Metro background noise when action='list'."),
       limit: z.number().int().min(1).max(500).optional().describe("Max entries returned when action='list' (default 80)."),
@@ -1100,6 +1104,7 @@ server.registerTool(
       host: z.string().optional(),
       method: z.string().optional(),
       statusClass: z.string().optional(),
+      resourceType: z.string().optional(),
       grep: z.string().optional(),
       hideNoise: z.boolean().optional(),
       limit: z.number().optional(),
@@ -1109,7 +1114,12 @@ server.registerTool(
   },
   async (args = {}) => {
     try {
-      const res = await sim.networkAction(args.udid || sim.activeUdid || null, args);
+      const action = args.action || "list";
+      const res = await sim.networkAction(args.udid || sim.activeUdid || null, {
+        ...args,
+        action,
+        includeMedia: action === "detail",
+      });
       return { content: [{ type: "text", text: "ok" }], structuredContent: res };
     } catch (err) {
       return errorResult(err);

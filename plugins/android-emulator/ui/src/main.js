@@ -3,6 +3,16 @@ import {
   applyDocumentTheme,
   applyHostStyleVariables,
 } from "@modelcontextprotocol/ext-apps";
+import {
+  NET_METHOD_OPTIONS,
+  NET_SORT_OPTIONS,
+  NET_STATUS_OPTIONS,
+  RESOURCE_TYPE_SHORT,
+  classifyEntryResourceType,
+  computeNetworkListFingerprint,
+  filterAndSortNetworkEntries,
+  renderNetworkBodyContent,
+} from "./network_inspect.js";
 
 const FLAG_KEYFRAME = 0x01;
 const FLAG_CONFIG = 0x02;
@@ -203,11 +213,17 @@ const els = {
   btnNetInstallCa: $("btnNetInstallCa"),
   btnNetCopyXml: $("btnNetCopyXml"),
   netMethodSelect: $("netMethodSelect"),
+  netStatusSelect: $("netStatusSelect"),
+  netSortSelect: $("netSortSelect"),
   netFilter: $("netFilter"),
   btnNetFilterClear: $("btnNetFilterClear"),
-  netStatusPills: $("netStatusPills"),
+  btnNetRegex: $("btnNetRegex"),
+  btnNetInvert: $("btnNetInvert"),
+  netTypePills: $("netTypePills"),
+  btnNetErrOnly: $("btnNetErrOnly"),
   btnNetNoise: $("btnNetNoise"),
   netNoiseLabel: $("netNoiseLabel"),
+  netMatchCount: $("netMatchCount"),
   netSplit: $("netSplit"),
   netList: $("netList"),
   netDetail: $("netDetail"),
@@ -266,7 +282,7 @@ function writePref(key, val) {
 
 const DOCK_AUTO_BOTTOM_THRESHOLD = 740;
 const DOCK_DEFAULT_W = 480;
-const DOCK_DEFAULT_H = 350;
+const DOCK_DEFAULT_H = 390;
 
 const state = {
   devices: [],
@@ -339,15 +355,24 @@ const netState = {
   caPushed: false,
   networkSecurityConfigSnippet: "",
   entries: [],
+  visibleEntries: [],
   hiddenNoiseCount: 0,
   selectedId: null,
   selectedDetail: null,
   detailTab: "response", // "response" | "request" | "headers"
+  resourceTypes: new Set(), // empty = All; multi-select via Cmd/Ctrl+Click
   statusClass: "ALL",
   method: "",
+  sortBy: "time-asc",
+  errorsOnly: false,
+  regexMode: false,
+  invertMode: false,
   hideNoise: true,
   expanded: false,
   caBannerOpen: false,
+  bodyViewState: { jsonMode: "pretty", mediaBg: "checker", mediaZoom: "fit", svgMode: "preview" },
+  _lastRenderKey: "",
+  _detailReqSeq: 0,
   pollTimer: null,
   polling: false,
 };
@@ -2402,19 +2427,31 @@ const selects = {
   netMethod: createAgySelect({
     mountEl: els.netMethodSelect,
     value: "",
-    menuMaxWidth: 160,
-    options: [
-      { value: "", label: "All methods", shortLabel: "All", dot: "#9a9da6" },
-      { value: "GET", label: "GET", dot: "#60a5fa" },
-      { value: "POST", label: "POST", dot: "#4ade80" },
-      { value: "PUT", label: "PUT", dot: "#fbbf24" },
-      { value: "PATCH", label: "PATCH", dot: "#fbbf24" },
-      { value: "DELETE", label: "DELETE", dot: "#f87171" },
-      { value: "WS", label: "WebSocket", shortLabel: "WS", dot: "#c084fc" },
-    ],
+    menuMaxWidth: 165,
+    options: NET_METHOD_OPTIONS,
     onChange: (val) => {
       netState.method = val;
-      pullNetworkList({ silent: true });
+      renderNetworkList();
+    },
+  }),
+  netStatus: createAgySelect({
+    mountEl: els.netStatusSelect,
+    value: "ALL",
+    menuMaxWidth: 175,
+    options: NET_STATUS_OPTIONS,
+    onChange: (val) => {
+      netState.statusClass = val;
+      renderNetworkList();
+    },
+  }),
+  netSort: createAgySelect({
+    mountEl: els.netSortSelect,
+    value: "time-asc",
+    menuMaxWidth: 195,
+    options: NET_SORT_OPTIONS,
+    onChange: (val) => {
+      netState.sortBy = val;
+      renderNetworkList({ forceScrollReset: true });
     },
   }),
   netCdpTarget: createAgySelect({
@@ -3348,22 +3385,95 @@ function syncNetworkPoller() {
   }
 }
 
-function renderNetworkList() {
+function syncNetworkFilterControls() {
   const query = els.netFilter.value.trim();
   els.btnNetFilterClear.classList.toggle("hidden", !query);
-  els.netCountBadge.textContent = String(netState.entries.length);
+  els.btnNetRegex.classList.toggle("active", netState.regexMode);
+  els.btnNetRegex.setAttribute("aria-pressed", String(netState.regexMode));
+  els.btnNetInvert.classList.toggle("active", netState.invertMode);
+  els.btnNetInvert.setAttribute("aria-pressed", String(netState.invertMode));
+  els.btnNetErrOnly.classList.toggle("active", netState.errorsOnly);
+  els.btnNetErrOnly.setAttribute("aria-pressed", String(netState.errorsOnly));
+
+  const isAllTypes = netState.resourceTypes.size === 0;
+  els.netTypePills.querySelectorAll(".net-type-chip").forEach((chip) => {
+    const rt = chip.dataset.rtype;
+    const act = rt === "all" ? isAllTypes : netState.resourceTypes.has(rt);
+    chip.classList.toggle("active", act);
+    chip.setAttribute("aria-pressed", String(act));
+  });
+}
+
+function renderNetworkList({ force = false, forceScrollReset = false } = {}) {
+  syncNetworkFilterControls();
+
+  const query = els.netFilter.value.trim();
+  const { visible, totalNonNoise, hiddenNoiseCount, highlightNeedle, invalidRegex } = filterAndSortNetworkEntries(
+    netState.entries,
+    {
+      hideNoise: netState.hideNoise,
+      resourceTypes: netState.resourceTypes,
+      method: netState.method,
+      statusClass: netState.statusClass,
+      errorsOnly: netState.errorsOnly,
+      query,
+      regexMode: netState.regexMode,
+      invertMode: netState.invertMode,
+      sortBy: netState.sortBy,
+    }
+  );
+
+  netState.visibleEntries = visible;
+  netState.hiddenNoiseCount = hiddenNoiseCount;
+
+  const searchWrap = els.netFilter.closest(".net-search-wrap");
+  if (searchWrap) searchWrap.classList.toggle("is-invalid", invalidRegex);
+
+  els.netCountBadge.textContent = String(totalNonNoise);
+  els.netMatchCount.textContent =
+    visible.length === totalNonNoise ? String(visible.length) : `${visible.length}/${totalNonNoise}`;
+  els.netMatchCount.dataset.tip =
+    visible.length === totalNonNoise
+      ? `${visible.length} request${visible.length === 1 ? "" : "s"}`
+      : `Showing ${visible.length} of ${totalNonNoise} captured requests`;
 
   els.btnNetNoise.classList.toggle("active", netState.hideNoise);
   els.netNoiseLabel.textContent =
-    netState.hideNoise && netState.hiddenNoiseCount > 0
-      ? `Clean · ${netState.hiddenNoiseCount} hidden`
+    netState.hideNoise && hiddenNoiseCount > 0
+      ? `Clean · ${hiddenNoiseCount}`
       : netState.hideNoise
       ? "Clean"
-      : "Raw All";
+      : "Raw";
 
-  if (!netState.entries.length) {
+  const hasActiveFilter =
+    Boolean(query) ||
+    netState.resourceTypes.size > 0 ||
+    Boolean(netState.method) ||
+    netState.statusClass !== "ALL" ||
+    netState.errorsOnly;
+
+  const emptyKey = !visible.length
+    ? `${netState.source}:${netState.running ? 1 : 0}:${netState.captureMode}:${netState.port || 0}:${netState.cdpTargets.length}:${hasActiveFilter ? 1 : 0}:${invalidRegex ? 1 : 0}:${totalNonNoise}`
+    : "";
+
+  const fingerprint = computeNetworkListFingerprint(visible, { highlightNeedle, emptyKey });
+
+  // Zero-flicker fast path: if visible rows didn't change, update selection class in place!
+  if (!force && !forceScrollReset && fingerprint === netState._lastRenderKey) {
+    els.netList.querySelectorAll(".net-row").forEach((r) => {
+      r.classList.toggle("selected", Number(r.dataset.netId) === netState.selectedId);
+    });
+    return;
+  }
+  netState._lastRenderKey = fingerprint;
+
+  if (!visible.length) {
     let emptyMsg;
-    if (netState.source === "cdp") {
+    if (invalidRegex) {
+      emptyMsg = `Invalid regular expression in filter — fix the pattern or disable <code>.*</code> Regex mode.`;
+    } else if (hasActiveFilter && totalNonNoise > 0) {
+      emptyMsg = `No requests match the active filters (${totalNonNoise} captured). Click <strong>All</strong> or clear search to reset.`;
+    } else if (netState.source === "cdp") {
       if (netState.running) {
         emptyMsg = `Connected to <strong>${netState.cdp?.target?.label || "App CDP"}</strong> — trigger API calls in your app (Zero Proxy, Zero CA).`;
       } else if (netState.cdpTargets.length > 0) {
@@ -3385,13 +3495,15 @@ function renderNetworkList() {
   }
 
   const prevScrollTop = els.netList.scrollTop;
-  const nearBottom = els.netList.scrollHeight - els.netList.clientHeight - prevScrollTop < 48;
+  const nearBottom = els.netList.scrollHeight - els.netList.clientHeight - prevScrollTop < 44;
 
   const frag = document.createDocumentFragment();
-  for (const e of netState.entries) {
+  for (const e of visible) {
     const row = document.createElement("div");
     const isErr = e.sslError || e.state === "error" || e.status >= 400;
+    const rType = classifyEntryResourceType(e);
     row.className = `net-row${isErr ? " is-err" : ""}${netState.selectedId === e.id ? " selected" : ""}`;
+    row.dataset.netId = String(e.id);
     row.setAttribute("role", "listitem");
 
     const top = document.createElement("div");
@@ -3407,7 +3519,7 @@ function renderNetworkList() {
 
     const hostEl = document.createElement("span");
     hostEl.className = "net-host";
-    appendHighlightedText(hostEl, e.host, query);
+    appendHighlightedText(hostEl, e.host, highlightNeedle);
 
     const metricsEl = document.createElement("span");
     metricsEl.className = "net-metrics";
@@ -3420,13 +3532,17 @@ function renderNetworkList() {
 
     const pathEl = document.createElement("span");
     pathEl.className = `net-path${e.sslError ? " ssl-warn" : ""}`;
-    appendHighlightedText(pathEl, e.sslError ? e.error || "TLS handshake rejected" : e.path || "/", query);
+    appendHighlightedText(pathEl, e.sslError ? e.error || "TLS handshake rejected" : e.path || "/", highlightNeedle);
+
+    const rTypeEl = document.createElement("span");
+    rTypeEl.className = `net-rtype-tag rt-${rType}`;
+    rTypeEl.textContent = RESOURCE_TYPE_SHORT[rType] || rType.toUpperCase();
 
     const timeEl = document.createElement("span");
     timeEl.className = "net-time";
     timeEl.textContent = e.time || "";
 
-    bot.append(pathEl, timeEl);
+    bot.append(pathEl, rTypeEl, timeEl);
     row.append(top, bot);
 
     row.addEventListener("click", () => selectNetworkEntry(e.id));
@@ -3435,8 +3551,12 @@ function renderNetworkList() {
 
   els.netList.innerHTML = "";
   els.netList.appendChild(frag);
-  if (nearBottom) {
+  if (forceScrollReset) {
+    els.netList.scrollTop = netState.sortBy === "time-asc" ? els.netList.scrollHeight : 0;
+  } else if (netState.sortBy === "time-asc" && nearBottom) {
     els.netList.scrollTop = els.netList.scrollHeight;
+  } else if (netState.sortBy === "time-desc" && prevScrollTop < 12) {
+    els.netList.scrollTop = 0;
   } else {
     els.netList.scrollTop = prevScrollTop;
   }
@@ -3532,35 +3652,61 @@ function renderNetworkDetail() {
     els.netDetailBody.appendChild(card);
   }
 
+  const copyBodyText = (txt, toastMsg = "Copied") => {
+    if (!txt) return;
+    navigator.clipboard?.writeText(txt).catch(() => {});
+    showToast(toastMsg);
+  };
+
   if (netState.detailTab === "response") {
-    const pre = document.createElement("pre");
-    pre.className = "net-code";
-    if (entry.error && !entry.resBody) {
+    if (entry.error && !entry.resBody && !entry.resBodyDataUrl) {
+      const pre = document.createElement("pre");
+      pre.className = "net-code";
       pre.textContent = `Error: ${entry.error}`;
-    } else if (!entry.resBody) {
-      pre.textContent = entry.state === "pending" ? "(Waiting for response…)" : "(Empty response body)";
+      els.netDetailBody.appendChild(pre);
     } else {
-      pre.textContent = prettyFormatBody(entry.resBody, entry.contentType) + (entry.resBodyTruncated ? "\n\n… [truncated]" : "");
+      renderNetworkBodyContent({
+        container: els.netDetailBody,
+        bodyText: entry.resBody || "",
+        contentType: entry.contentType || "",
+        truncated: Boolean(entry.resBodyTruncated),
+        dataUrl: entry.resBodyDataUrl || "",
+        mediaMime: entry.resMediaMime || "",
+        isBinary: Boolean(entry.resBinary),
+        byteSize: entry.resSize || 0,
+        entryUrl: entry.url || "",
+        emptyLabel: entry.state === "pending" ? "(Waiting for response…)" : "(Empty response body)",
+        viewState: netState.bodyViewState,
+        onRerender: () => renderNetworkDetail(),
+        onCopyText: copyBodyText,
+      });
     }
-    els.netDetailBody.appendChild(pre);
   } else if (netState.detailTab === "request") {
-    const pre = document.createElement("pre");
-    pre.className = "net-code";
-    if (!entry.reqBody) {
-      pre.textContent = "(Empty request body)";
-    } else {
-      pre.textContent =
-        prettyFormatBody(entry.reqBody, entry.reqHeaders?.["content-type"] || "") +
-        (entry.reqBodyTruncated ? "\n\n… [truncated]" : "");
-    }
-    els.netDetailBody.appendChild(pre);
+    renderNetworkBodyContent({
+      container: els.netDetailBody,
+      bodyText: entry.reqBody || "",
+      contentType: entry.reqHeaders?.["content-type"] || entry.reqHeaders?.["Content-Type"] || "",
+      truncated: Boolean(entry.reqBodyTruncated),
+      dataUrl: entry.reqBodyDataUrl || "",
+      mediaMime: entry.reqMediaMime || "",
+      isBinary: Boolean(entry.reqBinary),
+      byteSize: entry.reqSize || 0,
+      entryUrl: entry.url || "",
+      emptyLabel: "(Empty request body)",
+      viewState: netState.bodyViewState,
+      onRerender: () => renderNetworkDetail(),
+      onCopyText: copyBodyText,
+    });
   } else {
+    const rType = classifyEntryResourceType(entry);
     els.netDetailBody.appendChild(
       renderHeadersTable("General", {
         URL: entry.url,
         Method: entry.method,
         Status: entry.status ? `${entry.status} ${entry.statusText || ""}`.trim() : entry.state,
+        Type: `${RESOURCE_TYPE_SHORT[rType] || rType} (${rType})`,
         Duration: formatDurationShort(entry.durationMs),
+        Size: formatBytesShort(entry.resSize),
         "Content-Type": entry.contentType || "(none)",
       })
     );
@@ -3570,6 +3716,7 @@ function renderNetworkDetail() {
 }
 
 async function selectNetworkEntry(id) {
+  const reqSeq = ++netState._detailReqSeq;
   netState.selectedId = id;
   renderNetworkList();
   try {
@@ -3578,9 +3725,11 @@ async function selectNetworkEntry(id) {
       action: "detail",
       id,
     });
+    if (reqSeq !== netState._detailReqSeq) return;
     netState.selectedDetail = res?.entry || null;
     renderNetworkDetail();
   } catch (e) {
+    if (reqSeq !== netState._detailReqSeq) return;
     showToast(e.message, 2600);
   }
 }
@@ -3592,15 +3741,11 @@ async function pullNetworkList({ silent = false } = {}) {
     const res = await callServer("app_network", {
       device: state.activeDevice?.serial,
       action: "list",
-      method: netState.method || undefined,
-      statusClass: netState.statusClass !== "ALL" ? netState.statusClass : undefined,
-      grep: els.netFilter.value.trim() || undefined,
-      hideNoise: netState.hideNoise,
-      limit: 200,
+      hideNoise: false,
+      limit: 500,
     });
     applyNetworkStatus(res);
     netState.entries = res?.entries || [];
-    netState.hiddenNoiseCount = res?.hiddenNoiseCount || 0;
     renderNetworkList();
     if (netState.selectedId && netState.selectedDetail?.state === "pending") {
       const updated = netState.entries.find((x) => x.id === netState.selectedId);
@@ -3848,11 +3993,12 @@ async function attachNetworkToChat(entry = null) {
     return;
   }
 
-  if (!netState.entries.length) {
+  const targetList = netState.visibleEntries.length ? netState.visibleEntries : netState.entries;
+  if (!targetList.length) {
     showToast("No captured requests to attach", 2000);
     return;
   }
-  const lines = netState.entries
+  const lines = targetList
     .slice(-60)
     .map(
       (e) =>
@@ -4698,43 +4844,76 @@ els.btnNetCopyXml.addEventListener("click", () => {
 els.btnNetClear.addEventListener("click", async () => {
   await callServer("app_network", { device: state.activeDevice?.serial, action: "clear" }).catch(() => {});
   netState.entries = [];
+  netState.visibleEntries = [];
   netState.selectedId = null;
   netState.selectedDetail = null;
-  renderNetworkList();
+  netState._lastRenderKey = "";
+  renderNetworkList({ force: true });
   renderNetworkDetail();
   showToast("Cleared network capture");
 });
 els.btnNetAttach.addEventListener("click", () => attachNetworkToChat(netState.selectedDetail || null));
 
-let netFilterDebounce = null;
+// Instant 0ms client-side filter & sort handlers (immune to live-poll races)
 els.netFilter.addEventListener("input", () => {
-  els.btnNetFilterClear.classList.toggle("hidden", !els.netFilter.value.trim());
-  if (netFilterDebounce) clearTimeout(netFilterDebounce);
-  netFilterDebounce = setTimeout(() => pullNetworkList({ silent: true }), 180);
+  renderNetworkList();
 });
 els.netFilter.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
     els.netFilter.value = "";
-    pullNetworkList({ silent: true });
+    renderNetworkList();
   }
 });
 els.btnNetFilterClear.addEventListener("click", () => {
   els.netFilter.value = "";
-  pullNetworkList({ silent: true });
+  renderNetworkList();
   els.netFilter.focus();
 });
+els.btnNetRegex.addEventListener("click", () => {
+  netState.regexMode = !netState.regexMode;
+  renderNetworkList();
+});
+els.btnNetInvert.addEventListener("click", () => {
+  netState.invertMode = !netState.invertMode;
+  renderNetworkList();
+});
 
-els.netStatusPills.querySelectorAll(".lvl-chip").forEach((chip) => {
-  chip.addEventListener("click", () => {
-    netState.statusClass = chip.dataset.status;
-    els.netStatusPills.querySelectorAll(".lvl-chip").forEach((c) => c.classList.toggle("active", c === chip));
-    pullNetworkList({ silent: true });
+els.netTypePills.querySelectorAll(".net-type-chip").forEach((chip) => {
+  chip.addEventListener("click", (ev) => {
+    const rt = chip.dataset.rtype;
+    if (rt === "all") {
+      netState.resourceTypes.clear();
+    } else if (ev.metaKey || ev.ctrlKey) {
+      if (netState.resourceTypes.has(rt)) netState.resourceTypes.delete(rt);
+      else netState.resourceTypes.add(rt);
+    } else if (netState.resourceTypes.size === 1 && netState.resourceTypes.has(rt)) {
+      netState.resourceTypes.clear();
+    } else {
+      netState.resourceTypes = new Set([rt]);
+    }
+    renderNetworkList();
   });
+});
+
+els.netTypePills.addEventListener(
+  "wheel",
+  (ev) => {
+    if (Math.abs(ev.deltaY) > Math.abs(ev.deltaX) && els.netTypePills.scrollWidth > els.netTypePills.clientWidth) {
+      els.netTypePills.scrollLeft += ev.deltaY;
+      ev.preventDefault();
+    }
+  },
+  { passive: false }
+);
+
+els.btnNetErrOnly.addEventListener("click", () => {
+  netState.errorsOnly = !netState.errorsOnly;
+  renderNetworkList();
 });
 
 els.btnNetNoise.addEventListener("click", () => {
   netState.hideNoise = !netState.hideNoise;
-  pullNetworkList({ silent: true });
+  renderNetworkList();
 });
 
 els.netDetail.querySelectorAll(".net-tab").forEach((tab) => {

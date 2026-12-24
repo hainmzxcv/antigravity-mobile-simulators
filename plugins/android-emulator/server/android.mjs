@@ -2389,6 +2389,7 @@ export class AndroidManager {
             host: args.host,
             method: args.method,
             statusClass: args.statusClass,
+            resourceType: args.resourceType,
             grep: args.grep,
             hideNoise: Boolean(args.hideNoise),
             limit: args.limit,
@@ -2398,7 +2399,8 @@ export class AndroidManager {
       case "detail": {
         const primary = activeSource === "cdp" ? this.cdpNetwork : this.networkProxy;
         const fallback = activeSource === "cdp" ? this.networkProxy : this.cdpNetwork;
-        const entry = primary.getEntryDetail(args.id) || fallback.getEntryDetail(args.id);
+        const opts = { includeMedia: Boolean(args.includeMedia) };
+        const entry = primary.getEntryDetail(args.id, opts) || fallback.getEntryDetail(args.id, opts);
         if (!entry) throw new Error(`Network entry #${args.id} not found.`);
         return { ok: true, entry };
       }

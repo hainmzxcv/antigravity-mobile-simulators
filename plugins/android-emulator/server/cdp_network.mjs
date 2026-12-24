@@ -10,10 +10,18 @@
 
 import http from "node:http";
 import WebSocket from "ws";
-import { buildCurlCommand, suggestFocusPattern } from "./network_proxy.mjs";
+import {
+  buildCurlCommand,
+  classifyResourceType,
+  detectBinaryMediaMime,
+  isPreviewableMediaMime,
+  MAX_MEDIA_CAPTURE_BYTES,
+  suggestFocusPattern,
+} from "./network_proxy.mjs";
 
 const MAX_ENTRIES = 500;
 const MAX_BODY_CHARS = 512 * 1024;
+const MAX_TOTAL_MEDIA_CACHE_BYTES = 24 * 1024 * 1024;
 const DEFAULT_METRO_PORTS = [8081, 8082, 19000, 19001];
 
 const CDP_NOISE_PATH_RE =
@@ -417,6 +425,21 @@ export class CdpNetworkInspector {
     this.entryByReqId.clear();
   }
 
+  _pruneMediaCache() {
+    let total = 0;
+    for (let i = this.entries.length - 1; i >= 0; i--) {
+      const e = this.entries[i];
+      const sz = (e._resMediaBase64?.length || 0) + (e._reqMediaBase64?.length || 0);
+      if (sz === 0) continue;
+      if (total + sz > MAX_TOTAL_MEDIA_CACHE_BYTES) {
+        e._resMediaBase64 = null;
+        e._reqMediaBase64 = null;
+      } else {
+        total += sz;
+      }
+    }
+  }
+
   _recordEntry(entry) {
     this.entries.push(entry);
     this.entryById.set(entry.id, entry);
@@ -438,11 +461,18 @@ export class CdpNetworkInspector {
     return false;
   }
 
-  listEntries({ host, method, statusClass, grep, hideNoise = false, limit = 150 } = {}) {
+  listEntries({ host, method, statusClass, resourceType, grep, hideNoise = false, limit = 150 } = {}) {
     const maxItems = Math.max(1, Math.min(MAX_ENTRIES, Number(limit) || 150));
     const hostNeedle = host ? String(host).toLowerCase() : "";
     const methodNeedle = method ? String(method).toUpperCase() : "";
     const grepNeedle = grep ? String(grep).toLowerCase() : "";
+    const allowedTypes = resourceType
+      ? new Set(
+          (Array.isArray(resourceType) ? resourceType : String(resourceType).split(","))
+            .map((t) => String(t || "").trim().toLowerCase())
+            .filter((t) => t && t !== "all")
+        )
+      : null;
 
     let hiddenNoiseCount = 0;
     const matched = [];
@@ -453,6 +483,8 @@ export class CdpNetworkInspector {
       }
       if (hostNeedle && !e.host.toLowerCase().includes(hostNeedle)) continue;
       if (methodNeedle && e.method.toUpperCase() !== methodNeedle) continue;
+      const rType = e.resourceType || classifyResourceType(e);
+      if (allowedTypes && allowedTypes.size > 0 && !allowedTypes.has(rType)) continue;
       if (statusClass && statusClass !== "ALL") {
         if (statusClass === "2xx" && !(e.status >= 200 && e.status < 300)) continue;
         if (statusClass === "3xx" && !(e.status >= 300 && e.status < 400)) continue;
@@ -461,7 +493,7 @@ export class CdpNetworkInspector {
         if (statusClass === "ERR" && !(e.state === "error" || e.status >= 400)) continue;
       }
       if (grepNeedle) {
-        const hay = `${e.method} ${e.url} ${e.host} ${e.status} ${e.contentType || ""} ${e.error || ""}`.toLowerCase();
+        const hay = `${e.method} ${e.url} ${e.host} ${e.status} ${e.contentType || ""} ${rType} ${e.error || ""}`.toLowerCase();
         if (!hay.includes(grepNeedle)) continue;
       }
       matched.push({
@@ -479,6 +511,9 @@ export class CdpNetworkInspector {
         reqSize: e.reqSize,
         resSize: e.resSize,
         contentType: e.contentType,
+        resourceType: rType,
+        hasMediaPreview: Boolean(e._resMediaBase64),
+        resMediaMime: e.resMediaMime || "",
         state: e.state,
         error: e.error,
         sslError: false,
@@ -495,12 +530,24 @@ export class CdpNetworkInspector {
     };
   }
 
-  getEntryDetail(id) {
+  getEntryDetail(id, { includeMedia = false } = {}) {
     const e = this.entryById.get(Number(id));
     if (!e) return null;
-    const { _cdpReqId, _startedAt, ...pub } = e;
+    const { _cdpReqId, _startedAt, _cdpType, _resMediaBase64, _reqMediaBase64, ...pub } = e;
+    const resMediaMime = e.resMediaMime || "";
+    const reqMediaMime = e.reqMediaMime || "";
     return {
       ...pub,
+      resourceType: e.resourceType || classifyResourceType(e),
+      hasMediaPreview: Boolean(_resMediaBase64),
+      resMediaMime,
+      reqMediaMime,
+      ...(includeMedia && _resMediaBase64 && resMediaMime
+        ? { resBodyDataUrl: `data:${resMediaMime};base64,${_resMediaBase64}` }
+        : {}),
+      ...(includeMedia && _reqMediaBase64 && reqMediaMime
+        ? { reqBodyDataUrl: `data:${reqMediaMime};base64,${_reqMediaBase64}` }
+        : {}),
       source: "cdp",
       suggestedFocus: suggestFocusPattern(e.host),
       curl: buildCurlCommand(pub),
@@ -747,9 +794,11 @@ export class CdpNetworkInspector {
       prev.state = "done";
     }
 
+    const cdpType = String(params.type || "");
     const entry = this._recordEntry({
       id: this.nextId++,
       _cdpReqId: params.requestId,
+      _cdpType: cdpType,
       _startedAt: now,
       timestamp: now,
       time: formatTimeStamp(now),
@@ -766,12 +815,23 @@ export class CdpNetworkInspector {
       reqSize: Buffer.byteLength(reqBody, "utf8"),
       resSize: 0,
       contentType: "",
+      resourceType: classifyResourceType({
+        method: String(req.method || "GET").toUpperCase(),
+        url,
+        protocol: parts.protocol,
+        cdpType,
+        reqHeaders,
+      }),
       reqBody,
       reqBinary: false,
       reqBodyTruncated: typeof req.postData === "string" && req.postData.length > MAX_BODY_CHARS,
+      reqMediaMime: "",
+      _reqMediaBase64: null,
       resBody: "",
       resBinary: false,
       resBodyTruncated: false,
+      resMediaMime: "",
+      _resMediaBase64: null,
       state: "pending",
       error: null,
       sslError: false,
@@ -800,6 +860,15 @@ export class CdpNetworkInspector {
     entry.contentType = String(res.mimeType || entry.resHeaders["content-type"] || entry.resHeaders["Content-Type"] || "")
       .split(";")[0]
       .trim();
+    if (params.type) entry._cdpType = String(params.type);
+    entry.resourceType = classifyResourceType({
+      method: entry.method,
+      url: entry.url,
+      contentType: entry.contentType,
+      protocol: entry.protocol,
+      cdpType: entry._cdpType,
+      reqHeaders: entry.reqHeaders,
+    });
     if (typeof res.encodedDataLength === "number" && res.encodedDataLength > 0) {
       entry.resSize = res.encodedDataLength;
     }
@@ -823,22 +892,68 @@ export class CdpNetworkInspector {
     }
     entry.state = entry.status >= 400 ? "error" : "done";
 
-    // Fetch decoded response body via CDP (non-blocking)
+    // Fetch response body via CDP for text AND previewable media (images/SVG/audio/video <= 2MB)
     const reqId = params.requestId;
-    if (reqId && isTextMime(entry.contentType)) {
-      this.sendCdp("Network.getResponseBody", { requestId: reqId }, 3000)
+    const isText = isTextMime(entry.contentType);
+    const isMedia =
+      isPreviewableMediaMime(entry.contentType) ||
+      entry.resourceType === "img" ||
+      entry.resourceType === "media" ||
+      entry.contentType.toLowerCase() === "application/octet-stream";
+    const withinMediaLimit = !entry.resSize || entry.resSize <= MAX_MEDIA_CAPTURE_BYTES;
+
+    if (reqId && (isText || (isMedia && withinMediaLimit))) {
+      this.sendCdp("Network.getResponseBody", { requestId: reqId }, 3500)
         .then((res) => {
           if (!res || typeof res.body !== "string") return;
-          let text = res.body;
           if (res.base64Encoded) {
-            try {
-              text = Buffer.from(res.body, "base64").toString("utf8");
-            } catch {
-              entry.resBody = `[Binary ${entry.contentType || "data"} · ${entry.resSize} bytes]`;
+            const buf = Buffer.from(res.body, "base64");
+            if (!entry.resSize) entry.resSize = buf.length;
+            const detected = detectBinaryMediaMime(buf, entry.contentType);
+            if (detected === "image/svg+xml") {
+              entry.resBody = buf.toString("utf8").slice(0, MAX_BODY_CHARS);
+              entry.resBinary = false;
+              entry.resMediaMime = "image/svg+xml";
+              if (buf.length <= MAX_MEDIA_CAPTURE_BYTES) {
+                entry._resMediaBase64 = res.body;
+                this._pruneMediaCache();
+              }
+              return;
+            }
+            if (detected && !isTextMime(detected)) {
+              entry.resBody = `[Binary ${detected} · ${buf.length} bytes]`;
+              entry.resBinary = true;
+              entry.resMediaMime = detected;
+              if (!entry.contentType || entry.contentType.toLowerCase() === "application/octet-stream") {
+                entry.contentType = detected;
+              }
+              entry.resourceType = classifyResourceType({
+                method: entry.method,
+                url: entry.url,
+                contentType: detected,
+                protocol: entry.protocol,
+                cdpType: entry._cdpType,
+                reqHeaders: entry.reqHeaders,
+              });
+              if (buf.length <= MAX_MEDIA_CAPTURE_BYTES) {
+                entry._resMediaBase64 = res.body;
+                this._pruneMediaCache();
+              }
+              return;
+            }
+            if (!isText) {
+              entry.resBody = `[Binary ${entry.contentType || "data"} · ${buf.length} bytes]`;
               entry.resBinary = true;
               return;
             }
+            const text = buf.toString("utf8");
+            entry.resBody = text.length > MAX_BODY_CHARS ? text.slice(0, MAX_BODY_CHARS) : text;
+            entry.resBodyTruncated = text.length > MAX_BODY_CHARS;
+            return;
           }
+
+          // Non-base64 text payload (could also be inline SVG)
+          const text = res.body;
           if (text.length > MAX_BODY_CHARS) {
             entry.resBody = text.slice(0, MAX_BODY_CHARS);
             entry.resBodyTruncated = true;
@@ -848,11 +963,21 @@ export class CdpNetworkInspector {
           if (!entry.resSize) {
             entry.resSize = Buffer.byteLength(text, "utf8");
           }
+          const ctLower = String(entry.contentType || "").toLowerCase();
+          if (ctLower === "image/svg+xml" || /^<svg[\s>]/i.test(text.trimStart())) {
+            const rawSvg = Buffer.from(text, "utf8");
+            entry.resMediaMime = "image/svg+xml";
+            entry.resourceType = "img";
+            if (rawSvg.length <= MAX_MEDIA_CAPTURE_BYTES) {
+              entry._resMediaBase64 = rawSvg.toString("base64");
+              this._pruneMediaCache();
+            }
+          }
         })
         .catch(() => {
           // Body already evicted or unavailable (e.g. 204 / preflight / binary)
         });
-    } else if (entry.contentType && !isTextMime(entry.contentType)) {
+    } else if (entry.contentType && !isText) {
       entry.resBody = `[Binary ${entry.contentType} · ${entry.resSize} bytes]`;
       entry.resBinary = true;
     }
@@ -890,6 +1015,7 @@ export class CdpNetworkInspector {
       reqSize: 0,
       resSize: 0,
       contentType: "websocket",
+      resourceType: "ws",
       reqBody: "",
       resBody: "[WebSocket connection]",
       state: "done",
@@ -944,6 +1070,13 @@ export class CdpNetworkInspector {
         reqSize: Buffer.byteLength(String(ev.reqBody || ""), "utf8"),
         resSize: 0,
         contentType: "",
+        resourceType: classifyResourceType({
+          method: String(ev.method || "GET").toUpperCase(),
+          url: String(ev.url || ""),
+          protocol: parts.protocol,
+          cdpType: "Fetch",
+          reqHeaders: normalizeHeadersObj(ev.reqHeaders),
+        }),
         reqBody: String(ev.reqBody || ""),
         reqBinary: false,
         reqBodyTruncated: false,
@@ -966,6 +1099,14 @@ export class CdpNetworkInspector {
       entry.contentType = String(entry.resHeaders["content-type"] || entry.resHeaders["Content-Type"] || "")
         .split(";")[0]
         .trim();
+      entry.resourceType = classifyResourceType({
+        method: entry.method,
+        url: entry.url,
+        contentType: entry.contentType,
+        protocol: entry.protocol,
+        cdpType: "Fetch",
+        reqHeaders: entry.reqHeaders,
+      });
       entry.resBody = String(ev.resBody || "");
       entry.resSize = Buffer.byteLength(entry.resBody, "utf8");
       entry.durationMs = Math.max(1, Number(ev.dur) || Date.now() - entry._startedAt);

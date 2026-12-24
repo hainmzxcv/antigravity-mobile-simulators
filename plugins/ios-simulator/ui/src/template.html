@@ -350,27 +350,45 @@
               </div>
             </div>
 
-            <div class="log-toolbar">
-              <div id="netMethodSelect" class="agy-select compact" data-value=""></div>
-              <div class="log-input-wrap grow">
+            <div class="net-filter-toolbar">
+              <div class="log-input-wrap grow net-search-wrap">
                 <svg class="input-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="7.2" cy="7.2" r="4.4"/><path d="M10.5 10.5L13.5 13.5"/></svg>
-                <input id="netFilter" class="log-bare-input" type="text" placeholder="Filter URL, host, status, error…" autocomplete="off" spellcheck="false" />
+                <input id="netFilter" class="log-bare-input" type="text" placeholder="Filter URL, status:4xx, domain:, -exclude…" autocomplete="off" spellcheck="false" />
                 <button id="btnNetFilterClear" type="button" class="input-clear-btn hidden" aria-label="Clear filter">×</button>
+                <button id="btnNetRegex" type="button" class="net-opt-btn" data-tip="Use Regular Expression (.*)" aria-label="Regex filter" aria-pressed="false">.*</button>
+                <button id="btnNetInvert" type="button" class="net-opt-btn" data-tip="Invert filter (exclude matches)" aria-label="Invert filter" aria-pressed="false">!</button>
+              </div>
+              <div class="net-filter-selects">
+                <div id="netMethodSelect" class="agy-select compact" data-value=""></div>
+                <div id="netStatusSelect" class="agy-select compact" data-value="ALL"></div>
+                <div id="netSortSelect" class="agy-select compact" data-value="time-asc"></div>
               </div>
             </div>
 
-            <div class="log-meta-bar">
-              <div id="netStatusPills" class="log-level-pills">
-                <button type="button" class="lvl-chip active" data-status="ALL">All</button>
-                <button type="button" class="lvl-chip lvl-Df" data-status="2xx">2xx</button>
-                <button type="button" class="lvl-chip lvl-I" data-status="4xx">4xx</button>
-                <button type="button" class="lvl-chip lvl-E" data-status="5xx">5xx</button>
-                <button type="button" class="lvl-chip lvl-E" data-status="ERR">Err</button>
+            <div class="net-type-bar">
+              <div id="netTypePills" class="net-type-pills" role="group" aria-label="Filter by resource type">
+                <button type="button" class="net-type-chip active" data-rtype="all">All</button>
+                <span class="net-type-sep" aria-hidden="true"></span>
+                <button type="button" class="net-type-chip" data-rtype="fetch" data-tip="Fetch / XHR APIs (⌘/Ctrl+Click to multi-select)">Fetch/XHR</button>
+                <button type="button" class="net-type-chip" data-rtype="doc" data-tip="HTML Documents (⌘/Ctrl+Click to multi-select)">Doc</button>
+                <button type="button" class="net-type-chip" data-rtype="css" data-tip="Stylesheets (⌘/Ctrl+Click to multi-select)">CSS</button>
+                <button type="button" class="net-type-chip" data-rtype="js" data-tip="Scripts (⌘/Ctrl+Click to multi-select)">JS</button>
+                <button type="button" class="net-type-chip" data-rtype="font" data-tip="Fonts (⌘/Ctrl+Click to multi-select)">Font</button>
+                <button type="button" class="net-type-chip" data-rtype="img" data-tip="Images &amp; SVGs (⌘/Ctrl+Click to multi-select)">Img</button>
+                <button type="button" class="net-type-chip" data-rtype="media" data-tip="Audio &amp; Video (⌘/Ctrl+Click to multi-select)">Media</button>
+                <button type="button" class="net-type-chip" data-rtype="manifest" data-tip="Web App Manifests (⌘/Ctrl+Click to multi-select)">Manifest</button>
+                <button type="button" class="net-type-chip" data-rtype="ws" data-tip="WebSockets (⌘/Ctrl+Click to multi-select)">Socket</button>
+                <button type="button" class="net-type-chip" data-rtype="wasm" data-tip="WebAssembly (⌘/Ctrl+Click to multi-select)">Wasm</button>
+                <button type="button" class="net-type-chip" data-rtype="other" data-tip="Other &amp; Tunnels (⌘/Ctrl+Click to multi-select)">Other</button>
               </div>
-              <button id="btnNetNoise" type="button" class="noise-toggle active" data-tip="Hide Apple / macOS background system domains">
-                <span class="noise-dot"></span>
-                <span id="netNoiseLabel">Clean</span>
-              </button>
+              <div class="net-type-utils">
+                <button id="btnNetErrOnly" type="button" class="net-err-chip" data-tip="Only show 4xx / 5xx / failed / TLS errors" aria-pressed="false">Err</button>
+                <button id="btnNetNoise" type="button" class="noise-toggle active" data-tip="Hide Apple / macOS background system domains">
+                  <span class="noise-dot"></span>
+                  <span id="netNoiseLabel">Clean</span>
+                </button>
+                <span id="netMatchCount" class="net-match-count">0</span>
+              </div>
             </div>
 
             <div id="netSplit" class="net-split">

@@ -46,6 +46,8 @@ const COMMON_SILENT_PASSTHROUGH = [
 const MAX_ENTRIES = 500;
 const MAX_REQ_CAPTURE_BYTES = 256 * 1024;
 const MAX_RES_CAPTURE_BYTES = 512 * 1024;
+export const MAX_MEDIA_CAPTURE_BYTES = 2 * 1024 * 1024; // 2 MB inline preview cap for image/audio/video
+const MAX_TOTAL_MEDIA_CACHE_BYTES = 24 * 1024 * 1024; // 24 MB total RAM cap across ring buffer
 
 const EXEC_ENV = {
   ...process.env,
@@ -55,14 +57,186 @@ const EXEC_ENV = {
 const TEXT_MIME_RE =
   /^(text\/|application\/(json|javascript|ecmascript|xml|xhtml\+xml|x-www-form-urlencoded|graphql|soap\+xml|ld\+json|problem\+json|vnd\.api\+json))|\+json\b|\+xml\b/i;
 
+const PREVIEWABLE_MEDIA_RE = /^(image\/(png|jpe?g|gif|webp|svg\+xml|x-icon|vnd\.microsoft\.icon|bmp|avif|heic|heif|apng)|audio\/|video\/)/i;
+
 function isTextContentType(contentType) {
   if (!contentType) return true;
   const base = String(contentType).split(";")[0].trim();
   return TEXT_MIME_RE.test(base);
 }
 
+export function isPreviewableMediaMime(mime) {
+  if (!mime) return false;
+  const base = String(mime).split(";")[0].trim().toLowerCase();
+  return PREVIEWABLE_MEDIA_RE.test(base);
+}
+
+export function detectBinaryMediaMime(buf, declaredMime = "") {
+  const base = String(declaredMime || "").split(";")[0].trim().toLowerCase();
+  if (buf && buf.length >= 4) {
+    // PNG: 89 50 4E 47 0D 0A 1A 0A
+    if (
+      buf.length >= 8 &&
+      buf[0] === 0x89 &&
+      buf[1] === 0x50 &&
+      buf[2] === 0x4e &&
+      buf[3] === 0x47 &&
+      buf[4] === 0x0d &&
+      buf[5] === 0x0a &&
+      buf[6] === 0x1a &&
+      buf[7] === 0x0a
+    ) {
+      return "image/png";
+    }
+    // JPEG: FF D8 FF
+    if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+      return "image/jpeg";
+    }
+    // GIF: GIF87a / GIF89a
+    if (buf[0] === 0x47 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x38) {
+      return "image/gif";
+    }
+    // WebP: RIFF....WEBP
+    if (
+      buf.length >= 12 &&
+      buf[0] === 0x52 &&
+      buf[1] === 0x49 &&
+      buf[2] === 0x46 &&
+      buf[3] === 0x46 &&
+      buf[8] === 0x57 &&
+      buf[9] === 0x45 &&
+      buf[10] === 0x42 &&
+      buf[11] === 0x50
+    ) {
+      return "image/webp";
+    }
+    // BMP: BM
+    if (buf[0] === 0x42 && buf[1] === 0x4d && (!base || base === "application/octet-stream" || base === "image/bmp")) {
+      return "image/bmp";
+    }
+    // ICO: 00 00 01 00
+    if (buf[0] === 0x00 && buf[1] === 0x00 && buf[2] === 0x01 && buf[3] === 0x00) {
+      return "image/x-icon";
+    }
+    // ISO BMFF (AVIF / MP4 / M4A)
+    if (buf.length >= 12 && buf[4] === 0x66 && buf[5] === 0x74 && buf[6] === 0x79 && buf[7] === 0x70) {
+      const brand = buf.subarray(8, 12).toString("ascii");
+      if (brand === "avif" || brand === "avis") return "image/avif";
+    }
+    // SVG text sniff
+    if (base === "image/svg+xml" || !base || base === "text/xml" || base === "application/xml") {
+      const head = buf.subarray(0, Math.min(buf.length, 512)).toString("utf8").trimStart();
+      if (/^<svg[\s>]/i.test(head) || (/^<\?xml/i.test(head) && /<svg[\s>]/i.test(head))) {
+        return "image/svg+xml";
+      }
+    }
+  }
+  if (isPreviewableMediaMime(base)) {
+    return base === "image/jpg" ? "image/jpeg" : base;
+  }
+  return "";
+}
+
+export function classifyResourceType({
+  method = "",
+  url = "",
+  contentType = "",
+  protocol = "",
+  cdpType = "",
+  reqHeaders = null,
+} = {}) {
+  const proto = String(protocol || "").toLowerCase();
+  const meth = String(method || "").toUpperCase();
+  const ct = String(contentType || "").split(";")[0].trim().toLowerCase();
+  const cdp = String(cdpType || "").trim().toLowerCase();
+
+  if (proto === "ws" || proto === "wss" || meth === "WS" || ct === "websocket" || cdp === "websocket") {
+    return "ws";
+  }
+
+  // 1. Authoritative CDP resource type (when provided by Chromium WebView / RN Fusebox)
+  if (cdp) {
+    if (cdp === "fetch" || cdp === "xhr" || cdp === "eventsource") return "fetch";
+    if (cdp === "document") return "doc";
+    if (cdp === "stylesheet") return "css";
+    if (cdp === "script") return "js";
+    if (cdp === "font") return "font";
+    if (cdp === "image") return "img";
+    if (cdp === "media") return "media";
+    if (cdp === "manifest") return "manifest";
+    if (cdp === "wasm") return "wasm";
+  }
+
+  // 2. Response Content-Type MIME
+  if (ct) {
+    if (ct === "application/manifest+json" || ct === "application/x-web-app-manifest+json") return "manifest";
+    if (ct.startsWith("image/")) return "img";
+    if (ct.startsWith("audio/") || ct.startsWith("video/") || ct.includes("mpegurl") || ct.includes("dash+xml")) {
+      return "media";
+    }
+    if (ct.startsWith("font/") || ct.includes("fontobject") || /^application\/(x-)?font-/i.test(ct)) return "font";
+    if (ct === "text/css") return "css";
+    if (ct.includes("javascript") || ct.includes("ecmascript")) return "js";
+    if (ct === "application/wasm") return "wasm";
+    if (ct === "text/html" || ct === "application/xhtml+xml") return "doc";
+    if (
+      ct.includes("json") ||
+      ct.includes("graphql") ||
+      ct === "application/x-www-form-urlencoded" ||
+      ct === "text/event-stream" ||
+      ct === "application/xml" ||
+      ct === "text/xml" ||
+      /\+xml$/i.test(ct)
+    ) {
+      return "fetch";
+    }
+  }
+
+  // 3. URL path extension fallback (accurate while pending, on 304, or missing MIME)
+  let pathname = "";
+  try {
+    pathname = new URL(url, "https://local.invalid").pathname.toLowerCase();
+  } catch {
+    pathname = String(url || "").split("?")[0].toLowerCase();
+  }
+
+  if (/(?:^|\/)manifest\.json$|\.webmanifest$/i.test(pathname)) return "manifest";
+  if (/\.(png|jpe?g|gif|webp|svg|ico|avif|bmp|heic|heif|apng)$/i.test(pathname)) return "img";
+  if (/\.(mp4|webm|mov|m4v|m3u8|mpd|mp3|wav|ogg|m4a|aac|flac|opus)$/i.test(pathname)) return "media";
+  if (/\.(woff2?|ttf|otf|eot)$/i.test(pathname)) return "font";
+  if (/\.css$/i.test(pathname)) return "css";
+  if (/\.(m?js|cjs|bundle)$/i.test(pathname)) return "js";
+  if (/\.wasm$/i.test(pathname)) return "wasm";
+  if (/\.html?$/i.test(pathname)) return "doc";
+
+  // 4. Method / request-header heuristics for API calls
+  if (meth === "CONNECT") return "other";
+  if (reqHeaders && typeof reqHeaders === "object") {
+    const accept = String(reqHeaders.accept || reqHeaders.Accept || "").toLowerCase();
+    const xrw = String(reqHeaders["x-requested-with"] || reqHeaders["X-Requested-With"] || "").toLowerCase();
+    const fetchDest = String(reqHeaders["sec-fetch-dest"] || reqHeaders["Sec-Fetch-Dest"] || "").toLowerCase();
+    if (fetchDest === "image") return "img";
+    if (fetchDest === "font") return "font";
+    if (fetchDest === "style") return "css";
+    if (fetchDest === "script") return "js";
+    if (fetchDest === "document" || fetchDest === "iframe") return "doc";
+    if (fetchDest === "audio" || fetchDest === "video") return "media";
+    if (xrw === "xmlhttprequest" || fetchDest === "empty" || accept.includes("application/json")) return "fetch";
+    if (accept.startsWith("image/")) return "img";
+    if (accept.startsWith("text/html")) return "doc";
+  }
+
+  if (["POST", "PUT", "PATCH", "DELETE"].includes(meth)) return "fetch";
+  if (/\/(api|v\d+|graphql|rpc|rest|auth|oauth|oauth2)\b/i.test(pathname)) return "fetch";
+  if (ct === "text/plain" && meth === "GET") return "fetch";
+
+  return "other";
+}
+
 function decodeBodyBuffer(buf, contentEncoding, contentType) {
-  if (!buf || buf.length === 0) return { text: "", isBinary: false };
+  if (!buf || buf.length === 0) {
+    return { text: "", isBinary: false, mediaMime: "", mediaBase64: null };
+  }
   let raw = buf;
   const enc = String(contentEncoding || "").toLowerCase().trim();
   try {
@@ -82,10 +256,32 @@ function decodeBodyBuffer(buf, contentEncoding, contentType) {
     raw = buf;
   }
 
+  const mediaMime = detectBinaryMediaMime(raw, contentType);
+  if (mediaMime === "image/svg+xml") {
+    const svgText = raw.toString("utf8");
+    return {
+      text: svgText,
+      isBinary: false,
+      mediaMime: "image/svg+xml",
+      mediaBase64: raw.length <= MAX_MEDIA_CAPTURE_BYTES ? raw.toString("base64") : null,
+    };
+  }
+
+  if (mediaMime && !isTextContentType(mediaMime)) {
+    return {
+      text: `[Binary ${mediaMime} · ${raw.length} bytes]`,
+      isBinary: true,
+      mediaMime,
+      mediaBase64: raw.length <= MAX_MEDIA_CAPTURE_BYTES ? raw.toString("base64") : null,
+    };
+  }
+
   if (!isTextContentType(contentType)) {
     return {
-      text: `[Binary ${contentType || "data"} · ${buf.length} bytes]`,
+      text: `[Binary ${contentType || "data"} · ${raw.length} bytes]`,
       isBinary: true,
+      mediaMime: "",
+      mediaBase64: null,
     };
   }
 
@@ -96,11 +292,13 @@ function decodeBodyBuffer(buf, contentEncoding, contentType) {
       return {
         text: `[Binary payload · ${raw.length} bytes]`,
         isBinary: true,
+        mediaMime: "",
+        mediaBase64: null,
       };
     }
   }
 
-  return { text: raw.toString("utf8"), isBinary: false };
+  return { text: raw.toString("utf8"), isBinary: false, mediaMime: "", mediaBase64: null };
 }
 
 function formatTimeStamp(ms) {
@@ -550,6 +748,21 @@ export class NetworkProxyServer {
     return this.mitmEnabled;
   }
 
+  _pruneMediaCache() {
+    let total = 0;
+    for (let i = this.entries.length - 1; i >= 0; i--) {
+      const e = this.entries[i];
+      const sz = (e._resMediaBase64?.length || 0) + (e._reqMediaBase64?.length || 0);
+      if (sz === 0) continue;
+      if (total + sz > MAX_TOTAL_MEDIA_CACHE_BYTES) {
+        e._resMediaBase64 = null;
+        e._reqMediaBase64 = null;
+      } else {
+        total += sz;
+      }
+    }
+  }
+
   _recordEntry(entry) {
     this.entries.push(entry);
     this.entryById.set(entry.id, entry);
@@ -584,11 +797,18 @@ export class NetworkProxyServer {
     };
   }
 
-  listEntries({ host, method, statusClass, grep, hideNoise = false, limit = 150 } = {}) {
+  listEntries({ host, method, statusClass, resourceType, grep, hideNoise = false, limit = 150 } = {}) {
     const maxItems = Math.max(1, Math.min(MAX_ENTRIES, Number(limit) || 150));
     const hostNeedle = host ? String(host).toLowerCase() : "";
     const methodNeedle = method ? String(method).toUpperCase() : "";
     const grepNeedle = grep ? String(grep).toLowerCase() : "";
+    const allowedTypes = resourceType
+      ? new Set(
+          (Array.isArray(resourceType) ? resourceType : String(resourceType).split(","))
+            .map((t) => String(t || "").trim().toLowerCase())
+            .filter((t) => t && t !== "all")
+        )
+      : null;
 
     let hiddenNoiseCount = 0;
     const matched = [];
@@ -599,6 +819,8 @@ export class NetworkProxyServer {
       }
       if (hostNeedle && !e.host.toLowerCase().includes(hostNeedle)) continue;
       if (methodNeedle && e.method.toUpperCase() !== methodNeedle) continue;
+      const rType = e.resourceType || classifyResourceType(e);
+      if (allowedTypes && allowedTypes.size > 0 && !allowedTypes.has(rType)) continue;
       if (statusClass && statusClass !== "ALL") {
         if (statusClass === "2xx" && !(e.status >= 200 && e.status < 300)) continue;
         if (statusClass === "3xx" && !(e.status >= 300 && e.status < 400)) continue;
@@ -607,7 +829,7 @@ export class NetworkProxyServer {
         if (statusClass === "ERR" && !(e.state === "error" || e.status >= 400)) continue;
       }
       if (grepNeedle) {
-        const hay = `${e.method} ${e.url} ${e.host} ${e.status} ${e.contentType || ""} ${e.error || ""}`.toLowerCase();
+        const hay = `${e.method} ${e.url} ${e.host} ${e.status} ${e.contentType || ""} ${rType} ${e.error || ""}`.toLowerCase();
         if (!hay.includes(grepNeedle)) continue;
       }
       matched.push({
@@ -625,6 +847,9 @@ export class NetworkProxyServer {
         reqSize: e.reqSize,
         resSize: e.resSize,
         contentType: e.contentType,
+        resourceType: rType,
+        hasMediaPreview: Boolean(e._resMediaBase64),
+        resMediaMime: e.resMediaMime || "",
         state: e.state,
         error: e.error,
         sslError: Boolean(e.sslError),
@@ -641,14 +866,27 @@ export class NetworkProxyServer {
     };
   }
 
-  getEntryDetail(id) {
+  getEntryDetail(id, { includeMedia = false } = {}) {
     const e = this.entryById.get(Number(id));
     if (!e) return null;
+    const { _resMediaBase64, _reqMediaBase64, ...pub } = e;
+    const resMediaMime = e.resMediaMime || "";
+    const reqMediaMime = e.reqMediaMime || "";
     return {
-      ...e,
+      ...pub,
+      resourceType: e.resourceType || classifyResourceType(e),
+      hasMediaPreview: Boolean(_resMediaBase64),
+      resMediaMime,
+      reqMediaMime,
+      ...(includeMedia && _resMediaBase64 && resMediaMime
+        ? { resBodyDataUrl: `data:${resMediaMime};base64,${_resMediaBase64}` }
+        : {}),
+      ...(includeMedia && _reqMediaBase64 && reqMediaMime
+        ? { reqBodyDataUrl: `data:${reqMediaMime};base64,${_reqMediaBase64}` }
+        : {}),
       source: e.source || "proxy",
       suggestedFocus: suggestFocusPattern(e.host),
-      curl: buildCurlCommand(e),
+      curl: buildCurlCommand(pub),
     };
   }
 
@@ -799,12 +1037,22 @@ export class NetworkProxyServer {
           reqSize: 0,
           resSize: 0,
           contentType: "",
+          resourceType: classifyResourceType({
+            method: clientReq.method || "GET",
+            url: fullUrl,
+            protocol,
+            reqHeaders: clientReq.headers,
+          }),
           reqBody: "",
           reqBinary: false,
           reqBodyTruncated: false,
+          reqMediaMime: "",
+          _reqMediaBase64: null,
           resBody: "",
           resBinary: false,
           resBodyTruncated: false,
+          resMediaMime: "",
+          _resMediaBase64: null,
           state: "pending",
           error: null,
           sslError: false,
@@ -818,6 +1066,7 @@ export class NetworkProxyServer {
           statusText: "",
           resHeaders: {},
           contentType: "",
+          resourceType: "other",
           state: "pending",
           error: null,
         };
@@ -831,11 +1080,13 @@ export class NetworkProxyServer {
 
     const reqChunks = [];
     let reqCapturedBytes = 0;
+    const reqCt = String(clientReq.headers["content-type"] || "").split(";")[0].trim().toLowerCase();
+    const reqMaxCap = isPreviewableMediaMime(reqCt) ? MAX_MEDIA_CAPTURE_BYTES : MAX_REQ_CAPTURE_BYTES;
 
     clientReq.on("data", (chunk) => {
       entry.reqSize += chunk.length;
-      if (reqCapturedBytes < MAX_REQ_CAPTURE_BYTES) {
-        const slice = chunk.subarray(0, MAX_REQ_CAPTURE_BYTES - reqCapturedBytes);
+      if (reqCapturedBytes < reqMaxCap) {
+        const slice = chunk.subarray(0, reqMaxCap - reqCapturedBytes);
         reqChunks.push(slice);
         reqCapturedBytes += slice.length;
         if (slice.length < chunk.length) entry.reqBodyTruncated = true;
@@ -853,6 +1104,11 @@ export class NetworkProxyServer {
         );
         entry.reqBody = decoded.text;
         entry.reqBinary = decoded.isBinary;
+        if (decoded.mediaMime && decoded.mediaBase64 && !entry.reqBodyTruncated) {
+          entry.reqMediaMime = decoded.mediaMime;
+          entry._reqMediaBase64 = decoded.mediaBase64;
+          this._pruneMediaCache();
+        }
       }
     });
 
@@ -871,6 +1127,13 @@ export class NetworkProxyServer {
       entry.statusText = upstreamRes.statusMessage || "";
       entry.resHeaders = { ...upstreamRes.headers };
       entry.contentType = String(upstreamRes.headers["content-type"] || "").split(";")[0].trim();
+      entry.resourceType = classifyResourceType({
+        method: clientReq.method || "GET",
+        url: fullUrl,
+        contentType: entry.contentType,
+        protocol,
+        reqHeaders: clientReq.headers,
+      });
 
       if (!clientRes.headersSent) {
         clientRes.writeHead(upstreamRes.statusCode || 502, upstreamRes.statusMessage, upstreamRes.headers);
@@ -878,11 +1141,18 @@ export class NetworkProxyServer {
 
       const resChunks = [];
       let resCapturedBytes = 0;
+      const mayBeMedia =
+        isPreviewableMediaMime(entry.contentType) ||
+        entry.resourceType === "img" ||
+        entry.resourceType === "media" ||
+        !entry.contentType ||
+        entry.contentType.toLowerCase() === "application/octet-stream";
+      const resMaxCap = mayBeMedia ? MAX_MEDIA_CAPTURE_BYTES : MAX_RES_CAPTURE_BYTES;
 
       upstreamRes.on("data", (chunk) => {
         entry.resSize += chunk.length;
-        if (resCapturedBytes < MAX_RES_CAPTURE_BYTES) {
-          const slice = chunk.subarray(0, MAX_RES_CAPTURE_BYTES - resCapturedBytes);
+        if (resCapturedBytes < resMaxCap) {
+          const slice = chunk.subarray(0, resMaxCap - resCapturedBytes);
           resChunks.push(slice);
           resCapturedBytes += slice.length;
           if (slice.length < chunk.length) entry.resBodyTruncated = true;
@@ -902,6 +1172,23 @@ export class NetworkProxyServer {
           );
           entry.resBody = decoded.text;
           entry.resBinary = decoded.isBinary;
+          if (decoded.mediaMime) {
+            entry.resMediaMime = decoded.mediaMime;
+            if (!entry.contentType || entry.contentType.toLowerCase() === "application/octet-stream") {
+              entry.contentType = decoded.mediaMime;
+            }
+            entry.resourceType = classifyResourceType({
+              method: clientReq.method || "GET",
+              url: fullUrl,
+              contentType: decoded.mediaMime,
+              protocol,
+              reqHeaders: clientReq.headers,
+            });
+            if (decoded.mediaBase64 && !entry.resBodyTruncated) {
+              entry._resMediaBase64 = decoded.mediaBase64;
+              this._pruneMediaCache();
+            }
+          }
         }
       });
 
@@ -963,6 +1250,7 @@ export class NetworkProxyServer {
       reqSize: 0,
       resSize: 0,
       contentType: "websocket",
+      resourceType: "ws",
       reqBody: "",
       resBody: "[WebSocket live stream]",
       state: "tunnel",
@@ -1048,6 +1336,7 @@ export class NetworkProxyServer {
         reqSize: 0,
         resSize: 0,
         contentType: "",
+        resourceType: "other",
         reqBody: "",
         resBody: "",
         state: "error",
@@ -1081,6 +1370,7 @@ export class NetworkProxyServer {
           reqSize: 0,
           resSize: 0,
           contentType: "tunnel",
+          resourceType: "other",
           reqBody: "",
           resBody: "[HTTPS Passthrough Tunnel — traffic not decrypted]",
           state: "tunnel",
@@ -1175,6 +1465,7 @@ export class NetworkProxyServer {
             reqSize: 0,
             resSize: 0,
             contentType: "",
+            resourceType: "other",
             reqBody: "",
             resBody: `TLS handshake rejected by client (${msg}).\n\nPossible causes:\n1. Antigravity Proxy CA is not yet installed/trusted on this device.\n2. The app enforces SSL Pinning for ${host} — click "Bypass Host" to switch ${host} to Passthrough mode.`,
             state: "error",
