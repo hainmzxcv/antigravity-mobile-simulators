@@ -8,9 +8,12 @@ import {
   NET_SORT_OPTIONS,
   NET_STATUS_OPTIONS,
   RESOURCE_TYPE_SHORT,
+  buildNetworkEntryAttachPayload,
   classifyEntryResourceType,
   computeNetworkListFingerprint,
   filterAndSortNetworkEntries,
+  formatNetworkHeadersText,
+  getHeaderCaseInsensitive,
   renderNetworkBodyContent,
 } from "./network_inspect.js";
 
@@ -3059,9 +3062,18 @@ function buildComponentMarkdown(item, ordinal) {
 }
 
 async function copyTextToClipboard(text) {
+  const str = typeof text === "string" ? text : String(text ?? "");
+  // 1. Host-side native clipboard via MCP server (pbcopy on macOS).
+  //    Immune to Antigravity's sandboxed MCP App iframe Permissions-Policy restrictions.
+  try {
+    const res = await callServer("app_network", { action: "copy_clipboard", text: str });
+    if (res?.ok) return true;
+  } catch {
+    // Fall through to browser clipboard APIs (e.g. standalone browser / test preview)
+  }
   try {
     if (navigator.clipboard && navigator.clipboard.writeText) {
-      await navigator.clipboard.writeText(text);
+      await navigator.clipboard.writeText(str);
       return true;
     }
   } catch {
@@ -3069,14 +3081,18 @@ async function copyTextToClipboard(text) {
   }
   try {
     const ta = document.createElement("textarea");
-    ta.value = text;
+    ta.value = str;
+    ta.setAttribute("readonly", "");
     ta.style.position = "fixed";
+    ta.style.left = "-9999px";
+    ta.style.top = "0";
     ta.style.opacity = "0";
     document.body.appendChild(ta);
+    ta.focus();
     ta.select();
     const ok = document.execCommand("copy");
     document.body.removeChild(ta);
-    return ok;
+    return Boolean(ok);
   } catch {
     return false;
   }
@@ -4875,10 +4891,10 @@ function renderIosLogList({ stickBottom = true } = {}) {
     appendLogHighlighted(msg, e.msg, query);
 
     row.append(head, msg);
-    row.addEventListener("click", () => {
+    row.addEventListener("click", async () => {
       if (window.getSelection?.().toString()) return;
-      copyTextToClipboard(e.raw);
-      showToast("Copied log line", 1400);
+      const ok = await copyTextToClipboard(e.raw);
+      showToast(ok ? "Copied log line" : "Failed to copy log line", ok ? 1400 : 2400);
     });
     frag.appendChild(row);
   }
@@ -5009,11 +5025,11 @@ els.btnLogWrap.addEventListener("click", () => {
   els.btnLogWrap.classList.toggle("active", iosLogState.wrap);
   els.logOutput.classList.toggle("wrap", iosLogState.wrap);
 });
-els.btnLogCopy.addEventListener("click", () => {
+els.btnLogCopy.addEventListener("click", async () => {
   const txt = iosLogState.visibleEntries.map((e) => e.raw).join("\n");
   if (!txt) return;
-  copyTextToClipboard(txt);
-  showToast(`Copied ${iosLogState.visibleEntries.length} log entries`);
+  const ok = await copyTextToClipboard(txt);
+  showToast(ok ? `Copied ${iosLogState.visibleEntries.length} log entries` : "Failed to copy logs", ok ? 1800 : 2600);
 });
 els.btnLogClear.addEventListener("click", () => {
   iosLogState.clearedStartTime = formatLocalLogTimestamp(new Date());
@@ -5026,23 +5042,33 @@ els.btnLogAttach.addEventListener("click", async () => {
   const txt = iosLogState.visibleEntries.map((e) => e.raw).join("\n").trim();
   if (!txt) return;
   const canCtx = Boolean(state.capabilities?.updateModelContext);
-  if (!canCtx) {
-    copyTextToClipboard(txt.slice(-8000));
-    showToast("Copied logs — open iOS Simulator in chat side pane to attach directly", 2600);
-    return;
-  }
   const appInfo = iosLogState.logApps.find((a) => a.bundleId === iosLogState.selectedApp);
   const scope = appInfo ? ` · ${appInfo.name}` : "";
-  await app.updateModelContext({
-    content: [
-      {
-        type: "text",
-        text: `iOS Simulator Logs (${state.activeDevice?.name || "Simulator"}${scope}, ${iosLogState.visibleEntries.length} entries):\n\`\`\`\n${txt.slice(-8000)}\n\`\`\``,
-        _meta: { "com.google.antigravity/ui": { label: "iOS Simulator Logs" } },
-      },
-    ],
-  });
-  showToast(`Attached ${iosLogState.visibleEntries.length} log entries to chat`);
+  const fullText = `iOS Simulator Logs (${state.activeDevice?.name || "Simulator"}${scope}, ${iosLogState.visibleEntries.length} entries):\n\`\`\`\n${txt.slice(-16000)}\n\`\`\``;
+  if (!canCtx) {
+    const ok = await copyTextToClipboard(fullText);
+    showToast(
+      ok
+        ? "Copied logs — open iOS Simulator in chat side pane to attach directly"
+        : "Chat attachment unavailable in this view",
+      2600
+    );
+    return;
+  }
+  try {
+    await app.updateModelContext({
+      content: [
+        {
+          type: "text",
+          text: fullText,
+          _meta: { "com.google.antigravity/ui": { label: "iOS Simulator Logs" } },
+        },
+      ],
+    });
+    showToast(`Attached ${iosLogState.visibleEntries.length} log entries to chat`);
+  } catch (e) {
+    showToast(`Attach failed: ${e?.message || e}`, 3000);
+  }
 });
 
 // =============================================================================
@@ -5083,6 +5109,7 @@ const iosNetState = {
   bodyViewState: { jsonMode: "pretty", mediaBg: "checker", mediaZoom: "fit", svgMode: "preview" },
   _lastRenderKey: "",
   _detailReqSeq: 0,
+  _detailPromise: null,
   pollTimer: null,
   polling: false,
 };
@@ -5576,6 +5603,25 @@ function renderIosHeadersTable(title, headersObj) {
 function renderIosNetworkDetail() {
   const entry = iosNetState.selectedDetail;
   if (!entry) {
+    if (iosNetState.selectedId != null && iosNetState._detailPromise) {
+      const summary = iosNetState.entries.find((x) => x.id === iosNetState.selectedId);
+      if (summary) {
+        els.netDetail.classList.remove("hidden");
+        els.netSplit.classList.add("has-detail");
+        els.netDetailMethod.className = `net-method m-${summary.method}`;
+        els.netDetailMethod.textContent = summary.method === "CONNECT" ? "TUN" : summary.method;
+        els.netDetailStatus.className = `net-status ${netStatusBadgeClass(summary)}`;
+        els.netDetailStatus.textContent = netStatusBadgeLabel(summary);
+        els.netDetailUrl.textContent = summary.url;
+        els.netDetailUrl.title = summary.url;
+        els.netDetailMeta.textContent = `${formatDurationShort(summary.durationMs)} · ${formatBytesShort(summary.resSize)}`;
+        els.btnNetDetailFocus.classList.add("hidden");
+        els.btnNetDetailCurl.classList.add("hidden");
+        els.btnNetDetailBypass.classList.add("hidden");
+        els.netDetailBody.innerHTML = `<pre class="net-code net-empty-body">Loading request details…</pre>`;
+        return;
+      }
+    }
     els.netDetail.classList.add("hidden");
     els.netSplit.classList.remove("has-detail");
     return;
@@ -5629,10 +5675,10 @@ function renderIosNetworkDetail() {
     els.netDetailBody.appendChild(card);
   }
 
-  const copyBodyText = (txt, toastMsg = "Copied") => {
+  const copyBodyText = async (txt, toastMsg = "Copied") => {
     if (!txt) return;
-    copyTextToClipboard(txt);
-    showToast(toastMsg);
+    const ok = await copyTextToClipboard(txt);
+    showToast(ok ? toastMsg : "Copy failed — clipboard unavailable", ok ? 1800 : 2800);
   };
 
   if (iosNetState.detailTab === "response") {
@@ -5662,7 +5708,7 @@ function renderIosNetworkDetail() {
     renderNetworkBodyContent({
       container: els.netDetailBody,
       bodyText: entry.reqBody || "",
-      contentType: entry.reqHeaders?.["content-type"] || entry.reqHeaders?.["Content-Type"] || "",
+      contentType: getHeaderCaseInsensitive(entry.reqHeaders, "content-type"),
       truncated: Boolean(entry.reqBodyTruncated),
       dataUrl: entry.reqBodyDataUrl || "",
       mediaMime: entry.reqMediaMime || "",
@@ -5676,6 +5722,37 @@ function renderIosNetworkDetail() {
     });
   } else {
     const rType = classifyEntryResourceType(entry);
+    const reqHdrCount = Object.keys(entry.reqHeaders || {}).length;
+    const resHdrCount = Object.keys(entry.resHeaders || {}).length;
+    const bar = document.createElement("div");
+    bar.className = "net-body-bar";
+    const left = document.createElement("div");
+    left.className = "net-body-bar-left";
+    const meta = document.createElement("span");
+    meta.className = "net-body-meta";
+    meta.textContent = `Headers · ${reqHdrCount} req · ${resHdrCount} res`;
+    left.appendChild(meta);
+    const right = document.createElement("div");
+    right.className = "net-body-bar-right";
+    const copyHdrBtn = document.createElement("button");
+    copyHdrBtn.type = "button";
+    copyHdrBtn.className = "net-body-btn";
+    copyHdrBtn.textContent = "Copy";
+    copyHdrBtn.dataset.tip = "Copy General, Request & Response headers";
+    copyHdrBtn.addEventListener("click", () =>
+      copyBodyText(
+        formatNetworkHeadersText(entry, {
+          statusLabel: entry.status ? `${entry.status} ${entry.statusText || ""}`.trim() : entry.state,
+          durationText: formatDurationShort(entry.durationMs),
+          sizeText: formatBytesShort(entry.resSize),
+        }),
+        "Copied headers"
+      )
+    );
+    right.appendChild(copyHdrBtn);
+    bar.append(left, right);
+    els.netDetailBody.appendChild(bar);
+
     els.netDetailBody.appendChild(
       renderIosHeadersTable("General", {
         URL: entry.url,
@@ -5692,23 +5769,70 @@ function renderIosNetworkDetail() {
   }
 }
 
-async function selectIosNetworkEntry(id) {
+async function selectIosNetworkEntry(id, { preserveDetail = false } = {}) {
   const reqSeq = ++iosNetState._detailReqSeq;
+  const switching = iosNetState.selectedId !== id || iosNetState.selectedDetail?.id !== id;
   iosNetState.selectedId = id;
-  renderIosNetworkList();
-  try {
-    const res = await callServer("app_network", {
-      udid: state.activeDevice?.udid,
-      action: "detail",
-      id,
-    });
-    if (reqSeq !== iosNetState._detailReqSeq) return;
-    iosNetState.selectedDetail = res?.entry || null;
-    renderIosNetworkDetail();
-  } catch (e) {
-    if (reqSeq !== iosNetState._detailReqSeq) return;
-    showToast(e.message, 2600);
+  if (switching || !preserveDetail) {
+    iosNetState.selectedDetail = null;
   }
+  renderIosNetworkList();
+
+  const fetchPromise = (async () => {
+    try {
+      const res = await callServer("app_network", {
+        udid: state.activeDevice?.udid,
+        action: "detail",
+        source: iosNetState.source,
+        id,
+      });
+      if (reqSeq !== iosNetState._detailReqSeq) return null;
+      iosNetState.selectedDetail = res?.entry || null;
+      return iosNetState.selectedDetail;
+    } catch (e) {
+      if (reqSeq !== iosNetState._detailReqSeq) return null;
+      iosNetState.selectedDetail = null;
+      showToast(e.message, 2600);
+      return null;
+    } finally {
+      if (reqSeq === iosNetState._detailReqSeq) {
+        iosNetState._detailPromise = null;
+        renderIosNetworkDetail();
+      }
+    }
+  })();
+
+  iosNetState._detailPromise = fetchPromise;
+  if (switching || !preserveDetail) {
+    renderIosNetworkDetail();
+  }
+  return await fetchPromise;
+}
+
+async function getActiveIosNetworkDetail() {
+  if (iosNetState.selectedId == null) return null;
+  if (iosNetState._detailPromise) {
+    await iosNetState._detailPromise;
+  }
+  if (iosNetState.selectedId == null) return null;
+  if (!iosNetState.selectedDetail || iosNetState.selectedDetail.id !== iosNetState.selectedId) {
+    await selectIosNetworkEntry(iosNetState.selectedId, { preserveDetail: true });
+  }
+  if (!iosNetState.selectedDetail || iosNetState.selectedDetail.id !== iosNetState.selectedId) return null;
+  const summary = iosNetState.entries.find((x) => x.id === iosNetState.selectedId);
+  const d = iosNetState.selectedDetail;
+  const needsFresh =
+    summary &&
+    ((d.state === "pending" && summary.state !== "pending") ||
+      (summary.hasResBody && !d.resBody && !d.resBodyDataUrl) ||
+      (summary.hasReqBody && !d.reqBody && !d.reqBodyDataUrl) ||
+      (summary.hasMediaPreview && !d.resBodyDataUrl));
+  if (needsFresh) {
+    await selectIosNetworkEntry(iosNetState.selectedId, { preserveDetail: true });
+  }
+  return iosNetState.selectedDetail && iosNetState.selectedDetail.id === iosNetState.selectedId
+    ? iosNetState.selectedDetail
+    : null;
 }
 
 async function pullIosNetworkList({ silent = false } = {}) {
@@ -5718,16 +5842,28 @@ async function pullIosNetworkList({ silent = false } = {}) {
     const res = await callServer("app_network", {
       udid: state.activeDevice?.udid,
       action: "list",
+      source: iosNetState.source,
       hideNoise: false,
       limit: 500,
     });
     applyIosNetworkStatus(res);
     iosNetState.entries = res?.entries || [];
     renderIosNetworkList();
-    if (iosNetState.selectedId && iosNetState.selectedDetail?.state === "pending") {
+    if (
+      iosNetState.selectedId != null &&
+      !iosNetState._detailPromise &&
+      iosNetState.selectedDetail?.id === iosNetState.selectedId
+    ) {
       const updated = iosNetState.entries.find((x) => x.id === iosNetState.selectedId);
-      if (updated && updated.state !== "pending") {
-        selectIosNetworkEntry(iosNetState.selectedId);
+      const d = iosNetState.selectedDetail;
+      if (
+        updated &&
+        ((d.state === "pending" && updated.state !== "pending") ||
+          (updated.hasResBody && !d.resBody && !d.resBodyDataUrl) ||
+          (updated.hasReqBody && !d.reqBody && !d.reqBodyDataUrl) ||
+          (updated.hasMediaPreview && !d.resBodyDataUrl))
+      ) {
+        selectIosNetworkEntry(iosNetState.selectedId, { preserveDetail: true });
       }
     }
   } catch (e) {
@@ -5745,6 +5881,8 @@ async function switchIosNetworkSource(nextSource) {
       action: "set_source",
       source: src,
     });
+    ++iosNetState._detailReqSeq;
+    iosNetState._detailPromise = null;
     iosNetState.selectedId = null;
     iosNetState.selectedDetail = null;
     applyIosNetworkStatus(res);
@@ -5931,39 +6069,67 @@ async function attachIosNetworkToChat(entry = null) {
   const canCtx = Boolean(state.capabilities?.updateModelContext);
   const devName = state.activeDevice?.name || "iOS Simulator";
   if (entry) {
-    const reqSnippet = entry.reqBody
-      ? prettyFormatNetBody(entry.reqBody, entry.reqHeaders?.["content-type"]).slice(0, 3000)
-      : "";
-    const resSnippet = entry.resBody ? prettyFormatNetBody(entry.resBody, entry.contentType).slice(0, 5000) : "";
-    const text = [
-      `iOS Simulator Network Request (${devName}):`,
-      `${entry.method} ${entry.url}`,
-      `Status: ${entry.status || entry.state} (${formatDurationShort(entry.durationMs)}, ${formatBytesShort(entry.resSize)})`,
-      entry.error ? `Error: ${entry.error}` : null,
-      `\nRequest Headers:\n\`\`\`json\n${JSON.stringify(entry.reqHeaders || {}, null, 2).slice(0, 1800)}\n\`\`\``,
-      reqSnippet ? `\nRequest Body:\n\`\`\`\n${reqSnippet}\n\`\`\`` : null,
-      `\nResponse Headers:\n\`\`\`json\n${JSON.stringify(entry.resHeaders || {}, null, 2).slice(0, 1800)}\n\`\`\``,
-      resSnippet ? `\nResponse Body:\n\`\`\`\n${resSnippet}\n\`\`\`` : null,
-    ]
-      .filter(Boolean)
-      .join("\n");
+    const payload = buildNetworkEntryAttachPayload(entry, {
+      platformLabel: "iOS Simulator",
+      deviceName: devName,
+      statusLabel: netStatusBadgeLabel(entry),
+      durationText: formatDurationShort(entry.durationMs),
+      sizeText: formatBytesShort(entry.resSize),
+    });
     if (!canCtx) {
-      copyTextToClipboard(text);
-      showToast("Copied request — open iOS Simulator in chat side pane to attach directly", 2600);
+      const ok = await copyTextToClipboard(payload.text);
+      showToast(
+        ok
+          ? "Copied request — open iOS Simulator in chat side pane to attach directly"
+          : "Chat attachment unavailable in this view",
+        2800
+      );
       return;
     }
-    await app.updateModelContext({
-      content: [
-        {
-          type: "text",
-          text,
-          _meta: {
-            "com.google.antigravity/ui": { label: `${entry.method} ${entry.host}${entry.path.slice(0, 24)}` },
-          },
-        },
-      ],
-    });
-    showToast("Attached request & response to chat");
+    try {
+      const content = [];
+      let imageResource = null;
+      if (
+        entry.resBodyDataUrl &&
+        (entry.resMediaMime === "image/png" || entry.resMediaMime === "image/jpeg")
+      ) {
+        try {
+          const saved = await callServer("app_save_component_snapshot", {
+            base64: entry.resBodyDataUrl,
+            mimeType: entry.resMediaMime,
+            label: payload.label,
+          });
+          if (saved?.uri) imageResource = saved;
+        } catch {
+          // Attach text metadata even if image snapshot exceeds limit
+        }
+      }
+      const uiMeta = {
+        label: payload.label,
+        description: payload.description,
+        ...(imageResource ? { group: { label: payload.label } } : {}),
+      };
+      content.push({
+        type: "text",
+        text: payload.text,
+        _meta: { "com.google.antigravity/ui": uiMeta },
+      });
+      if (imageResource?.uri) {
+        const ext = imageResource.mimeType === "image/jpeg" ? "jpg" : "png";
+        content.push({
+          type: "resource_link",
+          uri: imageResource.uri,
+          name: `response-image-${entry.id}.${ext}`,
+          title: `Image: ${payload.label}`,
+          mimeType: imageResource.mimeType,
+          _meta: { "com.google.antigravity/ui": { label: `Image: ${payload.label}`, group: { label: payload.label } } },
+        });
+      }
+      await app.updateModelContext({ content });
+      showToast(imageResource ? "Attached request, response & image to chat" : "Attached request & response to chat");
+    } catch (e) {
+      showToast(`Attach failed: ${e?.message || e}`, 3000);
+    }
     return;
   }
 
@@ -5973,28 +6139,42 @@ async function attachIosNetworkToChat(entry = null) {
     return;
   }
   const lines = targetList
-    .slice(-60)
+    .slice(-80)
     .map(
       (e) =>
         `[${e.time}] ${e.method} ${netStatusBadgeLabel(e)} ${e.url} (${formatDurationShort(e.durationMs)}, ${formatBytesShort(e.resSize)})${e.error ? ` — ${e.error}` : ""}`
     )
     .join("\n");
-  const text = `iOS Simulator Network Traffic (${devName}, ${targetList.length} requests):\n\`\`\`\n${lines.slice(-8000)}\n\`\`\``;
+  const text = `iOS Simulator Network Traffic (${devName}, ${targetList.length} requests):\n\`\`\`\n${lines.slice(-16000)}\n\`\`\``;
   if (!canCtx) {
-    copyTextToClipboard(text);
-    showToast("Copied traffic summary — open iOS Simulator in chat side pane to attach directly", 2600);
+    const ok = await copyTextToClipboard(text);
+    showToast(
+      ok
+        ? "Copied traffic summary — open iOS Simulator in chat side pane to attach directly"
+        : "Chat attachment unavailable in this view",
+      2800
+    );
     return;
   }
-  await app.updateModelContext({
-    content: [
-      {
-        type: "text",
-        text,
-        _meta: { "com.google.antigravity/ui": { label: "iOS Network Traffic" } },
-      },
-    ],
-  });
-  showToast(`Attached ${iosNetState.entries.length} requests to chat`);
+  try {
+    await app.updateModelContext({
+      content: [
+        {
+          type: "text",
+          text,
+          _meta: {
+            "com.google.antigravity/ui": {
+              label: `iOS Network (${targetList.length})`,
+              description: `${targetList.length} captured requests on ${devName}`,
+            },
+          },
+        },
+      ],
+    });
+    showToast(`Attached ${targetList.length} requests to chat`);
+  } catch (e) {
+    showToast(`Attach failed: ${e?.message || e}`, 3000);
+  }
 }
 
 function setNetworkDrawerOpen(open) {
@@ -6053,7 +6233,13 @@ els.btnNetCa.addEventListener("click", () => {
 });
 els.btnNetInstallCa.addEventListener("click", triggerInstallIosCa);
 els.btnNetClear.addEventListener("click", async () => {
-  await callServer("app_network", { udid: state.activeDevice?.udid, action: "clear" }).catch(() => {});
+  await callServer("app_network", {
+    udid: state.activeDevice?.udid,
+    action: "clear",
+    source: iosNetState.source,
+  }).catch(() => {});
+  ++iosNetState._detailReqSeq;
+  iosNetState._detailPromise = null;
   iosNetState.entries = [];
   iosNetState.visibleEntries = [];
   iosNetState.selectedId = null;
@@ -6063,7 +6249,10 @@ els.btnNetClear.addEventListener("click", async () => {
   renderIosNetworkDetail();
   showToast("Cleared network capture");
 });
-els.btnNetAttach.addEventListener("click", () => attachIosNetworkToChat(iosNetState.selectedDetail || null));
+els.btnNetAttach.addEventListener("click", async () => {
+  const entry = iosNetState.selectedId != null ? await getActiveIosNetworkDetail() : null;
+  await attachIosNetworkToChat(entry);
+});
 
 // Instant 0ms client-side filter & sort handlers (immune to live-poll races)
 els.netFilter.addEventListener("input", () => {
@@ -6134,21 +6323,32 @@ els.netDetail.querySelectorAll(".net-tab").forEach((tab) => {
   });
 });
 els.btnNetDetailClose.addEventListener("click", () => {
+  ++iosNetState._detailReqSeq;
+  iosNetState._detailPromise = null;
   iosNetState.selectedId = null;
   iosNetState.selectedDetail = null;
   renderIosNetworkList();
   renderIosNetworkDetail();
 });
-els.btnNetDetailCurl.addEventListener("click", () => {
-  if (!iosNetState.selectedDetail?.curl) return;
-  copyTextToClipboard(iosNetState.selectedDetail.curl);
-  showToast("Copied cURL command");
+els.btnNetDetailCurl.addEventListener("click", async () => {
+  const entry = await getActiveIosNetworkDetail();
+  if (!entry?.curl) {
+    showToast("No cURL command available for this request", 2000);
+    return;
+  }
+  const ok = await copyTextToClipboard(entry.curl);
+  showToast(ok ? "Copied cURL command" : "Failed to copy cURL command", ok ? 1800 : 2800);
 });
 els.btnNetDetailBypass.addEventListener("click", () => {
   if (iosNetState.selectedDetail?.host) bypassIosNetworkHost(iosNetState.selectedDetail.host);
 });
-els.btnNetDetailAttach.addEventListener("click", () => {
-  if (iosNetState.selectedDetail) attachIosNetworkToChat(iosNetState.selectedDetail);
+els.btnNetDetailAttach.addEventListener("click", async () => {
+  const entry = await getActiveIosNetworkDetail();
+  if (!entry) {
+    showToast("Select a request first", 1800);
+    return;
+  }
+  await attachIosNetworkToChat(entry);
 });
 
 els.reloadAppsBtn.addEventListener("click", () => refreshState(state.activeDevice?.udid));

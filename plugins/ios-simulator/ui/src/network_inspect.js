@@ -1088,3 +1088,132 @@ export function renderNetworkBodyContent({
   pre.textContent = bodyText + (truncated ? "\n\n… [truncated]" : "");
   container.appendChild(pre);
 }
+
+// ============================================================================
+// Header & Chat-Attachment Formatting Helpers (Zero Silent Truncation)
+// ============================================================================
+
+export function getHeaderCaseInsensitive(headersObj, name) {
+  if (!headersObj || typeof headersObj !== "object") return "";
+  const needle = String(name || "").toLowerCase();
+  for (const [k, v] of Object.entries(headersObj)) {
+    if (String(k).toLowerCase() === needle) {
+      return Array.isArray(v) ? v.join(", ") : String(v ?? "");
+    }
+  }
+  return "";
+}
+
+export function formatNetworkHeadersText(entry, { statusLabel = "", durationText = "", sizeText = "" } = {}) {
+  if (!entry) return "";
+  const rType = classifyEntryResourceType(entry);
+  const lines = [
+    "[General]",
+    `URL: ${entry.url || ""}`,
+    `Method: ${entry.method || ""}`,
+    `Status: ${statusLabel || (entry.status ? `${entry.status} ${entry.statusText || ""}`.trim() : entry.state || "")}`,
+    `Type: ${RESOURCE_TYPE_SHORT[rType] || rType} (${rType})`,
+    durationText ? `Duration: ${durationText}` : null,
+    sizeText ? `Size: ${sizeText}` : null,
+    `Content-Type: ${entry.contentType || "(none)"}`,
+    "",
+    "[Request Headers]",
+  ].filter((x) => x !== null);
+
+  const reqPairs = Object.entries(entry.reqHeaders || {});
+  if (reqPairs.length) {
+    for (const [k, v] of reqPairs) {
+      lines.push(`${k}: ${Array.isArray(v) ? v.join(", ") : String(v ?? "")}`);
+    }
+  } else {
+    lines.push("(none)");
+  }
+
+  lines.push("", "[Response Headers]");
+  const resPairs = Object.entries(entry.resHeaders || {});
+  if (resPairs.length) {
+    for (const [k, v] of resPairs) {
+      lines.push(`${k}: ${Array.isArray(v) ? v.join(", ") : String(v ?? "")}`);
+    }
+  } else {
+    lines.push("(none)");
+  }
+
+  return lines.join("\n");
+}
+
+function formatHeadersJsonForAttach(headersObj, maxChars = 6000) {
+  const full = JSON.stringify(headersObj || {}, null, 2);
+  if (full.length <= maxChars) return full;
+  return `${full.slice(0, maxChars)}\n… [truncated: showing ${maxChars} of ${full.length} chars]`;
+}
+
+function formatBodyForAttach(bodyText, contentType, maxChars) {
+  if (typeof bodyText !== "string" || !bodyText) return null;
+  const parsed = tryParseJsonBody(bodyText, contentType);
+  if (parsed.isJson) {
+    if (parsed.pretty.length <= maxChars) {
+      return { lang: "json", text: parsed.pretty };
+    }
+    const compact = JSON.stringify(parsed.value);
+    if (compact.length <= maxChars) {
+      return { lang: "json", text: compact };
+    }
+    return {
+      lang: "json",
+      text: `${parsed.pretty.slice(0, maxChars)}\n… [truncated: showing ${maxChars} of ${parsed.pretty.length} chars]`,
+    };
+  }
+  if (bodyText.length <= maxChars) {
+    return { lang: "", text: bodyText };
+  }
+  return {
+    lang: "",
+    text: `${bodyText.slice(0, maxChars)}\n… [truncated: showing ${maxChars} of ${bodyText.length} chars]`,
+  };
+}
+
+export function buildNetworkEntryAttachPayload(
+  entry,
+  {
+    platformLabel = "Mobile",
+    deviceName = "Device",
+    statusLabel = "",
+    durationText = "",
+    sizeText = "",
+    maxReqBodyChars = 16000,
+    maxResBodyChars = 48000,
+    maxHeadersChars = 6000,
+  } = {}
+) {
+  const method = entry?.method || "GET";
+  const host = entry?.host || "";
+  const reqPath = entry?.path || "";
+  const statusStr =
+    statusLabel || (entry?.status ? `${entry.status} ${entry.statusText || ""}`.trim() : entry?.state || "");
+  const reqCt = getHeaderCaseInsensitive(entry?.reqHeaders, "content-type");
+  const resCt = entry?.contentType || getHeaderCaseInsensitive(entry?.resHeaders, "content-type");
+
+  const reqFmt = formatBodyForAttach(entry?.reqBody || "", reqCt, maxReqBodyChars);
+  const resFmt = formatBodyForAttach(entry?.resBody || "", resCt, maxResBodyChars);
+
+  const reqTruncNote = entry?.reqBodyTruncated ? "\n[Note: request body exceeded proxy capture limit]" : "";
+  const resTruncNote = entry?.resBodyTruncated ? "\n[Note: response body exceeded proxy capture limit]" : "";
+
+  const parts = [
+    `${platformLabel} Network Request (${deviceName}):`,
+    `${method} ${entry?.url || ""}`,
+    `Status: ${statusStr} (${durationText}, ${sizeText})`,
+    entry?.error ? `Error: ${entry.error}` : null,
+    `\nRequest Headers:\n\`\`\`json\n${formatHeadersJsonForAttach(entry?.reqHeaders, maxHeadersChars)}\n\`\`\``,
+    reqFmt ? `\nRequest Body:\n\`\`\`${reqFmt.lang}\n${reqFmt.text}${reqTruncNote}\n\`\`\`` : null,
+    `\nResponse Headers:\n\`\`\`json\n${formatHeadersJsonForAttach(entry?.resHeaders, maxHeadersChars)}\n\`\`\``,
+    resFmt ? `\nResponse Body:\n\`\`\`${resFmt.lang}\n${resFmt.text}${resTruncNote}\n\`\`\`` : null,
+  ].filter(Boolean);
+
+  return {
+    label: `${method} ${host}${reqPath.slice(0, 28)}`,
+    description: `${method} ${entry?.url || ""} · ${statusStr} (${durationText}, ${sizeText})`,
+    text: parts.join("\n"),
+  };
+}

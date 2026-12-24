@@ -60,12 +60,52 @@ function parseUrlParts(rawUrl) {
 
 function normalizeHeadersObj(raw) {
   const out = {};
+  const seenLower = new Map();
   if (!raw || typeof raw !== "object") return out;
-  for (const [k, v] of Object.entries(raw)) {
-    if (v === undefined || v === null) continue;
-    out[String(k)] = Array.isArray(v) ? v.join(", ") : String(v);
+  for (const [rawKey, v] of Object.entries(raw)) {
+    const k = String(rawKey || "").trim();
+    if (!k || k.startsWith(":") || v === undefined || v === null) continue;
+    const lower = k.toLowerCase();
+    const prevKey = seenLower.get(lower);
+    if (prevKey && prevKey !== k) delete out[prevKey];
+    out[k] = Array.isArray(v) ? v.join(", ") : String(v);
+    seenLower.set(lower, k);
   }
   return out;
+}
+
+function mergeHeadersCI(base, extra) {
+  const out = normalizeHeadersObj(base);
+  if (!extra || typeof extra !== "object") return out;
+  const keyMap = new Map();
+  for (const k of Object.keys(out)) keyMap.set(k.toLowerCase(), k);
+  for (const [rawKey, v] of Object.entries(extra)) {
+    const k = String(rawKey || "").trim();
+    if (!k || k.startsWith(":") || v === undefined || v === null) continue;
+    const lower = k.toLowerCase();
+    const existing = keyMap.get(lower);
+    const valStr = Array.isArray(v) ? v.join(", ") : String(v);
+    if (existing) {
+      out[existing] = valStr;
+    } else {
+      out[k] = valStr;
+      keyMap.set(lower, k);
+    }
+  }
+  return out;
+}
+
+function getHeaderCI(headers, name) {
+  if (!headers || typeof headers !== "object") return "";
+  const needle = String(name || "").toLowerCase();
+  for (const [k, v] of Object.entries(headers)) {
+    if (k.toLowerCase() === needle) return Array.isArray(v) ? v.join(", ") : String(v ?? "");
+  }
+  return "";
+}
+
+function sleepMs(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function httpGetJson(urlStr, timeoutMs = 1200) {
@@ -295,6 +335,7 @@ const RUNTIME_FETCH_XHR_HOOK = `
   const safeStr = (v) => {
     if (v == null) return '';
     if (typeof v === 'string') return v.slice(0, 120000);
+    if (typeof URLSearchParams === 'function' && v instanceof URLSearchParams) return v.toString().slice(0, 120000);
     try { return JSON.stringify(v).slice(0, 120000); } catch { return String(v).slice(0, 4096); }
   };
 
@@ -392,6 +433,7 @@ export class CdpNetworkInspector {
     this.entries = [];
     this.entryById = new Map();
     this.entryByReqId = new Map(); // cdpRequestId -> entry
+    this.orphanExtraReqHeaders = new Map(); // cdpRequestId -> headers if ExtraInfo arrived before requestWillBeSent
     this.nextId = 1;
 
     this.reconnectTimer = null;
@@ -423,6 +465,7 @@ export class CdpNetworkInspector {
     this.entries = [];
     this.entryById.clear();
     this.entryByReqId.clear();
+    this.orphanExtraReqHeaders.clear();
   }
 
   _pruneMediaCache() {
@@ -512,6 +555,8 @@ export class CdpNetworkInspector {
         resSize: e.resSize,
         contentType: e.contentType,
         resourceType: rType,
+        hasReqBody: Boolean(e.reqBody || e._reqMediaBase64),
+        hasResBody: Boolean(e.resBody || e._resMediaBase64),
         hasMediaPreview: Boolean(e._resMediaBase64),
         resMediaMime: e.resMediaMime || "",
         state: e.state,
@@ -533,7 +578,17 @@ export class CdpNetworkInspector {
   getEntryDetail(id, { includeMedia = false } = {}) {
     const e = this.entryById.get(Number(id));
     if (!e) return null;
-    const { _cdpReqId, _startedAt, _cdpType, _resMediaBase64, _reqMediaBase64, ...pub } = e;
+    const {
+      _cdpReqId,
+      _startedAt,
+      _cdpType,
+      _resMediaBase64,
+      _reqMediaBase64,
+      _reqBodyPromise,
+      _resBodyPromise,
+      _resBodyFetched,
+      ...pub
+    } = e;
     const resMediaMime = e.resMediaMime || "";
     const reqMediaMime = e.reqMediaMime || "";
     return {
@@ -552,6 +607,33 @@ export class CdpNetworkInspector {
       suggestedFocus: suggestFocusPattern(e.host),
       curl: buildCurlCommand(pub),
     };
+  }
+
+  async getEntryDetailAsync(id, { includeMedia = false } = {}) {
+    const e = this.entryById.get(Number(id));
+    if (!e) return null;
+
+    const pending = [];
+    if (e._reqBodyPromise) pending.push(e._reqBodyPromise);
+    if (e._resBodyPromise) pending.push(e._resBodyPromise);
+    if (pending.length > 0) {
+      await Promise.race([Promise.allSettled(pending), sleepMs(1500)]);
+    }
+
+    // On-demand retry if response finished before body was fetched (e.g. late content-type)
+    if (
+      !e._resBodyFetched &&
+      !e.resBody &&
+      !e._resMediaBase64 &&
+      e._cdpReqId &&
+      e.state !== "pending" &&
+      this.ws?.readyState === WebSocket.OPEN
+    ) {
+      const retryP = this._fetchCdpResponseBody(e);
+      if (retryP) await Promise.race([retryP, sleepMs(1200)]);
+    }
+
+    return this.getEntryDetail(id, { includeMedia });
   }
 
   sendCdp(method, params = {}, timeoutMs = 4500) {
@@ -595,6 +677,8 @@ export class CdpNetworkInspector {
 
   async _openSocket(wsUrl) {
     this._clearReconnectTimer();
+    this.entryByReqId.clear();
+    this.orphanExtraReqHeaders.clear();
     this.connectionState = "connecting";
 
     await new Promise((resolve, reject) => {
@@ -781,15 +865,23 @@ export class CdpNetworkInspector {
 
     const parts = parseUrlParts(url);
     const now = Date.now();
-    const reqBody = typeof req.postData === "string" ? req.postData.slice(0, MAX_BODY_CHARS) : "";
-    const reqHeaders = normalizeHeadersObj(req.headers);
+    let rawPostData = "";
+    if (typeof req.postData === "string") {
+      rawPostData = req.postData;
+    } else if (Array.isArray(req.postDataEntries) && req.postDataEntries.length > 0) {
+      rawPostData = req.postDataEntries.map((p) => (typeof p?.bytes === "string" ? p.bytes : "")).join("");
+    }
+    const reqBody = rawPostData.slice(0, MAX_BODY_CHARS);
+    const orphanHdrs = params.requestId ? this.orphanExtraReqHeaders.get(params.requestId) : null;
+    if (orphanHdrs) this.orphanExtraReqHeaders.delete(params.requestId);
+    const reqHeaders = orphanHdrs ? mergeHeadersCI(req.headers, orphanHdrs) : normalizeHeadersObj(req.headers);
 
     // If redirect response exists, finalize previous entry
     if (params.redirectResponse && this.entryByReqId.has(params.requestId)) {
       const prev = this.entryByReqId.get(params.requestId);
       prev.status = params.redirectResponse.status || 302;
       prev.statusText = params.redirectResponse.statusText || "Redirect";
-      prev.resHeaders = { ...prev.resHeaders, ...normalizeHeadersObj(params.redirectResponse.headers) };
+      prev.resHeaders = mergeHeadersCI(prev.resHeaders, params.redirectResponse.headers);
       prev.durationMs = Math.max(1, now - prev._startedAt);
       prev.state = "done";
     }
@@ -800,6 +892,9 @@ export class CdpNetworkInspector {
       _cdpReqId: params.requestId,
       _cdpType: cdpType,
       _startedAt: now,
+      _reqBodyPromise: null,
+      _resBodyPromise: null,
+      _resBodyFetched: false,
       timestamp: now,
       time: formatTimeStamp(now),
       protocol: parts.protocol,
@@ -824,7 +919,7 @@ export class CdpNetworkInspector {
       }),
       reqBody,
       reqBinary: false,
-      reqBodyTruncated: typeof req.postData === "string" && req.postData.length > MAX_BODY_CHARS,
+      reqBodyTruncated: rawPostData.length > MAX_BODY_CHARS,
       reqMediaMime: "",
       _reqMediaBase64: null,
       resBody: "",
@@ -841,13 +936,36 @@ export class CdpNetworkInspector {
 
     if (params.requestId) {
       this.entryByReqId.set(params.requestId, entry);
+      if (!reqBody && req.hasPostData) {
+        entry._reqBodyPromise = this.sendCdp("Network.getRequestPostData", { requestId: params.requestId }, 2500)
+          .then((res) => {
+            const postData = typeof res?.postData === "string" ? res.postData : "";
+            if (!postData) return;
+            entry.reqBody = postData.length > MAX_BODY_CHARS ? postData.slice(0, MAX_BODY_CHARS) : postData;
+            entry.reqBodyTruncated = postData.length > MAX_BODY_CHARS;
+            entry.reqSize = Buffer.byteLength(postData, "utf8");
+          })
+          .catch(() => {})
+          .finally(() => {
+            entry._reqBodyPromise = null;
+          });
+      }
     }
   }
 
   _onRequestExtraInfo(params) {
+    if (!params.requestId || !params.headers) return;
     const entry = this.entryByReqId.get(params.requestId);
-    if (!entry || !params.headers) return;
-    entry.reqHeaders = { ...entry.reqHeaders, ...normalizeHeadersObj(params.headers) };
+    if (!entry) {
+      const prev = this.orphanExtraReqHeaders.get(params.requestId);
+      this.orphanExtraReqHeaders.set(params.requestId, prev ? mergeHeadersCI(prev, params.headers) : normalizeHeadersObj(params.headers));
+      if (this.orphanExtraReqHeaders.size > 120) {
+        const oldest = this.orphanExtraReqHeaders.keys().next().value;
+        if (oldest !== undefined) this.orphanExtraReqHeaders.delete(oldest);
+      }
+      return;
+    }
+    entry.reqHeaders = mergeHeadersCI(entry.reqHeaders, params.headers);
   }
 
   _onResponseReceived(params) {
@@ -856,8 +974,8 @@ export class CdpNetworkInspector {
     if (!entry) return;
     entry.status = Number(res.status) || 0;
     entry.statusText = String(res.statusText || "");
-    entry.resHeaders = { ...entry.resHeaders, ...normalizeHeadersObj(res.headers) };
-    entry.contentType = String(res.mimeType || entry.resHeaders["content-type"] || entry.resHeaders["Content-Type"] || "")
+    entry.resHeaders = mergeHeadersCI(entry.resHeaders, res.headers);
+    entry.contentType = String(res.mimeType || getHeaderCI(entry.resHeaders, "content-type") || "")
       .split(";")[0]
       .trim();
     if (params.type) entry._cdpType = String(params.type);
@@ -879,8 +997,125 @@ export class CdpNetworkInspector {
     if (!entry) return;
     if (params.statusCode && !entry.status) entry.status = Number(params.statusCode);
     if (params.headers) {
-      entry.resHeaders = { ...entry.resHeaders, ...normalizeHeadersObj(params.headers) };
+      entry.resHeaders = mergeHeadersCI(entry.resHeaders, params.headers);
+      if (!entry.contentType) {
+        const ct = getHeaderCI(entry.resHeaders, "content-type").split(";")[0].trim();
+        if (ct) {
+          entry.contentType = ct;
+          entry.resourceType = classifyResourceType({
+            method: entry.method,
+            url: entry.url,
+            contentType: entry.contentType,
+            protocol: entry.protocol,
+            cdpType: entry._cdpType,
+            reqHeaders: entry.reqHeaders,
+          });
+        }
+      }
     }
+  }
+
+  _fetchCdpResponseBody(entry) {
+    const reqId = entry?._cdpReqId;
+    if (!reqId) return null;
+    const isText = isTextMime(entry.contentType);
+    const isMedia =
+      isPreviewableMediaMime(entry.contentType) ||
+      entry.resourceType === "img" ||
+      entry.resourceType === "media" ||
+      entry.contentType.toLowerCase() === "application/octet-stream";
+    const withinMediaLimit = !entry.resSize || entry.resSize <= MAX_MEDIA_CAPTURE_BYTES;
+
+    if (!isText && !(isMedia && withinMediaLimit)) {
+      entry._resBodyFetched = true;
+      if (entry.contentType && !entry.resBody) {
+        entry.resBody = `[Binary ${entry.contentType} · ${entry.resSize} bytes]`;
+        entry.resBinary = true;
+      }
+      return null;
+    }
+
+    const p = this.sendCdp("Network.getResponseBody", { requestId: reqId }, 3500)
+      .then((res) => {
+        if (!res || typeof res.body !== "string") return;
+        if (res.base64Encoded) {
+          const buf = Buffer.from(res.body, "base64");
+          if (!entry.resSize) entry.resSize = buf.length;
+          const detected = detectBinaryMediaMime(buf, entry.contentType);
+          if (detected === "image/svg+xml") {
+            entry.resBody = buf.toString("utf8").slice(0, MAX_BODY_CHARS);
+            entry.resBinary = false;
+            entry.resMediaMime = "image/svg+xml";
+            if (buf.length <= MAX_MEDIA_CAPTURE_BYTES) {
+              entry._resMediaBase64 = res.body;
+              this._pruneMediaCache();
+            }
+            return;
+          }
+          if (detected && !isTextMime(detected)) {
+            entry.resBody = `[Binary ${detected} · ${buf.length} bytes]`;
+            entry.resBinary = true;
+            entry.resMediaMime = detected;
+            if (!entry.contentType || entry.contentType.toLowerCase() === "application/octet-stream") {
+              entry.contentType = detected;
+            }
+            entry.resourceType = classifyResourceType({
+              method: entry.method,
+              url: entry.url,
+              contentType: detected,
+              protocol: entry.protocol,
+              cdpType: entry._cdpType,
+              reqHeaders: entry.reqHeaders,
+            });
+            if (buf.length <= MAX_MEDIA_CAPTURE_BYTES) {
+              entry._resMediaBase64 = res.body;
+              this._pruneMediaCache();
+            }
+            return;
+          }
+          if (!isText) {
+            entry.resBody = `[Binary ${entry.contentType || "data"} · ${buf.length} bytes]`;
+            entry.resBinary = true;
+            return;
+          }
+          const text = buf.toString("utf8");
+          entry.resBody = text.length > MAX_BODY_CHARS ? text.slice(0, MAX_BODY_CHARS) : text;
+          entry.resBodyTruncated = text.length > MAX_BODY_CHARS;
+          return;
+        }
+
+        // Non-base64 text payload (could also be inline SVG)
+        const text = res.body;
+        if (text.length > MAX_BODY_CHARS) {
+          entry.resBody = text.slice(0, MAX_BODY_CHARS);
+          entry.resBodyTruncated = true;
+        } else {
+          entry.resBody = text;
+        }
+        if (!entry.resSize) {
+          entry.resSize = Buffer.byteLength(text, "utf8");
+        }
+        const ctLower = String(entry.contentType || "").toLowerCase();
+        if (ctLower === "image/svg+xml" || /^<svg[\s>]/i.test(text.trimStart())) {
+          const rawSvg = Buffer.from(text, "utf8");
+          entry.resMediaMime = "image/svg+xml";
+          entry.resourceType = "img";
+          if (rawSvg.length <= MAX_MEDIA_CAPTURE_BYTES) {
+            entry._resMediaBase64 = rawSvg.toString("base64");
+            this._pruneMediaCache();
+          }
+        }
+      })
+      .catch(() => {
+        // Body already evicted or unavailable (e.g. 204 / preflight / binary)
+      })
+      .finally(() => {
+        entry._resBodyFetched = true;
+        entry._resBodyPromise = null;
+      });
+
+    entry._resBodyPromise = p;
+    return p;
   }
 
   _onLoadingFinished(params) {
@@ -891,96 +1126,7 @@ export class CdpNetworkInspector {
       entry.resSize = params.encodedDataLength;
     }
     entry.state = entry.status >= 400 ? "error" : "done";
-
-    // Fetch response body via CDP for text AND previewable media (images/SVG/audio/video <= 2MB)
-    const reqId = params.requestId;
-    const isText = isTextMime(entry.contentType);
-    const isMedia =
-      isPreviewableMediaMime(entry.contentType) ||
-      entry.resourceType === "img" ||
-      entry.resourceType === "media" ||
-      entry.contentType.toLowerCase() === "application/octet-stream";
-    const withinMediaLimit = !entry.resSize || entry.resSize <= MAX_MEDIA_CAPTURE_BYTES;
-
-    if (reqId && (isText || (isMedia && withinMediaLimit))) {
-      this.sendCdp("Network.getResponseBody", { requestId: reqId }, 3500)
-        .then((res) => {
-          if (!res || typeof res.body !== "string") return;
-          if (res.base64Encoded) {
-            const buf = Buffer.from(res.body, "base64");
-            if (!entry.resSize) entry.resSize = buf.length;
-            const detected = detectBinaryMediaMime(buf, entry.contentType);
-            if (detected === "image/svg+xml") {
-              entry.resBody = buf.toString("utf8").slice(0, MAX_BODY_CHARS);
-              entry.resBinary = false;
-              entry.resMediaMime = "image/svg+xml";
-              if (buf.length <= MAX_MEDIA_CAPTURE_BYTES) {
-                entry._resMediaBase64 = res.body;
-                this._pruneMediaCache();
-              }
-              return;
-            }
-            if (detected && !isTextMime(detected)) {
-              entry.resBody = `[Binary ${detected} · ${buf.length} bytes]`;
-              entry.resBinary = true;
-              entry.resMediaMime = detected;
-              if (!entry.contentType || entry.contentType.toLowerCase() === "application/octet-stream") {
-                entry.contentType = detected;
-              }
-              entry.resourceType = classifyResourceType({
-                method: entry.method,
-                url: entry.url,
-                contentType: detected,
-                protocol: entry.protocol,
-                cdpType: entry._cdpType,
-                reqHeaders: entry.reqHeaders,
-              });
-              if (buf.length <= MAX_MEDIA_CAPTURE_BYTES) {
-                entry._resMediaBase64 = res.body;
-                this._pruneMediaCache();
-              }
-              return;
-            }
-            if (!isText) {
-              entry.resBody = `[Binary ${entry.contentType || "data"} · ${buf.length} bytes]`;
-              entry.resBinary = true;
-              return;
-            }
-            const text = buf.toString("utf8");
-            entry.resBody = text.length > MAX_BODY_CHARS ? text.slice(0, MAX_BODY_CHARS) : text;
-            entry.resBodyTruncated = text.length > MAX_BODY_CHARS;
-            return;
-          }
-
-          // Non-base64 text payload (could also be inline SVG)
-          const text = res.body;
-          if (text.length > MAX_BODY_CHARS) {
-            entry.resBody = text.slice(0, MAX_BODY_CHARS);
-            entry.resBodyTruncated = true;
-          } else {
-            entry.resBody = text;
-          }
-          if (!entry.resSize) {
-            entry.resSize = Buffer.byteLength(text, "utf8");
-          }
-          const ctLower = String(entry.contentType || "").toLowerCase();
-          if (ctLower === "image/svg+xml" || /^<svg[\s>]/i.test(text.trimStart())) {
-            const rawSvg = Buffer.from(text, "utf8");
-            entry.resMediaMime = "image/svg+xml";
-            entry.resourceType = "img";
-            if (rawSvg.length <= MAX_MEDIA_CAPTURE_BYTES) {
-              entry._resMediaBase64 = rawSvg.toString("base64");
-              this._pruneMediaCache();
-            }
-          }
-        })
-        .catch(() => {
-          // Body already evicted or unavailable (e.g. 204 / preflight / binary)
-        });
-    } else if (entry.contentType && !isText) {
-      entry.resBody = `[Binary ${entry.contentType} · ${entry.resSize} bytes]`;
-      entry.resBinary = true;
-    }
+    this._fetchCdpResponseBody(entry);
   }
 
   _onLoadingFailed(params) {

@@ -8,9 +8,12 @@ import {
   NET_SORT_OPTIONS,
   NET_STATUS_OPTIONS,
   RESOURCE_TYPE_SHORT,
+  buildNetworkEntryAttachPayload,
   classifyEntryResourceType,
   computeNetworkListFingerprint,
   filterAndSortNetworkEntries,
+  formatNetworkHeadersText,
+  getHeaderCaseInsensitive,
   renderNetworkBodyContent,
 } from "./network_inspect.js";
 
@@ -373,6 +376,7 @@ const netState = {
   bodyViewState: { jsonMode: "pretty", mediaBg: "checker", mediaZoom: "fit", svgMode: "preview" },
   _lastRenderKey: "",
   _detailReqSeq: 0,
+  _detailPromise: null,
   pollTimer: null,
   polling: false,
 };
@@ -436,6 +440,43 @@ async function callServer(name, args = {}) {
     throw new Error(txt.replace(/^Error:\s*/i, ""));
   }
   return res?.structuredContent ?? res;
+}
+
+async function copyTextToClipboard(text) {
+  const str = typeof text === "string" ? text : String(text ?? "");
+  // 1. Host-side native clipboard via MCP server (pbcopy / wl-copy / xclip).
+  //    Immune to Antigravity's sandboxed MCP App iframe Permissions-Policy restrictions.
+  try {
+    const res = await callServer("app_network", { action: "copy_clipboard", text: str });
+    if (res?.ok) return true;
+  } catch {
+    // Fall through to browser clipboard APIs (e.g. standalone browser / test preview)
+  }
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(str);
+      return true;
+    }
+  } catch {
+    // Fall through to execCommand
+  }
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = str;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.left = "-9999px";
+    ta.style.top = "0";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    const ok = document.execCommand("copy");
+    document.body.removeChild(ta);
+    return Boolean(ok);
+  } catch {
+    return false;
+  }
 }
 
 async function interact(action, extra = {}) {
@@ -3084,10 +3125,10 @@ function renderLogcatList({ stickBottom = true } = {}) {
     appendHighlightedText(msg, e.msg, query);
 
     row.append(head, msg);
-    row.addEventListener("click", () => {
+    row.addEventListener("click", async () => {
       if (window.getSelection?.().toString()) return;
-      navigator.clipboard?.writeText(e.raw).catch(() => {});
-      showToast("Copied log line", 1400);
+      const ok = await copyTextToClipboard(e.raw);
+      showToast(ok ? "Copied log line" : "Failed to copy log line", ok ? 1400 : 2400);
     });
     frag.appendChild(row);
   }
@@ -3597,6 +3638,25 @@ function renderHeadersTable(title, headersObj) {
 function renderNetworkDetail() {
   const entry = netState.selectedDetail;
   if (!entry) {
+    if (netState.selectedId != null && netState._detailPromise) {
+      const summary = netState.entries.find((x) => x.id === netState.selectedId);
+      if (summary) {
+        els.netDetail.classList.remove("hidden");
+        els.netSplit.classList.add("has-detail");
+        els.netDetailMethod.className = `net-method m-${summary.method}`;
+        els.netDetailMethod.textContent = summary.method === "CONNECT" ? "TUN" : summary.method;
+        els.netDetailStatus.className = `net-status ${statusBadgeClass(summary)}`;
+        els.netDetailStatus.textContent = statusBadgeLabel(summary);
+        els.netDetailUrl.textContent = summary.url;
+        els.netDetailUrl.title = summary.url;
+        els.netDetailMeta.textContent = `${formatDurationShort(summary.durationMs)} · ${formatBytesShort(summary.resSize)}`;
+        els.btnNetDetailFocus.classList.add("hidden");
+        els.btnNetDetailCurl.classList.add("hidden");
+        els.btnNetDetailBypass.classList.add("hidden");
+        els.netDetailBody.innerHTML = `<pre class="net-code net-empty-body">Loading request details…</pre>`;
+        return;
+      }
+    }
     els.netDetail.classList.add("hidden");
     els.netSplit.classList.remove("has-detail");
     return;
@@ -3652,10 +3712,10 @@ function renderNetworkDetail() {
     els.netDetailBody.appendChild(card);
   }
 
-  const copyBodyText = (txt, toastMsg = "Copied") => {
+  const copyBodyText = async (txt, toastMsg = "Copied") => {
     if (!txt) return;
-    navigator.clipboard?.writeText(txt).catch(() => {});
-    showToast(toastMsg);
+    const ok = await copyTextToClipboard(txt);
+    showToast(ok ? toastMsg : "Copy failed — clipboard unavailable", ok ? 1800 : 2800);
   };
 
   if (netState.detailTab === "response") {
@@ -3685,7 +3745,7 @@ function renderNetworkDetail() {
     renderNetworkBodyContent({
       container: els.netDetailBody,
       bodyText: entry.reqBody || "",
-      contentType: entry.reqHeaders?.["content-type"] || entry.reqHeaders?.["Content-Type"] || "",
+      contentType: getHeaderCaseInsensitive(entry.reqHeaders, "content-type"),
       truncated: Boolean(entry.reqBodyTruncated),
       dataUrl: entry.reqBodyDataUrl || "",
       mediaMime: entry.reqMediaMime || "",
@@ -3699,6 +3759,37 @@ function renderNetworkDetail() {
     });
   } else {
     const rType = classifyEntryResourceType(entry);
+    const reqHdrCount = Object.keys(entry.reqHeaders || {}).length;
+    const resHdrCount = Object.keys(entry.resHeaders || {}).length;
+    const bar = document.createElement("div");
+    bar.className = "net-body-bar";
+    const left = document.createElement("div");
+    left.className = "net-body-bar-left";
+    const meta = document.createElement("span");
+    meta.className = "net-body-meta";
+    meta.textContent = `Headers · ${reqHdrCount} req · ${resHdrCount} res`;
+    left.appendChild(meta);
+    const right = document.createElement("div");
+    right.className = "net-body-bar-right";
+    const copyHdrBtn = document.createElement("button");
+    copyHdrBtn.type = "button";
+    copyHdrBtn.className = "net-body-btn";
+    copyHdrBtn.textContent = "Copy";
+    copyHdrBtn.dataset.tip = "Copy General, Request & Response headers";
+    copyHdrBtn.addEventListener("click", () =>
+      copyBodyText(
+        formatNetworkHeadersText(entry, {
+          statusLabel: entry.status ? `${entry.status} ${entry.statusText || ""}`.trim() : entry.state,
+          durationText: formatDurationShort(entry.durationMs),
+          sizeText: formatBytesShort(entry.resSize),
+        }),
+        "Copied headers"
+      )
+    );
+    right.appendChild(copyHdrBtn);
+    bar.append(left, right);
+    els.netDetailBody.appendChild(bar);
+
     els.netDetailBody.appendChild(
       renderHeadersTable("General", {
         URL: entry.url,
@@ -3715,23 +3806,68 @@ function renderNetworkDetail() {
   }
 }
 
-async function selectNetworkEntry(id) {
+async function selectNetworkEntry(id, { preserveDetail = false } = {}) {
   const reqSeq = ++netState._detailReqSeq;
+  const switching = netState.selectedId !== id || netState.selectedDetail?.id !== id;
   netState.selectedId = id;
-  renderNetworkList();
-  try {
-    const res = await callServer("app_network", {
-      device: state.activeDevice?.serial,
-      action: "detail",
-      id,
-    });
-    if (reqSeq !== netState._detailReqSeq) return;
-    netState.selectedDetail = res?.entry || null;
-    renderNetworkDetail();
-  } catch (e) {
-    if (reqSeq !== netState._detailReqSeq) return;
-    showToast(e.message, 2600);
+  if (switching || !preserveDetail) {
+    netState.selectedDetail = null;
   }
+  renderNetworkList();
+
+  const fetchPromise = (async () => {
+    try {
+      const res = await callServer("app_network", {
+        device: state.activeDevice?.serial,
+        action: "detail",
+        source: netState.source,
+        id,
+      });
+      if (reqSeq !== netState._detailReqSeq) return null;
+      netState.selectedDetail = res?.entry || null;
+      return netState.selectedDetail;
+    } catch (e) {
+      if (reqSeq !== netState._detailReqSeq) return null;
+      netState.selectedDetail = null;
+      showToast(e.message, 2600);
+      return null;
+    } finally {
+      if (reqSeq === netState._detailReqSeq) {
+        netState._detailPromise = null;
+        renderNetworkDetail();
+      }
+    }
+  })();
+
+  netState._detailPromise = fetchPromise;
+  if (switching || !preserveDetail) {
+    renderNetworkDetail();
+  }
+  return await fetchPromise;
+}
+
+async function getActiveNetworkDetail() {
+  if (netState.selectedId == null) return null;
+  if (netState._detailPromise) {
+    await netState._detailPromise;
+  }
+  if (netState.selectedId == null) return null;
+  if (!netState.selectedDetail || netState.selectedDetail.id !== netState.selectedId) {
+    await selectNetworkEntry(netState.selectedId, { preserveDetail: true });
+  }
+  if (!netState.selectedDetail || netState.selectedDetail.id !== netState.selectedId) return null;
+  const summary = netState.entries.find((x) => x.id === netState.selectedId);
+  const d = netState.selectedDetail;
+  const needsFresh =
+    summary &&
+    ((d.state === "pending" && summary.state !== "pending") ||
+      (summary.hasResBody && !d.resBody && !d.resBodyDataUrl) ||
+      (summary.hasReqBody && !d.reqBody && !d.reqBodyDataUrl) ||
+      (summary.hasMediaPreview && !d.resBodyDataUrl));
+  if (needsFresh) {
+    await selectNetworkEntry(netState.selectedId, { preserveDetail: true });
+  }
+  return netState.selectedDetail && netState.selectedDetail.id === netState.selectedId ? netState.selectedDetail : null;
 }
 
 async function pullNetworkList({ silent = false } = {}) {
@@ -3741,16 +3877,24 @@ async function pullNetworkList({ silent = false } = {}) {
     const res = await callServer("app_network", {
       device: state.activeDevice?.serial,
       action: "list",
+      source: netState.source,
       hideNoise: false,
       limit: 500,
     });
     applyNetworkStatus(res);
     netState.entries = res?.entries || [];
     renderNetworkList();
-    if (netState.selectedId && netState.selectedDetail?.state === "pending") {
+    if (netState.selectedId != null && !netState._detailPromise && netState.selectedDetail?.id === netState.selectedId) {
       const updated = netState.entries.find((x) => x.id === netState.selectedId);
-      if (updated && updated.state !== "pending") {
-        selectNetworkEntry(netState.selectedId);
+      const d = netState.selectedDetail;
+      if (
+        updated &&
+        ((d.state === "pending" && updated.state !== "pending") ||
+          (updated.hasResBody && !d.resBody && !d.resBodyDataUrl) ||
+          (updated.hasReqBody && !d.reqBody && !d.reqBodyDataUrl) ||
+          (updated.hasMediaPreview && !d.resBodyDataUrl))
+      ) {
+        selectNetworkEntry(netState.selectedId, { preserveDetail: true });
       }
     }
   } catch (e) {
@@ -3768,6 +3912,8 @@ async function switchNetworkSource(nextSource) {
       action: "set_source",
       source: src,
     });
+    ++netState._detailReqSeq;
+    netState._detailPromise = null;
     netState.selectedId = null;
     netState.selectedDetail = null;
     applyNetworkStatus(res);
@@ -3962,34 +4108,70 @@ async function bypassNetworkHost(host) {
 
 async function attachNetworkToChat(entry = null) {
   const caps = app.getHostCapabilities?.();
-  if (!caps?.updateModelContext) {
-    showToast("Chat attachment unavailable in this view", 2400);
-    return;
-  }
+  const canCtx = Boolean(caps?.updateModelContext);
   const devName = state.activeDevice?.name || "Android Emulator";
   if (entry) {
-    const reqSnippet = entry.reqBody ? prettyFormatBody(entry.reqBody, entry.reqHeaders?.["content-type"]).slice(0, 3000) : "";
-    const resSnippet = entry.resBody ? prettyFormatBody(entry.resBody, entry.contentType).slice(0, 5000) : "";
-    const parts = [
-      `Android Network Request (${devName}):`,
-      `${entry.method} ${entry.url}`,
-      `Status: ${entry.status || entry.state} (${formatDurationShort(entry.durationMs)}, ${formatBytesShort(entry.resSize)})`,
-      entry.error ? `Error: ${entry.error}` : null,
-      `\nRequest Headers:\n\`\`\`json\n${JSON.stringify(entry.reqHeaders || {}, null, 2).slice(0, 1800)}\n\`\`\``,
-      reqSnippet ? `\nRequest Body:\n\`\`\`\n${reqSnippet}\n\`\`\`` : null,
-      `\nResponse Headers:\n\`\`\`json\n${JSON.stringify(entry.resHeaders || {}, null, 2).slice(0, 1800)}\n\`\`\``,
-      resSnippet ? `\nResponse Body:\n\`\`\`\n${resSnippet}\n\`\`\`` : null,
-    ].filter(Boolean);
-    await app.updateModelContext({
-      content: [
-        {
-          type: "text",
-          text: parts.join("\n"),
-          _meta: { "com.google.antigravity/ui": { label: `${entry.method} ${entry.host}${entry.path.slice(0, 24)}` } },
-        },
-      ],
+    const payload = buildNetworkEntryAttachPayload(entry, {
+      platformLabel: "Android",
+      deviceName: devName,
+      statusLabel: statusBadgeLabel(entry),
+      durationText: formatDurationShort(entry.durationMs),
+      sizeText: formatBytesShort(entry.resSize),
     });
-    showToast("Attached request & response to chat");
+    if (!canCtx) {
+      const ok = await copyTextToClipboard(payload.text);
+      showToast(
+        ok
+          ? "Copied request — open Android Emulator in chat side pane to attach directly"
+          : "Chat attachment unavailable in this view",
+        2800
+      );
+      return;
+    }
+    try {
+      const content = [];
+      let imageResource = null;
+      if (
+        entry.resBodyDataUrl &&
+        (entry.resMediaMime === "image/png" || entry.resMediaMime === "image/jpeg")
+      ) {
+        try {
+          const saved = await callServer("app_attach_component", {
+            imageBase64: entry.resBodyDataUrl,
+            mimeType: entry.resMediaMime,
+            label: payload.label,
+          });
+          if (saved?.uri) imageResource = saved;
+        } catch {
+          // Attach text metadata even if image snapshot exceeds limit
+        }
+      }
+      const uiMeta = {
+        label: payload.label,
+        description: payload.description,
+        ...(imageResource ? { group: { label: payload.label } } : {}),
+      };
+      content.push({
+        type: "text",
+        text: payload.text,
+        _meta: { "com.google.antigravity/ui": uiMeta },
+      });
+      if (imageResource?.uri) {
+        const ext = imageResource.mimeType === "image/jpeg" ? "jpg" : "png";
+        content.push({
+          type: "resource_link",
+          uri: imageResource.uri,
+          name: `response-image-${entry.id}.${ext}`,
+          title: `Image: ${payload.label}`,
+          mimeType: imageResource.mimeType,
+          _meta: { "com.google.antigravity/ui": { label: `Image: ${payload.label}`, group: { label: payload.label } } },
+        });
+      }
+      await app.updateModelContext({ content });
+      showToast(imageResource ? "Attached request, response & image to chat" : "Attached request & response to chat");
+    } catch (e) {
+      showToast(`Attach failed: ${e?.message || e}`, 3000);
+    }
     return;
   }
 
@@ -3999,22 +4181,42 @@ async function attachNetworkToChat(entry = null) {
     return;
   }
   const lines = targetList
-    .slice(-60)
+    .slice(-80)
     .map(
       (e) =>
         `[${e.time}] ${e.method} ${statusBadgeLabel(e)} ${e.url} (${formatDurationShort(e.durationMs)}, ${formatBytesShort(e.resSize)})${e.error ? ` — ${e.error}` : ""}`
     )
     .join("\n");
-  await app.updateModelContext({
-    content: [
-      {
-        type: "text",
-        text: `Android Network Traffic (${devName}, ${netState.entries.length} requests):\n\`\`\`\n${lines.slice(-8000)}\n\`\`\``,
-        _meta: { "com.google.antigravity/ui": { label: "Android Network Traffic" } },
-      },
-    ],
-  });
-  showToast(`Attached ${netState.entries.length} requests to chat`);
+  const text = `Android Network Traffic (${devName}, ${targetList.length} requests):\n\`\`\`\n${lines.slice(-16000)}\n\`\`\``;
+  if (!canCtx) {
+    const ok = await copyTextToClipboard(text);
+    showToast(
+      ok
+        ? "Copied traffic summary — open Android Emulator in chat side pane to attach directly"
+        : "Chat attachment unavailable in this view",
+      2800
+    );
+    return;
+  }
+  try {
+    await app.updateModelContext({
+      content: [
+        {
+          type: "text",
+          text,
+          _meta: {
+            "com.google.antigravity/ui": {
+              label: `Android Network (${targetList.length})`,
+              description: `${targetList.length} captured requests on ${devName}`,
+            },
+          },
+        },
+      ],
+    });
+    showToast(`Attached ${targetList.length} requests to chat`);
+  } catch (e) {
+    showToast(`Attach failed: ${e?.message || e}`, 3000);
+  }
 }
 
 // ============================================================================
@@ -4490,8 +4692,8 @@ els.btnAttachChat.addEventListener("click", attachCurrentScreenToChat);
 els.btnInspAttach.addEventListener("click", attachSelectedComponent);
 els.btnInspCopy.addEventListener("click", async () => {
   if (!state.selectedElement) return;
-  await navigator.clipboard?.writeText(JSON.stringify(state.selectedElement, null, 2)).catch(() => {});
-  showToast("Copied view JSON");
+  const ok = await copyTextToClipboard(JSON.stringify(state.selectedElement, null, 2));
+  showToast(ok ? "Copied view JSON" : "Failed to copy view JSON", ok ? 1800 : 2600);
 });
 els.btnInspClose.addEventListener("click", () => {
   state.selectedElement = null;
@@ -4755,11 +4957,11 @@ els.btnLogWrap.addEventListener("click", () => {
   els.btnLogWrap.classList.toggle("active", logState.wrap);
   els.logOutput.classList.toggle("wrap", logState.wrap);
 });
-els.btnLogCopy.addEventListener("click", () => {
+els.btnLogCopy.addEventListener("click", async () => {
   const txt = logState.visibleEntries.map((e) => e.raw).join("\n");
   if (!txt) return;
-  navigator.clipboard?.writeText(txt).catch(() => {});
-  showToast(`Copied ${logState.visibleEntries.length} log lines`);
+  const ok = await copyTextToClipboard(txt);
+  showToast(ok ? `Copied ${logState.visibleEntries.length} log lines` : "Failed to copy logs", ok ? 1800 : 2600);
 });
 els.btnLogClear.addEventListener("click", async () => {
   if (!state.activeDevice?.isRunning) return;
@@ -4772,18 +4974,32 @@ els.btnLogAttach.addEventListener("click", async () => {
   const txt = logState.visibleEntries.map((e) => e.raw).join("\n").trim();
   if (!txt) return;
   const caps = app.getHostCapabilities?.();
-  if (!caps?.updateModelContext) return;
   const scope = logState.resolvedPackage ? ` · ${logState.resolvedPackage}` : "";
-  await app.updateModelContext({
-    content: [
-      {
-        type: "text",
-        text: `Android Logcat (${state.activeDevice?.name || "Emulator"}${scope}, ${logState.visibleEntries.length} lines):\n\`\`\`\n${txt.slice(-8000)}\n\`\`\``,
-        _meta: { "com.google.antigravity/ui": { label: "Android Logcat" } },
-      },
-    ],
-  });
-  showToast(`Attached ${logState.visibleEntries.length} log lines to chat`);
+  const fullText = `Android Logcat (${state.activeDevice?.name || "Emulator"}${scope}, ${logState.visibleEntries.length} lines):\n\`\`\`\n${txt.slice(-16000)}\n\`\`\``;
+  if (!caps?.updateModelContext) {
+    const ok = await copyTextToClipboard(fullText);
+    showToast(
+      ok
+        ? "Copied logs — open Android Emulator in chat side pane to attach directly"
+        : "Chat attachment unavailable in this view",
+      2600
+    );
+    return;
+  }
+  try {
+    await app.updateModelContext({
+      content: [
+        {
+          type: "text",
+          text: fullText,
+          _meta: { "com.google.antigravity/ui": { label: "Android Logcat" } },
+        },
+      ],
+    });
+    showToast(`Attached ${logState.visibleEntries.length} log lines to chat`);
+  } catch (e) {
+    showToast(`Attach failed: ${e?.message || e}`, 3000);
+  }
 });
 
 // Network Inspector handlers (AGY Minimal)
@@ -4834,15 +5050,21 @@ els.btnNetCa.addEventListener("click", () => {
   els.netCaBanner.classList.toggle("hidden", !netState.caBannerOpen);
 });
 els.btnNetInstallCa.addEventListener("click", triggerInstallAndroidCa);
-els.btnNetCopyXml.addEventListener("click", () => {
+els.btnNetCopyXml.addEventListener("click", async () => {
   const xml =
     netState.networkSecurityConfigSnippet ||
     `<network-security-config>\n  <debug-overrides>\n    <trust-anchors>\n      <certificates src="user" />\n    </trust-anchors>\n  </debug-overrides>\n</network-security-config>`;
-  navigator.clipboard?.writeText(xml).catch(() => {});
-  showToast("Copied network_security_config.xml snippet");
+  const ok = await copyTextToClipboard(xml);
+  showToast(ok ? "Copied network_security_config.xml snippet" : "Failed to copy XML snippet", ok ? 2000 : 2600);
 });
 els.btnNetClear.addEventListener("click", async () => {
-  await callServer("app_network", { device: state.activeDevice?.serial, action: "clear" }).catch(() => {});
+  await callServer("app_network", {
+    device: state.activeDevice?.serial,
+    action: "clear",
+    source: netState.source,
+  }).catch(() => {});
+  ++netState._detailReqSeq;
+  netState._detailPromise = null;
   netState.entries = [];
   netState.visibleEntries = [];
   netState.selectedId = null;
@@ -4852,7 +5074,10 @@ els.btnNetClear.addEventListener("click", async () => {
   renderNetworkDetail();
   showToast("Cleared network capture");
 });
-els.btnNetAttach.addEventListener("click", () => attachNetworkToChat(netState.selectedDetail || null));
+els.btnNetAttach.addEventListener("click", async () => {
+  const entry = netState.selectedId != null ? await getActiveNetworkDetail() : null;
+  await attachNetworkToChat(entry);
+});
 
 // Instant 0ms client-side filter & sort handlers (immune to live-poll races)
 els.netFilter.addEventListener("input", () => {
@@ -4923,21 +5148,32 @@ els.netDetail.querySelectorAll(".net-tab").forEach((tab) => {
   });
 });
 els.btnNetDetailClose.addEventListener("click", () => {
+  ++netState._detailReqSeq;
+  netState._detailPromise = null;
   netState.selectedId = null;
   netState.selectedDetail = null;
   renderNetworkList();
   renderNetworkDetail();
 });
-els.btnNetDetailCurl.addEventListener("click", () => {
-  if (!netState.selectedDetail?.curl) return;
-  navigator.clipboard?.writeText(netState.selectedDetail.curl).catch(() => {});
-  showToast("Copied cURL command");
+els.btnNetDetailCurl.addEventListener("click", async () => {
+  const entry = await getActiveNetworkDetail();
+  if (!entry?.curl) {
+    showToast("No cURL command available for this request", 2000);
+    return;
+  }
+  const ok = await copyTextToClipboard(entry.curl);
+  showToast(ok ? "Copied cURL command" : "Failed to copy cURL command", ok ? 1800 : 2800);
 });
 els.btnNetDetailBypass.addEventListener("click", () => {
   if (netState.selectedDetail?.host) bypassNetworkHost(netState.selectedDetail.host);
 });
-els.btnNetDetailAttach.addEventListener("click", () => {
-  if (netState.selectedDetail) attachNetworkToChat(netState.selectedDetail);
+els.btnNetDetailAttach.addEventListener("click", async () => {
+  const entry = await getActiveNetworkDetail();
+  if (!entry) {
+    showToast("Select a request first", 1800);
+    return;
+  }
+  await attachNetworkToChat(entry);
 });
 
 // Bottom Composer Bar

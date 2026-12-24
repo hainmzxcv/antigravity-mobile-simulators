@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
@@ -365,23 +365,116 @@ export function hostMatchesPattern(host, pattern) {
   return h === p;
 }
 
-export function buildCurlCommand(entry) {
-  if (!entry || entry.method === "CONNECT") return "";
-  const esc = (s) => `'${String(s).replace(/'/g, "'\\''")}'`;
-  const parts = ["curl", "-X", entry.method || "GET", esc(entry.url)];
-  const skipHeaders = new Set(["host", "content-length", "connection", "proxy-connection", "accept-encoding"]);
-  for (const [k, v] of Object.entries(entry.reqHeaders || {})) {
-    if (skipHeaders.has(k.toLowerCase())) continue;
-    if (Array.isArray(v)) {
-      for (const item of v) parts.push("-H", esc(`${k}: ${item}`));
-    } else if (v !== undefined) {
-      parts.push("-H", esc(`${k}: ${v}`));
+const MAX_CLIPBOARD_BYTES = 4 * 1024 * 1024;
+
+function runClipboardBinary(cmd, args, text) {
+  return new Promise((resolve, reject) => {
+    const env = {
+      ...EXEC_ENV,
+      LANG: process.env.LANG || "en_US.UTF-8",
+      LC_CTYPE: process.env.LC_CTYPE || "en_US.UTF-8",
+    };
+    const child = spawn(cmd, args, { env, stdio: ["pipe", "ignore", "pipe"] });
+    let stderr = "";
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      try {
+        child.kill("SIGKILL");
+      } catch {}
+      reject(new Error(`${cmd} timed out`));
+    }, 3500);
+    child.stderr?.on("data", (c) => {
+      stderr += c.toString("utf8");
+    });
+    child.on("error", (err) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      reject(err);
+    });
+    child.on("close", (code) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (code === 0) resolve();
+      else reject(new Error(stderr.trim() || `${cmd} exited with code ${code}`));
+    });
+    child.stdin.on("error", () => {});
+    child.stdin.end(text, "utf8");
+  });
+}
+
+export async function writeHostClipboard(rawText) {
+  const text = typeof rawText === "string" ? rawText : String(rawText ?? "");
+  const bytes = Buffer.byteLength(text, "utf8");
+  if (bytes > MAX_CLIPBOARD_BYTES) {
+    throw new Error(`Clipboard payload too large (${bytes} bytes, max ${MAX_CLIPBOARD_BYTES}).`);
+  }
+  const candidates =
+    process.platform === "darwin"
+      ? [["pbcopy", []]]
+      : process.platform === "win32"
+      ? [["clip", []]]
+      : [
+          ["wl-copy", []],
+          ["xclip", ["-selection", "clipboard"]],
+          ["xsel", ["--clipboard", "--input"]],
+        ];
+  let lastErr = null;
+  for (const [cmd, args] of candidates) {
+    try {
+      await runClipboardBinary(cmd, args, text);
+      return { ok: true, bytes };
+    } catch (err) {
+      lastErr = err;
     }
   }
-  if (entry.reqBody && !entry.reqBinary) {
-    parts.push("--data-raw", esc(entry.reqBody));
+  throw new Error(`Failed to write host clipboard: ${lastErr?.message || "no clipboard utility available"}`);
+}
+
+export function buildCurlCommand(entry) {
+  if (!entry || !entry.url) return "";
+  const method = String(entry.method || "GET").toUpperCase();
+  if (method === "CONNECT" || method === "WS") return "";
+  const esc = (s) => `'${String(s).replace(/'/g, "'\\''")}'`;
+  const lines = [`curl -X ${method} ${esc(entry.url)}`];
+  const hasTextReqBody = Boolean(entry.reqBody && !entry.reqBinary);
+  const skipHeaders = new Set([
+    "host",
+    "content-length",
+    "connection",
+    "proxy-connection",
+    "accept-encoding",
+    "transfer-encoding",
+    "keep-alive",
+    "upgrade",
+    "te",
+    "http2-settings",
+    ...(hasTextReqBody ? ["content-encoding"] : []),
+  ]);
+  // Deduplicate case-insensitively & drop HTTP/2 pseudo-headers (:authority, :method, :path, :scheme)
+  const deduped = new Map();
+  for (const [rawKey, rawVal] of Object.entries(entry.reqHeaders || {})) {
+    const key = String(rawKey || "").trim();
+    if (!key || key.startsWith(":")) continue;
+    const lower = key.toLowerCase();
+    if (skipHeaders.has(lower)) continue;
+    if (rawVal === undefined || rawVal === null) continue;
+    deduped.set(lower, { key, val: rawVal });
   }
-  return parts.join(" \\\n  ");
+  for (const { key, val } of deduped.values()) {
+    if (Array.isArray(val)) {
+      for (const item of val) lines.push(`-H ${esc(`${key}: ${item}`)}`);
+    } else {
+      lines.push(`-H ${esc(`${key}: ${val}`)}`);
+    }
+  }
+  if (hasTextReqBody) {
+    lines.push(`--data-raw ${esc(entry.reqBody)}`);
+  }
+  return lines.join(" \\\n  ");
 }
 
 async function runOpenssl(args) {
@@ -848,6 +941,8 @@ export class NetworkProxyServer {
         resSize: e.resSize,
         contentType: e.contentType,
         resourceType: rType,
+        hasReqBody: Boolean(e.reqBody || e._reqMediaBase64),
+        hasResBody: Boolean(e.resBody || e._resMediaBase64),
         hasMediaPreview: Boolean(e._resMediaBase64),
         resMediaMime: e.resMediaMime || "",
         state: e.state,

@@ -1090,8 +1090,10 @@ server.registerTool(
           "remove_focus",
           "set_capture_mode",
           "list_cdp_targets",
+          "copy_clipboard",
         ])
         .optional(),
+      text: z.string().optional(),
       source: z.enum(["proxy", "cdp"]).optional(),
       captureMode: z.enum(["focus", "all"]).optional(),
       focusDomains: z.array(z.string()).optional(),

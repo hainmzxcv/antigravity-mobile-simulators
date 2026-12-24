@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { NetworkProxyServer } from "./network_proxy.mjs";
+import { NetworkProxyServer, writeHostClipboard } from "./network_proxy.mjs";
 import { CdpNetworkInspector, discoverMetroTargets } from "./cdp_network.mjs";
 
 const execFileAsync = promisify(execFile);
@@ -2339,9 +2339,20 @@ export class SimulatorManager {
         const primary = activeSource === "cdp" ? this.cdpNetwork : this.networkProxy;
         const fallback = activeSource === "cdp" ? this.networkProxy : this.cdpNetwork;
         const opts = { includeMedia: Boolean(args.includeMedia) };
-        const entry = primary.getEntryDetail(args.id, opts) || fallback.getEntryDetail(args.id, opts);
+        const fetchFrom = async (eng) =>
+          eng.getEntryDetailAsync ? await eng.getEntryDetailAsync(args.id, opts) : eng.getEntryDetail(args.id, opts);
+        let entry = await fetchFrom(primary);
+        // Never cross-fallback to the other engine when the caller explicitly specified `source`
+        // (both engines use 1-based IDs, so cross-fallback could return a completely different request).
+        if (!entry && args.source !== "cdp" && args.source !== "proxy") {
+          entry = await fetchFrom(fallback);
+        }
         if (!entry) throw new Error(`Network entry #${args.id} not found.`);
         return { ok: true, entry };
+      }
+      case "copy_clipboard": {
+        const res = await writeHostClipboard(args.text ?? "");
+        return res;
       }
       case "clear":
         if (activeSource === "cdp") this.cdpNetwork.clear();

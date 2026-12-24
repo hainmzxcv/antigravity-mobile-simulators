@@ -3435,6 +3435,8 @@ html, body {
   flex-wrap: nowrap;
   overflow-x: auto;
   scrollbar-width: none;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .net-body-bar::-webkit-scrollbar {
@@ -3473,6 +3475,8 @@ html, body {
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
+  user-select: none;
+  -webkit-user-select: none;
   transition: background-color 100ms ease, color 100ms ease, border-color 100ms ease;
 }
 

@@ -942,7 +942,7 @@ server.registerTool(
       if (action === "install_ca" || (action === "start" && effectiveSource !== "cdp")) {
         const target = await android.resolveDevice(args.device);
         serial = target.serial;
-      } else {
+      } else if (action !== "detail") {
         const target = await android.resolveDevice(args.device, { requireRunning: false }).catch(() => null);
         serial = target?.serial || null;
       }
@@ -1364,8 +1364,10 @@ registerAppTool(
           "remove_focus",
           "set_capture_mode",
           "list_cdp_targets",
+          "copy_clipboard",
         ])
         .optional(),
+      text: z.string().optional(),
       source: z.enum(["proxy", "cdp"]).optional(),
       captureMode: z.enum(["focus", "all"]).optional(),
       focusDomains: z.array(z.string()).optional(),
@@ -1389,12 +1391,16 @@ registerAppTool(
   async (args = {}) => {
     try {
       const action = args.action || "list";
+      if (action === "copy_clipboard") {
+        const res = await android.networkAction(null, { action, text: args.text });
+        return { content: [{ type: "text", text: "ok" }], structuredContent: res };
+      }
       const effectiveSource = args.source || android.networkSource;
       let serial = null;
       if (action === "install_ca" || (action === "start" && effectiveSource !== "cdp")) {
         const target = await android.resolveDevice(args.device);
         serial = target.serial;
-      } else {
+      } else if (action !== "detail") {
         const target = await android.resolveDevice(args.device, { requireRunning: false }).catch(() => null);
         serial = target?.serial || null;
       }
