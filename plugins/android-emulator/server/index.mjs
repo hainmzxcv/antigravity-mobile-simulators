@@ -16,6 +16,7 @@ import { z } from "zod";
 import { AndroidManager } from "./android.mjs";
 import { AndroidStreamServer } from "./stream_ws.mjs";
 import { AndroidProfiler } from "./profiler.mjs";
+import { analyzePerfettoTrace } from "./perfetto_automation.mjs";
 
 const execFileAsync = promisify(execFile);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -1140,6 +1141,34 @@ async function runProfilerAction(args = {}) {
       return await profiler.openCaptureExternally(args.filePath, { reveal: Boolean(args.reveal) });
     case "delete_capture":
       return profiler.deleteCapture(args.id);
+    case "copy_clipboard":
+      return await android.networkAction(null, { action: "copy_clipboard", text: args.text });
+    case "auto_list":
+      await profiler.automation.ensureLoaded();
+      return { ok: true, ...profiler.automation.getPollState() };
+    case "auto_save_scenario":
+      return await profiler.automation.saveScenario(args.scenario);
+    case "auto_delete_scenario":
+      return await profiler.automation.deleteScenario(args.scenarioId || args.id);
+    case "auto_cancel":
+      return await profiler.automation.cancelRun();
+    case "auto_analyze":
+      return await analyzePerfettoTrace(args.filePath, {
+        packageName: args.packageName || "",
+        budgets: args.budgets || {},
+      });
+    case "auto_compare":
+      await profiler.automation.ensureLoaded();
+      return {
+        ok: true,
+        diff: profiler.automation.compareRuns(args.baselineId, args.candidateId),
+      };
+    case "auto_set_baseline":
+      return await profiler.automation.setBaseline(args.scenarioId, args.runId || args.id);
+    case "auto_delete_run":
+      return await profiler.automation.deleteRun(args.runId || args.id);
+    case "auto_trigger_config":
+      return await profiler.automation.updateAutoTrigger(args.autoTrigger || {});
     default:
       break;
   }
@@ -1148,6 +1177,35 @@ async function runProfilerAction(args = {}) {
   const serial = target.serial;
 
   switch (action) {
+    case "auto_run": {
+      const runOpts = {
+        scenarioId: args.scenarioId,
+        scenario: args.scenario,
+        packageName: args.packageName,
+        iterations: args.iterations,
+        warmup: Boolean(args.warmup),
+        budgets: args.budgets,
+        label: args.label,
+        compareToBaseline: args.compareToBaseline !== false,
+      };
+      if (args.background) {
+        await profiler.automation.ensureLoaded();
+        if (profiler.automation.activeRun) {
+          throw new Error(`Automation run "${profiler.automation.activeRun.scenarioName}" is already running.`);
+        }
+        profiler.automation.runScenario(serial, runOpts).catch((err) => {
+          profiler.events.push({
+            ts: Date.now(),
+            kind: "error",
+            code: "perfetto_auto_err",
+            label: `Automation failed: ${err?.message || String(err)}`.slice(0, 96),
+          });
+        });
+        await new Promise((r) => setTimeout(r, 80));
+        return { ok: true, started: true, automation: profiler.automation.getPollState() };
+      }
+      return await profiler.automation.runScenario(serial, runOpts);
+    }
     case "hardware":
       return { device: target.name, serial, hardware: await profiler.getHardwareInfo(serial) };
     case "processes":
@@ -1237,7 +1295,7 @@ server.registerTool(
       intervalMs: z.number().int().min(500).max(5000).optional().describe("Live telemetry interval in ms (default 1000)."),
       sinceSeq: z.number().int().optional().describe("Return samples after sequence number when action='poll'."),
       engine: z.enum(["simpleperf", "art"]).optional().describe("CPU trace engine (default 'simpleperf')."),
-      preset: z.enum(["ui_jank", "full", "memory"]).optional().describe("Perfetto trace preset (default 'ui_jank')."),
+      preset: z.enum(["ui_jank", "startup", "full", "memory"]).optional().describe("Perfetto trace preset (default 'ui_jank')."),
       durationSec: z.number().int().min(2).max(60).optional().describe("Recording duration in seconds."),
       includeHeap: z.boolean().optional().describe("Include HPROF heap dump & leak suspects in memory_snapshot (default true)."),
       filePath: z.string().optional().describe("Capture file path for action='open_trace'."),
@@ -1248,6 +1306,143 @@ server.registerTool(
   async (args = {}) => {
     try {
       const res = await runProfilerAction(args);
+      return { content: [{ type: "text", text: jsonText(res) }] };
+    } catch (err) {
+      return errorResult(err);
+    }
+  }
+);
+
+server.registerTool(
+  "perfetto_automation",
+  {
+    title: "Android Perfetto Automation & SQL Analyzer",
+    description:
+      "Run repeatable automated Perfetto benchmark scenarios (built-in Cold Startup TTID, Scroll Jank Stress, Tab Churn, Full System Soak, saved user flows, or ad-hoc JSON steps), auto-analyze .perfetto-trace files via PerfettoSQL TraceProcessor (startup phases, FrameTimeline jank/P50-P99, worst janky frames correlated to Main/Render/RN JS slices, sync Binder IPC, ART lock contention, GC, CPU scheduling starvation, RSS memory, performance budgets), pin Baselines & run Before/After regression diffs, and configure live Anomaly Auto-Trigger.",
+    inputSchema: {
+      device: z.string().optional().describe("Device serial or AVD name (defaults to active device)."),
+      action: z
+        .enum([
+          "list_scenarios",
+          "save_scenario",
+          "delete_scenario",
+          "run",
+          "cancel",
+          "analyze_trace",
+          "list_runs",
+          "get_run",
+          "compare",
+          "set_baseline",
+          "delete_run",
+          "auto_trigger",
+        ])
+        .describe("Automation action to perform."),
+      scenarioId: z
+        .string()
+        .optional()
+        .describe("Built-in or custom scenario ID (e.g. 'cold_startup', 'scroll_jank', 'tab_nav_churn', 'full_system_soak')."),
+      scenario: z
+        .record(z.string(), z.any())
+        .optional()
+        .describe("Inline or saved Scenario Schema v1 JSON ({ name, tracePreset, defaultIterations, preSteps, steps, budgets })."),
+      packageName: z.string().optional().describe("Target Android package name (defaults to foreground app)."),
+      iterations: z.number().int().min(1).max(10).optional().describe("Number of benchmark iterations (median/P90 aggregated)."),
+      warmup: z.boolean().optional().describe("Run one untraced warmup pass before measured iterations."),
+      budgets: z
+        .record(z.string(), z.number())
+        .optional()
+        .describe("Performance budgets override ({ maxStartupMs, maxP95Ms, maxJankPct, maxMainStallMs, maxRnJsStallMs, maxBinderMainMs, maxPeakRssMB })."),
+      label: z.string().optional().describe("Optional human label for this run (e.g. 'Before fix' / 'After memoization')."),
+      compareToBaseline: z.boolean().optional().describe("Automatically compare against the scenario's pinned baseline (default true)."),
+      filePath: z.string().optional().describe("Absolute path to a .perfetto-trace file for action='analyze_trace'."),
+      runId: z.string().optional().describe("Automation run ID for get_run, set_baseline, or delete_run."),
+      baselineId: z.string().optional().describe("Baseline run ID for action='compare'."),
+      candidateId: z.string().optional().describe("Candidate run ID for action='compare'."),
+      autoTrigger: z
+        .object({
+          enabled: z.boolean().optional(),
+          jankPctThreshold: z.number().optional(),
+          p95MsThreshold: z.number().optional(),
+          rnJsPctThreshold: z.number().optional(),
+          durationSec: z.number().optional(),
+          cooldownSec: z.number().optional(),
+        })
+        .optional()
+        .describe("Auto-trigger Flight Recorder configuration for action='auto_trigger'."),
+      limit: z.number().int().min(1).max(50).optional().describe("Max runs returned by action='list_runs'."),
+    },
+  },
+  async (args = {}) => {
+    try {
+      await profiler.automation.ensureLoaded();
+      const action = args.action;
+      let res;
+      switch (action) {
+        case "list_scenarios":
+          res = {
+            scenarios: profiler.automation.listScenarios(),
+            baselines: { ...profiler.automation.baselines },
+            autoTrigger: { ...profiler.automation.autoTrigger },
+          };
+          break;
+        case "save_scenario":
+          res = await profiler.automation.saveScenario(args.scenario);
+          break;
+        case "delete_scenario":
+          res = await profiler.automation.deleteScenario(args.scenarioId);
+          break;
+        case "cancel":
+          res = await profiler.automation.cancelRun();
+          break;
+        case "analyze_trace":
+          res = await analyzePerfettoTrace(args.filePath, {
+            packageName: args.packageName || "",
+            budgets: args.budgets || {},
+          });
+          break;
+        case "list_runs":
+          res = {
+            runs: profiler.automation.listRuns({ scenarioId: args.scenarioId, limit: args.limit || 20 }),
+            baselines: { ...profiler.automation.baselines },
+          };
+          break;
+        case "get_run": {
+          const run = profiler.automation.getRun(args.runId);
+          if (!run) throw new Error(`Run "${args.runId}" not found.`);
+          res = { run };
+          break;
+        }
+        case "compare":
+          res = { diff: profiler.automation.compareRuns(args.baselineId, args.candidateId) };
+          break;
+        case "set_baseline":
+          res = await profiler.automation.setBaseline(args.scenarioId, args.runId);
+          break;
+        case "delete_run":
+          res = await profiler.automation.deleteRun(args.runId);
+          break;
+        case "auto_trigger":
+          res = args.autoTrigger
+            ? await profiler.automation.updateAutoTrigger(args.autoTrigger)
+            : { autoTrigger: { ...profiler.automation.autoTrigger } };
+          break;
+        case "run": {
+          const target = await android.resolveDevice(args.device);
+          res = await profiler.automation.runScenario(target.serial, {
+            scenarioId: args.scenarioId,
+            scenario: args.scenario,
+            packageName: args.packageName,
+            iterations: args.iterations,
+            warmup: Boolean(args.warmup),
+            budgets: args.budgets,
+            label: args.label,
+            compareToBaseline: args.compareToBaseline !== false,
+          });
+          break;
+        }
+        default:
+          throw new Error(`Unknown perfetto_automation action: ${action}`);
+      }
       return { content: [{ type: "text", text: jsonText(res) }] };
     } catch (err) {
       return errorResult(err);
@@ -1759,7 +1954,7 @@ registerAppTool(
   "app_profiler",
   {
     title: "Hardware Monitor & Profiler UI Control",
-    description: "App-only: live telemetry stream, CPU flame graph, memory snapshots, and Perfetto traces for the side pane Profiler tab.",
+    description: "App-only: live telemetry stream, CPU flame graph, memory snapshots, Perfetto traces, and Perfetto Automation for the side pane Profiler tab.",
     inputSchema: {
       device: z.string().optional(),
       action: z
@@ -1779,18 +1974,42 @@ registerAppTool(
           "system_trace_stop",
           "open_trace",
           "delete_capture",
+          "copy_clipboard",
+          "auto_list",
+          "auto_save_scenario",
+          "auto_delete_scenario",
+          "auto_run",
+          "auto_cancel",
+          "auto_analyze",
+          "auto_compare",
+          "auto_set_baseline",
+          "auto_delete_run",
+          "auto_trigger_config",
         ])
         .optional(),
       packageName: z.string().optional(),
       intervalMs: z.number().optional(),
       sinceSeq: z.number().optional(),
       engine: z.enum(["simpleperf", "art"]).optional(),
-      preset: z.enum(["ui_jank", "full", "memory"]).optional(),
+      preset: z.enum(["ui_jank", "startup", "full", "memory"]).optional(),
       durationSec: z.number().optional(),
       includeHeap: z.boolean().optional(),
       filePath: z.string().optional(),
       reveal: z.boolean().optional(),
       id: z.string().optional(),
+      text: z.string().optional(),
+      scenarioId: z.string().optional(),
+      scenario: z.record(z.string(), z.any()).optional(),
+      iterations: z.number().optional(),
+      warmup: z.boolean().optional(),
+      budgets: z.record(z.string(), z.number()).optional(),
+      label: z.string().optional(),
+      compareToBaseline: z.boolean().optional(),
+      background: z.boolean().optional(),
+      runId: z.string().optional(),
+      baselineId: z.string().optional(),
+      candidateId: z.string().optional(),
+      autoTrigger: z.record(z.string(), z.any()).optional(),
     },
     _meta: { ui: { visibility: ["app"] } },
   },

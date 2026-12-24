@@ -1661,6 +1661,9 @@ els.screenFrame.addEventListener("pointerdown", (e) => {
       mode: "touch1",
       pointerId: e.pointerId,
       lastSendMs: performance.now(),
+      startRx: pt.rx,
+      startRy: pt.ry,
+      startTime: Date.now(),
       rx: pt.rx,
       ry: pt.ry,
       px: pt.px,
@@ -1671,6 +1674,8 @@ els.screenFrame.addEventListener("pointerdown", (e) => {
     pointerState = {
       mode: "fallback",
       pointerId: e.pointerId,
+      startRx: pt.rx,
+      startRy: pt.ry,
       startX: pt.x,
       startY: pt.y,
       startTime: Date.now(),
@@ -1770,6 +1775,31 @@ function finishPointer(e) {
       interact("swipe", { startX: ps.startX, startY: ps.startY, endX: pt.x, endY: pt.y, duration: clamp(elapsed, 0.12, 1.2) }).catch(() => {});
     } else {
       interact("tap", { x: pt.x, y: pt.y, hold: elapsed >= 0.55 ? Math.min(2, elapsed) : 0 }).catch(() => {});
+    }
+  }
+
+  // Live Macro Recorder hook (Perfetto Automation)
+  if ((ps.mode === "touch1" || ps.mode === "fallback") && profilerCtrl?.isRecordingMacro?.()) {
+    const durMs = Math.max(80, Math.min(3000, Date.now() - (ps.startTime || Date.now())));
+    const sRx = ps.startRx ?? pt.rx;
+    const sRy = ps.startRy ?? pt.ry;
+    const dist = Math.hypot(pt.rx - sRx, pt.ry - sRy);
+    if (dist >= 0.025) {
+      profilerCtrl.recordMacroStep({
+        type: "swipe",
+        startRx: Math.round(sRx * 100) / 100,
+        startRy: Math.round(sRy * 100) / 100,
+        endRx: Math.round(pt.rx * 100) / 100,
+        endRy: Math.round(pt.ry * 100) / 100,
+        durationMs: Math.max(120, Math.min(1200, durMs)),
+      });
+    } else {
+      profilerCtrl.recordMacroStep({
+        type: "tap",
+        rx: Math.round(pt.rx * 100) / 100,
+        ry: Math.round(pt.ry * 100) / 100,
+        ...(durMs >= 500 ? { holdMs: durMs } : {}),
+      });
     }
   }
   updateTouchVisuals();
@@ -4822,6 +4852,9 @@ function triggerButton(button, opts = {}) {
     state.notifOpen = false;
     syncNotifButton();
   }
+  if (profilerCtrl?.isRecordingMacro?.()) {
+    profilerCtrl.recordMacroStep({ type: "button", button, ...(opts.longPress ? { longPress: true } : {}) });
+  }
   if (!opts.longPress && wsSend({ type: "button", button })) return;
   interact("button", { button, longPress: Boolean(opts.longPress) }).catch((e) =>
     showToast(e.message, 2800)
@@ -5289,6 +5322,9 @@ if (els.profilerDrawer) {
     onLiveChange: (live) => {
       els.dockProfDot?.classList.toggle("hidden", !live);
       els.profRailDot?.classList.toggle("hidden", !live);
+    },
+    onMacroRecordingChange: (active) => {
+      els.deviceShell?.classList.toggle("macro-recording", Boolean(active));
     },
     showToast,
   });
@@ -5837,6 +5873,13 @@ async function sendComposerText(pressEnter = false) {
   const text = els.typeInput.value;
   if (!text && !pressEnter) return;
   els.typeInput.value = "";
+  if (profilerCtrl?.isRecordingMacro?.()) {
+    profilerCtrl.recordMacroStep({
+      type: "type",
+      ...(text ? { text } : { key: "enter" }),
+      ...(text && pressEnter ? { pressEnter: true } : {}),
+    });
+  }
   if (text) {
     if (!wsSend({ type: "text", text })) {
       await interact("type", { text }).catch((e) => showToast(e.message, 2800));

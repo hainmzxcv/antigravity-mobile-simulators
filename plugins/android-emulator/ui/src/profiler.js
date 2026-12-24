@@ -267,9 +267,49 @@ class FlameGraphView {
 
 const ANDROID_TRACE_PRESETS = [
   { value: "ui_jank", label: "Perfetto: UI & Frame Jank", shortLabel: "UI & Frame Jank", hint: "ftrace · FrameTimeline" },
+  { value: "startup", label: "Perfetto: Cold Startup (TTID)", shortLabel: "Cold Startup", hint: "am · wm · binder · inflate" },
   { value: "full", label: "Perfetto: Full System + Power", shortLabel: "Full System + Power", hint: "CPU · GPU · Power" },
   { value: "memory", label: "Perfetto: Memory & ART", shortLabel: "Memory & ART", hint: "RSS · Heap · GC" },
 ];
+
+function formatStepChip(step) {
+  if (!step) return "";
+  switch (step.type) {
+    case "force_stop":
+      return "force-stop";
+    case "launch":
+      return "launch";
+    case "open_url":
+      return `url ${String(step.url || "").slice(0, 18)}`;
+    case "tap":
+      if (step.text) return `tap "${step.text}"`;
+      if (step.id) return `tap #${step.id}`;
+      if (step.rx !== undefined) return `${step.holdMs ? "hold" : "tap"} (${Math.round(step.rx * 100)}%,${Math.round(step.ry * 100)}%)`;
+      return `tap (${step.x},${step.y})`;
+    case "swipe": {
+      if (step.gesture) return `swipe ${step.gesture}`;
+      if (step.startRy !== undefined && step.endRy !== undefined) {
+        const dy = step.endRy - step.startRy;
+        const dx = (step.endRx ?? 0.5) - (step.startRx ?? 0.5);
+        const dir = Math.abs(dy) >= Math.abs(dx) ? (dy < 0 ? "↑" : "↓") : dx < 0 ? "←" : "→";
+        return `swipe ${dir} ${step.durationMs || 240}ms`;
+      }
+      return `swipe ${step.durationMs || 240}ms`;
+    }
+    case "type":
+      return step.text ? `type "${String(step.text).slice(0, 14)}"` : `key ${step.key || step.keycode}`;
+    case "button":
+      return `btn ${step.button}`;
+    case "wait":
+      return `wait ${step.ms >= 1000 ? `${(step.ms / 1000).toFixed(1)}s` : `${step.ms}ms`}`;
+    case "force_gc":
+      return "force-gc";
+    case "repeat":
+      return `repeat ×${step.count || 2}`;
+    default:
+      return step.type || "step";
+  }
+}
 
 const IOS_TRACE_PRESETS = [
   { value: "Animation Hitches", label: "Animation Hitches", hint: "CoreAnimation" },
@@ -291,6 +331,7 @@ export function createProfilerController({
   onAttachToChat,
   onOpenExternalUrl,
   onLiveChange,
+  onMacroRecordingChange,
   showToast,
 }) {
   const isAndroid = platform === "android";
@@ -299,6 +340,7 @@ export function createProfilerController({
     live: false,
     hudPinned: false,
     subview: "monitor", // "monitor" | "cpu" | "memory" | "system"
+    sysMode: "automation", // "automation" | "manual" (Android only)
     windowSec: 60,
     targetPackage: "__foreground__",
     resolvedPackage: null,
@@ -324,6 +366,35 @@ export function createProfilerController({
     hwExpanded: false,
     lastProcSig: "",
     lastMemSig: "",
+    // Perfetto Automation state (Android)
+    autoScenarios: [],
+    autoBaselines: {},
+    autoRuns: [],
+    autoActiveRun: null,
+    autoTrigger: {
+      enabled: false,
+      jankPctThreshold: 20,
+      p95MsThreshold: 40,
+      rnJsPctThreshold: 80,
+      durationSec: 5,
+      cooldownSec: 45,
+      triggerCount: 0,
+    },
+    selectedScenarioId: "cold_startup",
+    autoIterations: 3,
+    selectedAutoRunId: null,
+    autoStepsExpanded: false,
+    autoImportOpen: false,
+    autoTriggerOpen: false,
+    lastAutoScenarioSig: "",
+    lastAutoRunCount: 0,
+    // Live Macro Recorder state
+    macroRecording: false,
+    macroReviewing: false,
+    macroSteps: [],
+    macroLastStepAt: 0,
+    macroName: "",
+    macroPreset: "ui_jank",
   };
 
   // Build strict AGY Minimal Profiler DOM (matches Network / Logcat / Extended Controls / Settings)
@@ -569,8 +640,157 @@ export function createProfilerController({
         </div>
       </div>
 
-      <!-- SUBVIEW 4: SYSTEM TRACE (PERFETTO / XCODE INSTRUMENTS) -->
+      <!-- SUBVIEW 4: SYSTEM TRACE (PERFETTO AUTOMATION + MANUAL / XCODE INSTRUMENTS) -->
       <div class="prof-view hidden" data-prof-panel="system">
+        ${
+          isAndroid
+            ? `
+          <div class="prof-auto-modebar">
+            <div class="prof-seg-track" role="tablist" aria-label="Perfetto Mode">
+              <button type="button" class="prof-seg-opt tonal active" data-sys-mode="automation">Automation</button>
+              <button type="button" class="prof-seg-opt tonal" data-sys-mode="manual">Manual Trace</button>
+            </div>
+            <button type="button" class="prof-mini-btn prof-ml-auto" data-prof-act="toggle-trigger-panel" data-prof-el="autoTrigPill" data-tip="Configure automatic Perfetto flight recorder on live Jank/Stall spikes">
+              <span class="prof-trig-dot" data-prof-el="autoTrigDot"></span>
+              <span data-prof-el="autoTrigLabel">Auto-Trigger: Off</span>
+            </button>
+          </div>
+
+          <div class="prof-auto-config hidden" data-prof-el="autoTrigPanel">
+            <div class="prof-auto-config-head">
+              <strong>Anomaly Auto-Trigger (Flight Recorder)</strong>
+              <button type="button" class="prof-mini-btn tonal" data-prof-act="auto-trig-toggle" data-prof-el="autoTrigToggleBtn">Enable</button>
+            </div>
+            <p class="prof-auto-desc">Automatically captures a Perfetto trace + PerfettoSQL analysis when live monitoring detects severe frame jank, P95 latency spikes, or RN JS stalls.</p>
+            <div class="prof-auto-fields">
+              <label class="prof-auto-field"><span>Jank ≥ %</span><input type="number" min="3" max="95" data-prof-el="trigJank" value="20" /></label>
+              <label class="prof-auto-field"><span>P95 ≥ ms</span><input type="number" min="16" max="250" data-prof-el="trigP95" value="40" /></label>
+              <label class="prof-auto-field"><span>RN JS ≥ %</span><input type="number" min="30" max="100" data-prof-el="trigRn" value="80" /></label>
+              <label class="prof-auto-field"><span>Dur (s)</span><input type="number" min="3" max="15" data-prof-el="trigDur" value="5" /></label>
+              <label class="prof-auto-field"><span>Cool (s)</span><input type="number" min="15" max="600" data-prof-el="trigCool" value="45" /></label>
+            </div>
+            <div class="prof-auto-config-foot">
+              <span class="prof-muted" data-prof-el="autoTrigMeta"></span>
+              <button type="button" class="prof-mini-btn tonal" data-prof-act="auto-trig-save">Save Thresholds</button>
+            </div>
+          </div>
+
+          <!-- ANDROID AUTOMATION PANE -->
+          <div class="prof-auto-pane" data-prof-el="autoPane">
+            <div class="prof-rec-bar">
+              <div class="agy-select prof-select-sm grow" data-prof-el="autoScenarioSel" data-value="cold_startup"></div>
+              <div class="prof-seg-track" data-prof-el="autoIterSeg" role="group" aria-label="Iterations">
+                <button type="button" class="prof-seg-opt" data-auto-iter="1">1×</button>
+                <button type="button" class="prof-seg-opt active" data-auto-iter="3">3×</button>
+                <button type="button" class="prof-seg-opt" data-auto-iter="5">5×</button>
+              </div>
+              <button type="button" class="prof-primary-btn" data-prof-act="auto-run" data-prof-el="autoRunBtn">
+                <span class="prof-rec-dot hidden" data-prof-el="autoRunDot"></span>
+                <span data-prof-el="autoRunLabel">Run</span>
+              </button>
+            </div>
+
+            <div class="prof-auto-tools">
+              <button type="button" class="prof-mini-btn" data-prof-act="macro-toggle" data-prof-el="macroBtn" data-tip="Record live touches, swipes, keys & buttons on screen as a repeatable benchmark flow">
+                <span class="prof-rec-dot"></span>
+                <span data-prof-el="macroBtnLabel">Record Flow</span>
+              </button>
+              <button type="button" class="prof-mini-btn" data-prof-act="auto-steps-toggle" data-prof-el="autoStepsBtn">Steps</button>
+              <button type="button" class="prof-mini-btn" data-prof-act="auto-import-toggle" data-prof-el="autoImportBtn">Import JSON</button>
+              <button type="button" class="prof-mini-btn" data-prof-act="auto-export">Export JSON</button>
+              <button type="button" class="prof-mini-btn danger hidden prof-ml-auto" data-prof-act="auto-del-scenario" data-prof-el="autoDelScenarioBtn">Delete Flow</button>
+            </div>
+
+            <!-- Live Macro Recorder Studio -->
+            <div class="prof-auto-macro hidden" data-prof-el="macroBox">
+              <div class="prof-auto-macro-head">
+                <span class="prof-macro-status" data-prof-el="macroStatus">Recording live interactions…</span>
+                <div class="prof-cap-actions">
+                  <button type="button" class="prof-mini-btn" data-prof-act="macro-undo">Undo</button>
+                  <button type="button" class="prof-mini-btn danger" data-prof-act="macro-discard">Discard</button>
+                </div>
+              </div>
+              <div class="prof-macro-chips" data-prof-el="macroChips">
+                <span class="prof-muted">Interact with the Android screen (tap, swipe, buttons, text) to capture steps.</span>
+              </div>
+              <div class="prof-macro-save">
+                <input type="text" class="prof-search-input prof-macro-input" data-prof-el="macroNameInput" placeholder="Flow name (e.g. Checkout Scroll)…" autocomplete="off" spellcheck="false" />
+                <div class="prof-seg-track" data-prof-el="macroPresetSeg">
+                  <button type="button" class="prof-seg-opt active" data-macro-preset="ui_jank">UI Jank</button>
+                  <button type="button" class="prof-seg-opt" data-macro-preset="startup">Startup</button>
+                  <button type="button" class="prof-seg-opt" data-macro-preset="full">Full</button>
+                </div>
+                <button type="button" class="prof-primary-btn" data-prof-act="macro-save">Save Flow</button>
+              </div>
+            </div>
+
+            <!-- Collapsible Scenario Steps Preview -->
+            <div class="prof-auto-steps hidden" data-prof-el="autoStepsBox"></div>
+
+            <!-- Collapsible Import Scenario JSON -->
+            <div class="prof-auto-import hidden" data-prof-el="autoImportBox">
+              <div class="prof-auto-config-head">
+                <strong>Import Scenario JSON (Schema v1)</strong>
+                <button type="button" class="prof-mini-btn" data-prof-act="auto-import-toggle">Close</button>
+              </div>
+              <textarea class="prof-json-area" data-prof-el="autoImportText" rows="5" spellcheck="false" placeholder='{"schemaVersion":1,"name":"Feed Scroll","tracePreset":"ui_jank","steps":[{"type":"swipe","startRx":0.5,"startRy":0.78,"endRx":0.5,"endRy":0.22,"durationMs":220},{"type":"wait","ms":500}],"budgets":{"maxP95Ms":16.6,"maxJankPct":5}}'></textarea>
+              <div class="prof-auto-config-foot">
+                <span class="prof-muted">Supports tap, swipe, type, button, launch, force_stop, open_url, wait, repeat</span>
+                <button type="button" class="prof-primary-btn" data-prof-act="auto-import-save">Save &amp; Select</button>
+              </div>
+            </div>
+
+            <!-- Active Automation Execution Progress -->
+            <div class="prof-auto-progress hidden" data-prof-el="autoProgress">
+              <div class="prof-auto-prog-top">
+                <span class="prof-auto-prog-phase" data-prof-el="autoProgPhase">Starting…</span>
+                <span class="prof-muted" data-prof-el="autoProgTime">0s</span>
+              </div>
+              <div class="prof-auto-prog-track"><div class="prof-auto-prog-fill" data-prof-el="autoProgFill"></div></div>
+            </div>
+
+            <!-- Diagnostic Report Card for Selected Automation Run -->
+            <div class="prof-auto-report" data-prof-el="autoReport">
+              <div class="prof-empty-sm">Select a benchmark preset (e.g. <b>Cold Startup</b> or <b>Scroll Jank</b>) and click <b>Run</b> to capture Perfetto traces, run PerfettoSQL diagnostics, and compare Before vs After baselines.</div>
+            </div>
+
+            <!-- Saved Automation Runs History -->
+            <div class="prof-section">
+              <div class="prof-section-head">
+                <span>Benchmark History</span>
+                <span class="prof-muted" data-prof-el="autoRunsMeta">0 runs</span>
+              </div>
+              <div class="prof-cap-list" data-prof-el="autoRunList">
+                <div class="prof-empty-sm">No automated benchmark runs yet.</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- ANDROID MANUAL PERFETTO PANE -->
+          <div class="prof-manual-pane hidden" data-prof-el="manualPane">
+            <div class="prof-rec-bar">
+              <div class="agy-select prof-select-sm grow" data-prof-el="sysPresetSel" data-value="${esc(st.sysPreset)}"></div>
+              <div class="prof-seg-track" data-prof-el="sysDurSeg">
+                <button type="button" class="prof-seg-opt" data-sys-dur="5">5s</button>
+                <button type="button" class="prof-seg-opt active" data-sys-dur="8">8s</button>
+                <button type="button" class="prof-seg-opt" data-sys-dur="15">15s</button>
+              </div>
+              <button type="button" class="prof-primary-btn" data-prof-act="rec-sys">
+                <span class="prof-rec-dot"></span>
+                <span data-prof-el="sysRecLabel">Record</span>
+              </button>
+            </div>
+
+            <div class="prof-sys-hint">
+              Records native <code>.perfetto-trace</code> and runs <b>PerfettoSQL TraceProcessor</b> automatically after pull. Open in <b>ui.perfetto.dev</b> or attach diagnostics to Chat.
+            </div>
+
+            <div class="prof-cap-list cards" data-prof-el="sysCapList">
+              <div class="prof-empty-sm">No manual Perfetto traces recorded yet.</div>
+            </div>
+          </div>
+            `
+            : `
         <div class="prof-rec-bar">
           <div class="agy-select prof-select-sm grow" data-prof-el="sysPresetSel" data-value="${esc(st.sysPreset)}"></div>
           <div class="prof-seg-track" data-prof-el="sysDurSeg">
@@ -585,16 +805,14 @@ export function createProfilerController({
         </div>
 
         <div class="prof-sys-hint">
-          ${
-            isAndroid
-              ? "Records native <code>.perfetto-trace</code> (ftrace scheduling, SurfaceFlinger FrameTimeline, Choreographer VSync, RN Systrace). Open in <b>ui.perfetto.dev</b> or attach summary to Chat."
-              : "Records native Xcode Instruments <code>.trace</code> bundles via <code>xcrun xctrace</code>. Inspect schemas inline, open 1-click in <b>Xcode Instruments</b>, or attach summary to Chat."
-          }
+          Records native Xcode Instruments <code>.trace</code> bundles via <code>xcrun xctrace</code>. Inspect schemas inline, open 1-click in <b>Xcode Instruments</b>, or attach summary to Chat.
         </div>
 
         <div class="prof-cap-list cards" data-prof-el="sysCapList">
           <div class="prof-empty-sm">No system traces recorded yet.</div>
         </div>
+            `
+        }
       </div>
     </div>
   `;
@@ -670,6 +888,43 @@ export function createProfilerController({
     sysRecBtn: q('[data-prof-act="rec-sys"]'),
     sysRecLabel: q('[data-prof-el="sysRecLabel"]'),
     sysCapList: q('[data-prof-el="sysCapList"]'),
+    // Android Perfetto Automation elements (null on iOS)
+    autoPane: q('[data-prof-el="autoPane"]'),
+    manualPane: q('[data-prof-el="manualPane"]'),
+    autoScenarioMount: q('[data-prof-el="autoScenarioSel"]'),
+    autoRunBtn: q('[data-prof-el="autoRunBtn"]'),
+    autoRunDot: q('[data-prof-el="autoRunDot"]'),
+    autoRunLabel: q('[data-prof-el="autoRunLabel"]'),
+    autoDelScenarioBtn: q('[data-prof-el="autoDelScenarioBtn"]'),
+    autoStepsBtn: q('[data-prof-el="autoStepsBtn"]'),
+    autoStepsBox: q('[data-prof-el="autoStepsBox"]'),
+    autoImportBtn: q('[data-prof-el="autoImportBtn"]'),
+    autoImportBox: q('[data-prof-el="autoImportBox"]'),
+    autoImportText: q('[data-prof-el="autoImportText"]'),
+    autoProgress: q('[data-prof-el="autoProgress"]'),
+    autoProgPhase: q('[data-prof-el="autoProgPhase"]'),
+    autoProgTime: q('[data-prof-el="autoProgTime"]'),
+    autoProgFill: q('[data-prof-el="autoProgFill"]'),
+    autoReport: q('[data-prof-el="autoReport"]'),
+    autoRunsMeta: q('[data-prof-el="autoRunsMeta"]'),
+    autoRunList: q('[data-prof-el="autoRunList"]'),
+    autoTrigPill: q('[data-prof-el="autoTrigPill"]'),
+    autoTrigDot: q('[data-prof-el="autoTrigDot"]'),
+    autoTrigLabel: q('[data-prof-el="autoTrigLabel"]'),
+    autoTrigPanel: q('[data-prof-el="autoTrigPanel"]'),
+    autoTrigToggleBtn: q('[data-prof-el="autoTrigToggleBtn"]'),
+    autoTrigMeta: q('[data-prof-el="autoTrigMeta"]'),
+    trigJank: q('[data-prof-el="trigJank"]'),
+    trigP95: q('[data-prof-el="trigP95"]'),
+    trigRn: q('[data-prof-el="trigRn"]'),
+    trigDur: q('[data-prof-el="trigDur"]'),
+    trigCool: q('[data-prof-el="trigCool"]'),
+    macroBtn: q('[data-prof-el="macroBtn"]'),
+    macroBtnLabel: q('[data-prof-el="macroBtnLabel"]'),
+    macroBox: q('[data-prof-el="macroBox"]'),
+    macroStatus: q('[data-prof-el="macroStatus"]'),
+    macroChips: q('[data-prof-el="macroChips"]'),
+    macroNameInput: q('[data-prof-el="macroNameInput"]'),
   };
 
   // Mount standard AGY Minimal Custom Selects (zero native <select> elements)
@@ -766,6 +1021,59 @@ export function createProfilerController({
       st.sysPreset = val;
     },
   });
+
+  const buildScenarioOptions = () => {
+    const builtins = st.autoScenarios.filter((s) => s.builtin);
+    const customs = st.autoScenarios.filter((s) => !s.builtin);
+    const toOpt = (sc) => {
+      const hasBase = Boolean(st.autoBaselines[sc.id]);
+      return {
+        value: sc.id,
+        label: sc.name,
+        shortLabel: sc.name,
+        hint: `${sc.tracePreset || "ui_jank"} · ${sc.defaultIterations || 1}×${hasBase ? " · ★ Base" : ""}`,
+        dot: hasBase ? "#3ddc84" : sc.builtin ? "#60a5fa" : "#f59e0b",
+      };
+    };
+    const opts = [];
+    if (builtins.length) {
+      opts.push({ group: "Built-in Benchmarks" });
+      for (const s of builtins) opts.push(toOpt(s));
+    }
+    if (customs.length) {
+      opts.push({ group: "Saved Flows" });
+      for (const s of customs) opts.push(toOpt(s));
+    }
+    if (!opts.length) {
+      opts.push({ value: "cold_startup", label: "Cold Startup (TTID)", hint: "startup · 3×" });
+    }
+    return opts;
+  };
+
+  const autoScenarioSelect =
+    isAndroid && el.autoScenarioMount
+      ? makeSelect({
+          mountEl: el.autoScenarioMount,
+          options: buildScenarioOptions(),
+          value: st.selectedScenarioId,
+          searchable: true,
+          searchPlaceholder: "Search benchmarks or flows…",
+          menuMaxWidth: 320,
+          onChange: (val) => {
+            st.selectedScenarioId = val;
+            const sc = st.autoScenarios.find((s) => s.id === val);
+            if (sc?.defaultIterations) {
+              const allowed = [1, 3, 5];
+              const nearest = allowed.reduce((a, b) => (Math.abs(b - sc.defaultIterations) < Math.abs(a - sc.defaultIterations) ? b : a), 1);
+              st.autoIterations = nearest;
+              container.querySelectorAll("[data-auto-iter]").forEach((b) => {
+                b.classList.toggle("active", Number(b.dataset.autoIter) === st.autoIterations);
+              });
+            }
+            renderAutomationView();
+          },
+        })
+      : null;
 
   // Sync legend dots with exact plotted series colors for current theme
   function syncChartLegends(c) {
@@ -1770,7 +2078,392 @@ export function createProfilerController({
     }
   }
 
+  function syncMacroUI() {
+    if (!isAndroid || !el.macroBox) return;
+    const showBox = st.macroRecording || st.macroReviewing;
+    el.macroBox.classList.toggle("hidden", !showBox);
+    if (el.macroBtn) {
+      el.macroBtn.classList.toggle("recording", st.macroRecording);
+      el.macroBtnLabel.textContent = st.macroRecording
+        ? `Stop (${st.macroSteps.filter((s) => s.type !== "wait").length})`
+        : "Record Flow";
+    }
+    if (!showBox) return;
+
+    const actionCount = st.macroSteps.filter((s) => s.type !== "wait").length;
+    el.macroStatus.textContent = st.macroRecording
+      ? `Recording touches, swipes, keys & buttons — ${actionCount} action${actionCount === 1 ? "" : "s"} (${st.macroSteps.length} steps)`
+      : `Captured ${actionCount} action${actionCount === 1 ? "" : "s"} — name & save your flow`;
+
+    if (st.macroSteps.length) {
+      el.macroChips.innerHTML = st.macroSteps
+        .map((step, i) => `<span class="prof-step-chip kind-${esc(step.type)}">${i + 1}. ${esc(formatStepChip(step))}</span>`)
+        .join("");
+    } else {
+      el.macroChips.innerHTML = `<span class="prof-muted">Interact directly with the Android screen to capture repeatable steps.</span>`;
+    }
+  }
+
+  function renderAutoDiagnosticReport(run) {
+    if (!run) {
+      return `<div class="prof-empty-sm">Select a benchmark preset (e.g. <b>Cold Startup</b> or <b>Scroll Jank</b>) and click <b>Run</b> to capture Perfetto traces, run PerfettoSQL diagnostics, and compare Before vs After baselines.</div>`;
+    }
+
+    const s = run.summary || {};
+    const budgetStatus = String(run.budget?.status || "info").toLowerCase();
+    const isBaseline = st.autoBaselines[run.scenarioId] === run.id;
+    const hasScenarioBase = Boolean(st.autoBaselines[run.scenarioId]);
+
+    const fmtDeltaTag = (metricKey) => {
+      const dr = run.diff?.rows?.find((r) => r.key === metricKey);
+      if (!dr || dr.status === "unchanged") return "";
+      const sign = dr.deltaPct > 0 ? "+" : "";
+      const cls = dr.status === "improved" ? "good" : "bad";
+      return `<span class="prof-auto-delta ${cls}">${sign}${dr.deltaPct}%</span>`;
+    };
+
+    const kpis = [];
+    if (s.ttidMs != null) {
+      const range = run.stats?.ttidMs && run.stats.ttidMs.samples?.length > 1
+        ? `${run.stats.ttidMs.min}–${run.stats.ttidMs.max}ms`
+        : s.startupType || "cold";
+      kpis.push({ label: "Startup TTID", val: `${s.ttidMs}ms`, sub: range, delta: fmtDeltaTag("ttidMs") });
+    }
+    if (s.jankyPct != null) {
+      kpis.push({
+        label: "Frame Jank",
+        val: `${s.jankyPct}%`,
+        sub: s.totalFrames ? `${s.jankyFrames}/${s.totalFrames} frames` : s.fps ? `${s.fps} fps` : "—",
+        delta: fmtDeltaTag("jankyPct"),
+      });
+    }
+    if (s.p95Ms != null) {
+      kpis.push({
+        label: "P95 Frame",
+        val: `${s.p95Ms}ms`,
+        sub: s.p50Ms != null ? `P50 ${s.p50Ms} · P99 ${s.p99Ms ?? "—"}` : s.fps ? `${s.fps} fps` : "—",
+        delta: fmtDeltaTag("p95Ms"),
+      });
+    }
+    if (s.mainStallMaxMs != null && kpis.length < 4) {
+      kpis.push({
+        label: "Main Stall",
+        val: `${s.mainStallMaxMs}ms`,
+        sub: s.binderMainTotalMs ? `Binder ${s.binderMainTotalMs}ms` : s.rnJsStallMaxMs ? `RN JS ${s.rnJsStallMaxMs}ms` : "max slice",
+        delta: fmtDeltaTag("mainStallMaxMs"),
+      });
+    }
+    if (s.peakRssMB != null && kpis.length < 4) {
+      kpis.push({
+        label: "Peak RSS",
+        val: fmtMB(s.peakRssMB),
+        sub: s.deltaRssMB != null ? `Δ ${s.deltaRssMB >= 0 ? "+" : ""}${s.deltaRssMB} MB` : "process memory",
+        delta: fmtDeltaTag("peakRssMB"),
+      });
+    }
+
+    const diffHtml = run.diff?.rows?.length
+      ? `<div class="prof-auto-subblock">
+          <div class="prof-auto-subhead">
+            <span>Before vs After Regression Diff</span>
+            <span class="prof-budget-pill verdict-${esc(run.diff.verdict)}">${esc(run.diff.verdict.toUpperCase())}</span>
+          </div>
+          <div class="prof-table-wrap">
+            <table class="prof-table">
+              <thead><tr><th>Metric</th><th class="num">Baseline</th><th class="num">Current</th><th class="num">Delta</th></tr></thead>
+              <tbody>${run.diff.rows
+                .map((r) => {
+                  const sign = r.delta > 0 ? "+" : "";
+                  const cls = r.status === "improved" ? "txt-ok" : r.status === "regressed" ? "txt-err" : "prof-muted";
+                  return `<tr>
+                    <td>${esc(r.label)}</td>
+                    <td class="num mono">${esc(r.baseline)}${esc(r.unit)}</td>
+                    <td class="num mono">${esc(r.candidate)}${esc(r.unit)}</td>
+                    <td class="num mono ${cls}">${sign}${esc(r.delta)}${esc(r.unit)} (${sign}${esc(r.deltaPct)}%)</td>
+                  </tr>`;
+                })
+                .join("")}</tbody>
+            </table>
+          </div>
+        </div>`
+      : "";
+
+    const startupBarsHtml = run.startup?.breakdowns?.length
+      ? `<div class="prof-auto-subblock">
+          <div class="prof-auto-subhead">
+            <span>Startup Phase Breakdown</span>
+            <span class="prof-muted">${esc(run.startup.startupType || "cold")} · ${run.startup.ttidMs}ms</span>
+          </div>
+          <div class="prof-auto-bars">
+            ${run.startup.breakdowns
+              .slice(0, 6)
+              .map(
+                (b) => `<div class="prof-auto-barrow">
+                  <span class="prof-auto-barlbl" title="${esc(b.reason)}">${esc(b.reason)}</span>
+                  <div class="prof-core-track"><div class="prof-core-fill" style="width:${Math.min(100, Math.max(3, b.pct))}%"></div></div>
+                  <span class="prof-auto-barval">${b.ms}ms · ${b.pct}%</span>
+                </div>`
+              )
+              .join("")}
+          </div>
+        </div>`
+      : "";
+
+    const bottlenecksHtml = run.bottlenecks?.length
+      ? `<div class="prof-auto-subblock">
+          <div class="prof-auto-subhead">
+            <span>Top Ranked Bottlenecks</span>
+            <span class="prof-muted">${run.bottlenecks.length} findings</span>
+          </div>
+          <div class="prof-alerts">
+            ${run.bottlenecks
+              .slice(0, 5)
+              .map((b) => {
+                const sev = b.severity === "error" ? "error" : b.severity === "warn" ? "warn" : "info";
+                const badge = sev === "error" ? "CRIT" : sev === "warn" ? "WARN" : "INFO";
+                return `<div class="prof-alert ${sev}">
+                  <span class="prof-alert-badge ${sev}">${badge}</span>
+                  <div class="prof-alert-body">
+                    <strong>${esc(b.title)}${b.tsRelMs ? ` <span class="prof-muted">@ ${b.tsRelMs}ms</span>` : ""}</strong>
+                    <span title="${esc(b.detail)}">${esc(b.detail)}</span>
+                  </div>
+                </div>`;
+              })
+              .join("")}
+          </div>
+        </div>`
+      : "";
+
+    const worstFramesHtml = run.worstFrames?.length
+      ? `<div class="prof-auto-subblock">
+          <div class="prof-auto-subhead">
+            <span>Worst Janky Frames → Culprit Slices</span>
+            <span class="prof-muted">Top ${run.worstFrames.length}</span>
+          </div>
+          <div class="prof-table-wrap">
+            <table class="prof-table">
+              <thead><tr><th>@ Time</th><th class="num">Dur</th><th>Cause</th><th>Main / Render / RN Slice</th></tr></thead>
+              <tbody>${run.worstFrames
+                .slice(0, 5)
+                .map((wf) => {
+                  const sliceText = wf.topRnSlice || wf.topMainSlice || wf.topRenderSlice || "—";
+                  return `<tr>
+                    <td class="mono">${wf.tsRelMs}ms</td>
+                    <td class="num mono ${wf.durMs >= 33 ? "txt-err" : ""}">${wf.durMs}ms</td>
+                    <td class="clip" title="${esc(wf.jankType)}">${esc(wf.jankType)}</td>
+                    <td class="mono clip" title="${esc(sliceText)}">${esc(sliceText)}</td>
+                  </tr>`;
+                })
+                .join("")}</tbody>
+            </table>
+          </div>
+        </div>`
+      : "";
+
+    const budgetsHtml = run.budget?.checks?.length
+      ? `<div class="prof-auto-checks">
+          ${run.budget.checks
+            .map(
+              (c) => `<span class="prof-check-pill ${c.passed ? "pass" : c.status === "warn" ? "warn" : "fail"}">${c.passed ? "✓" : "✗"} ${esc(c.label)} ${c.actual}${esc(c.unit)} / ${c.limit}${esc(c.unit)}</span>`
+            )
+            .join("")}
+        </div>`
+      : "";
+
+    return `
+      <div class="prof-auto-rep-head">
+        <div class="prof-auto-rep-title">
+          <strong>${esc(run.scenarioName || run.label)}</strong>
+          <span class="prof-budget-pill status-${esc(budgetStatus)}">${esc(budgetStatus.toUpperCase())}</span>
+          ${isBaseline ? `<span class="prof-base-pill">★ BASELINE</span>` : ""}
+          ${run.trigger === "auto_anomaly" ? `<span class="prof-auto-tag">AUTO</span>` : ""}
+        </div>
+        <div class="prof-muted">${esc(shortPkgName(run.packageName))} · ${s.iterations || 1}× · ${run.elapsedSec || 0}s · ${fmtTime(run.ts)}</div>
+      </div>
+
+      <div class="prof-auto-rep-actions">
+        <button type="button" class="prof-mini-btn ${isBaseline ? "tonal" : ""}" data-auto-base="${esc(run.id)}">${isBaseline ? "★ Baseline" : "Set Baseline"}</button>
+        ${hasScenarioBase ? `<button type="button" class="prof-mini-btn tonal" data-auto-rerun="${esc(run.scenarioId)}">Re-run &amp; Diff</button>` : ""}
+        ${run.tracePath ? `<button type="button" class="prof-mini-btn tonal" data-open-perfetto="${esc(run.tracePath)}">Perfetto UI</button>` : ""}
+        ${run.tracePath ? `<button type="button" class="prof-mini-btn" data-open-cap="${esc(run.tracePath)}" data-reveal="1">Reveal</button>` : ""}
+        <button type="button" class="prof-mini-btn" data-attach-auto="${esc(run.id)}">Attach</button>
+      </div>
+
+      ${
+        kpis.length
+          ? `<div class="prof-auto-kpis">
+              ${kpis
+                .map(
+                  (k) => `<div class="prof-auto-kpi">
+                    <div class="prof-auto-kpi-top"><span class="prof-kpi-label">${esc(k.label)}</span>${k.delta}</div>
+                    <div class="prof-auto-kpi-val">${esc(k.val)}</div>
+                    <div class="prof-kpi-sub">${esc(k.sub)}</div>
+                  </div>`
+                )
+                .join("")}
+            </div>`
+          : ""
+      }
+
+      ${budgetsHtml}
+      ${diffHtml}
+      ${startupBarsHtml}
+      ${bottlenecksHtml}
+      ${worstFramesHtml}
+    `;
+  }
+
+  function renderAutomationView() {
+    if (!isAndroid || !el.autoPane) return;
+
+    // Sync scenario selector options cleanly
+    const sig = `${st.selectedScenarioId}|${st.autoScenarios.map((s) => `${s.id}:${s.name}:${st.autoBaselines[s.id] || ""}`).join(",")}`;
+    if (sig !== st.lastAutoScenarioSig && autoScenarioSelect) {
+      st.lastAutoScenarioSig = sig;
+      if (st.autoScenarios.length && !st.autoScenarios.some((s) => s.id === st.selectedScenarioId)) {
+        st.selectedScenarioId = st.autoScenarios[0].id;
+      }
+      autoScenarioSelect.setOptions(buildScenarioOptions(), st.selectedScenarioId);
+    }
+
+    const curScenario = st.autoScenarios.find((s) => s.id === st.selectedScenarioId) || null;
+    if (el.autoDelScenarioBtn) {
+      el.autoDelScenarioBtn.classList.toggle("hidden", !curScenario || Boolean(curScenario.builtin));
+    }
+
+    // Active run progress & Run/Cancel CTA
+    const active = st.autoActiveRun;
+    if (el.autoRunBtn) {
+      el.autoRunBtn.classList.toggle("recording", Boolean(active));
+      el.autoRunDot?.classList.toggle("hidden", !active);
+      el.autoRunLabel.textContent = active ? "Cancel" : "Run";
+    }
+    if (el.autoProgress) {
+      el.autoProgress.classList.toggle("hidden", !active);
+      if (active) {
+        el.autoProgPhase.textContent = active.phase || "Running…";
+        el.autoProgTime.textContent = `${Math.max(0, Math.round((Date.now() - (active.startedAt || Date.now())) / 1000))}s`;
+        const total = Math.max(1, active.totalIterations || 1);
+        const stepFrac = active.totalSteps ? (active.stepIndex || 0) / active.totalSteps : 0.5;
+        const pct = Math.min(96, Math.max(8, Math.round((((Math.max(1, active.iteration || 1) - 1) + stepFrac) / total) * 100)));
+        el.autoProgFill.style.width = `${pct}%`;
+      }
+    }
+
+    // Auto-Trigger pill & panel state
+    const trig = st.autoTrigger || {};
+    if (el.autoTrigPill) {
+      el.autoTrigPill.classList.toggle("tonal", Boolean(trig.enabled));
+      el.autoTrigDot?.classList.toggle("on", Boolean(trig.enabled));
+      el.autoTrigLabel.textContent = trig.enabled ? `Auto-Trigger: On` : "Auto-Trigger: Off";
+    }
+    if (el.autoTrigPanel) {
+      el.autoTrigPanel.classList.toggle("hidden", !st.autoTriggerOpen);
+      if (el.autoTrigToggleBtn) {
+        el.autoTrigToggleBtn.textContent = trig.enabled ? "Disable" : "Enable";
+        el.autoTrigToggleBtn.classList.toggle("tonal", !trig.enabled);
+        el.autoTrigToggleBtn.classList.toggle("danger", Boolean(trig.enabled));
+      }
+      if (el.autoTrigMeta) {
+        el.autoTrigMeta.textContent = trig.triggerCount ? `${trig.triggerCount} auto-captures recorded` : "Idle · waits for live anomalies";
+      }
+      // Sync input values only when not focused so typing isn't clobbered by 1Hz poll
+      const syncInp = (inp, val) => {
+        if (inp && document.activeElement !== inp && val !== undefined) inp.value = String(val);
+      };
+      syncInp(el.trigJank, trig.jankPctThreshold);
+      syncInp(el.trigP95, trig.p95MsThreshold);
+      syncInp(el.trigRn, trig.rnJsPctThreshold);
+      syncInp(el.trigDur, trig.durationSec);
+      syncInp(el.trigCool, trig.cooldownSec);
+    }
+
+    // Steps preview collapsible
+    if (el.autoStepsBox) {
+      el.autoStepsBox.classList.toggle("hidden", !st.autoStepsExpanded);
+      el.autoStepsBtn?.classList.toggle("tonal", st.autoStepsExpanded);
+      if (st.autoStepsExpanded && curScenario) {
+        const pre = curScenario.preSteps || [];
+        const main = curScenario.steps || [];
+        el.autoStepsBox.innerHTML = `
+          <div class="prof-auto-steps-desc">${esc(curScenario.description || "Custom Perfetto benchmark flow.")}</div>
+          ${
+            pre.length
+              ? `<div class="prof-steps-row"><span class="prof-muted">Pre:</span>${pre.map((s) => `<span class="prof-step-chip kind-${esc(s.type)}">${esc(formatStepChip(s))}</span>`).join("")}</div>`
+              : ""
+          }
+          <div class="prof-steps-row"><span class="prof-muted">Trace (${esc(curScenario.tracePreset)}):</span>${main.map((s) => `<span class="prof-step-chip kind-${esc(s.type)}">${esc(formatStepChip(s))}</span>`).join("")}</div>
+        `;
+      }
+    }
+
+    // Import JSON collapsible
+    if (el.autoImportBox) {
+      el.autoImportBox.classList.toggle("hidden", !st.autoImportOpen);
+      el.autoImportBtn?.classList.toggle("tonal", st.autoImportOpen);
+    }
+
+    syncMacroUI();
+
+    // Auto-select latest completed run when a new run lands
+    if (st.autoRuns.length && (!st.selectedAutoRunId || !st.autoRuns.some((r) => r.id === st.selectedAutoRunId))) {
+      st.selectedAutoRunId = st.autoRuns[0].id;
+    }
+    const selRun = st.autoRuns.find((r) => r.id === st.selectedAutoRunId) || st.autoRuns[0] || null;
+    if (el.autoReport) {
+      el.autoReport.innerHTML = renderAutoDiagnosticReport(selRun);
+    }
+
+    // History list
+    if (el.autoRunsMeta) {
+      el.autoRunsMeta.textContent = `${st.autoRuns.length} run${st.autoRuns.length === 1 ? "" : "s"}`;
+    }
+    if (el.autoRunList) {
+      el.autoRunList.innerHTML = st.autoRuns.length
+        ? st.autoRuns
+            .map((r) => {
+              const s = r.summary || {};
+              const isBase = st.autoBaselines[r.scenarioId] === r.id;
+              const bStatus = String(r.budget?.status || "info").toLowerCase();
+              const kpiStr = [
+                s.ttidMs != null ? `TTID ${s.ttidMs}ms` : null,
+                s.jankyPct != null ? `Jank ${s.jankyPct}%` : null,
+                s.p95Ms != null ? `P95 ${s.p95Ms}ms` : null,
+                s.peakRssMB != null ? fmtMB(s.peakRssMB) : null,
+              ]
+                .filter(Boolean)
+                .join(" · ");
+              return `<div class="prof-cap-row ${selRun && selRun.id === r.id ? "active" : ""}" data-select-autorun="${esc(r.id)}">
+                <div class="prof-cap-info">
+                  <div class="prof-autorun-row-head">
+                    <strong>${esc(r.scenarioName || r.label)}</strong>
+                    <span class="prof-budget-pill status-${esc(bStatus)}">${esc(bStatus.toUpperCase())}</span>
+                    ${isBase ? `<span class="prof-base-pill">★</span>` : ""}
+                    ${r.trigger === "auto_anomaly" ? `<span class="prof-auto-tag">AUTO</span>` : ""}
+                  </div>
+                  <span>${esc(shortPkgName(r.packageName))} · ${kpiStr || `${r.elapsedSec || 0}s`} · ${fmtTime(r.ts)}</span>
+                </div>
+                <div class="prof-cap-actions">
+                  <button type="button" class="prof-mini-btn danger" data-del-autorun="${esc(r.id)}" aria-label="Delete run">×</button>
+                </div>
+              </div>`;
+            })
+            .join("")
+        : `<div class="prof-empty-sm">No automated benchmark runs yet.</div>`;
+    }
+  }
+
   function renderSystemView() {
+    if (isAndroid && el.autoPane && el.manualPane) {
+      const isAuto = st.sysMode === "automation";
+      el.autoPane.classList.toggle("hidden", !isAuto);
+      el.manualPane.classList.toggle("hidden", isAuto);
+      container.querySelectorAll("[data-sys-mode]").forEach((b) => {
+        b.classList.toggle("active", b.dataset.sysMode === st.sysMode);
+      });
+      if (isAuto) renderAutomationView();
+    }
+
     const rec = st.recordings.system;
     el.sysRecBtn.classList.toggle("recording", Boolean(rec));
     el.sysRecBtn.disabled = Boolean(rec?.finalizing);
@@ -1783,11 +2476,22 @@ export function createProfilerController({
     const sysCaps = st.captures.filter((c) => c.kind === "system");
     el.sysCapList.innerHTML = sysCaps.length
       ? sysCaps
-          .map(
-            (c) => `<div class="prof-cap-row">
+          .map((c) => {
+            const topB = c.analysis?.bottlenecks?.[0];
+            const sqlLine = c.analysis?.ok
+              ? [
+                  c.analysis.startup?.detected ? `TTID ${c.analysis.startup.ttidMs}ms` : null,
+                  c.analysis.frames?.totalFrames ? `Jank ${c.analysis.frames.jankyPct}% · P95 ${c.analysis.frames.p95Ms}ms` : null,
+                  topB ? topB.title : null,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")
+              : "";
+            return `<div class="prof-cap-row">
               <div class="prof-cap-info">
                 <strong>${esc(c.preset || c.engine)} · ${esc(shortPkgName(c.packageName))}</strong>
                 <span>${c.durationSec}s · ${fmtKB(c.sizeKB)} · Avg CPU ${c.summary?.avgCpuPct ?? 0}% · Peak ${fmtMB(c.summary?.peakMemMB || 0)}${c.summary?.jankyPct != null ? ` · Jank ${c.summary.jankyPct}%` : ""} · ${fmtTime(c.ts)}</span>
+                ${sqlLine ? `<span class="prof-sql-hint">${esc(sqlLine)}</span>` : ""}
                 ${c.schemas?.length ? `<span class="prof-schemas">Tables: ${esc(c.schemas.slice(0, 5).join(", "))}</span>` : ""}
               </div>
               <div class="prof-cap-actions">
@@ -1805,8 +2509,8 @@ export function createProfilerController({
                 <button type="button" class="prof-mini-btn" data-attach-sys="${esc(c.id)}">Attach</button>
                 <button type="button" class="prof-mini-btn danger" data-del-cap="${esc(c.id)}" aria-label="Delete trace">×</button>
               </div>
-            </div>`
-          )
+            </div>`;
+          })
           .join("")
       : `<div class="prof-empty-sm">No ${isAndroid ? "Perfetto" : "Xcode Instruments"} traces recorded yet.</div>`;
   }
@@ -1831,6 +2535,18 @@ export function createProfilerController({
     if (Array.isArray(data.anomalies)) st.anomalies = data.anomalies;
     if (data.recordings) st.recordings = data.recordings;
     if (Array.isArray(data.captures)) st.captures = data.captures;
+    if (isAndroid && data.automation) {
+      const prevFirstId = st.autoRuns[0]?.id || null;
+      if (Array.isArray(data.automation.scenarios)) st.autoScenarios = data.automation.scenarios;
+      if (data.automation.baselines) st.autoBaselines = data.automation.baselines;
+      if (Array.isArray(data.automation.runs)) st.autoRuns = data.automation.runs;
+      st.autoActiveRun = data.automation.activeRun || null;
+      if (data.automation.autoTrigger) st.autoTrigger = data.automation.autoTrigger;
+      // Auto-focus newly completed automation run
+      if (st.autoRuns.length && st.autoRuns[0].id !== prevFirstId && prevFirstId !== null) {
+        st.selectedAutoRunId = st.autoRuns[0].id;
+      }
+    }
 
     if (Array.isArray(data.samples) && data.samples.length) {
       for (const s of data.samples) {
@@ -1864,7 +2580,7 @@ export function createProfilerController({
   function ensurePollLoop() {
     if (st.pollTimer) return;
     st.pollTimer = setInterval(() => {
-      if (!st.open && !st.hudPinned && !st.recordings.cpu && !st.recordings.system) {
+      if (!st.open && !st.hudPinned && !st.recordings.cpu && !st.recordings.system && !st.autoActiveRun) {
         clearInterval(st.pollTimer);
         st.pollTimer = null;
         return;
@@ -1937,12 +2653,63 @@ export function createProfilerController({
           }
         }
       }
+    } else if (mode === "automation" && sysCapId) {
+      const run = st.autoRuns.find((r) => r.id === sysCapId) || st.autoRuns[0];
+      if (run) {
+        const s = run.summary || {};
+        lines.push(`- Scenario: **${run.scenarioName}** (${run.tracePreset}, ${s.iterations || 1}×, elapsed ${run.elapsedSec}s)`);
+        lines.push(`- Budget Verdict: **${String(run.budget?.status || "info").toUpperCase()}**`);
+        if (run.tracePath) lines.push(`- Trace File: \`${run.tracePath}\` (${fmtKB(run.sizeKB || 0)})`);
+        lines.push("\n## Aggregated PerfettoSQL Metrics (Median)");
+        if (s.ttidMs != null) lines.push(`- Startup TTID: ${s.ttidMs}ms (${s.startupType || "cold"})`);
+        if (s.jankyPct != null) lines.push(`- Frame Jank: ${s.jankyPct}% (${s.jankyFrames}/${s.totalFrames} frames · ${s.fps ?? 0} fps)`);
+        if (s.p95Ms != null) lines.push(`- Frame Time: P50 ${s.p50Ms ?? "-"}ms · P90 ${s.p90Ms ?? "-"}ms · P95 ${s.p95Ms}ms · P99 ${s.p99Ms ?? "-"}ms`);
+        if (s.mainStallMaxMs != null) lines.push(`- Max Main Thread Stall: ${s.mainStallMaxMs}ms · Sync Binder IPC: ${s.binderMainTotalMs ?? 0}ms · GC: ${s.gcTotalMs ?? 0}ms`);
+        if (s.rnDetected) lines.push(`- React Native JS Stall Max: ${s.rnJsStallMaxMs ?? 0}ms`);
+        if (s.peakRssMB != null) lines.push(`- Peak Process RSS: ${fmtMB(s.peakRssMB)}${s.deltaRssMB != null ? ` (Δ ${s.deltaRssMB >= 0 ? "+" : ""}${s.deltaRssMB} MB)` : ""}`);
+        if (run.diff?.rows?.length) {
+          lines.push(`\n## Before vs After Regression Diff (${String(run.diff.verdict).toUpperCase()})`);
+          for (const r of run.diff.rows) {
+            const sign = r.delta > 0 ? "+" : "";
+            lines.push(`- ${r.label}: ${r.baseline}${r.unit} → ${r.candidate}${r.unit} (${sign}${r.delta}${r.unit} / ${sign}${r.deltaPct}%, ${r.status})`);
+          }
+        }
+        if (run.startup?.breakdowns?.length) {
+          lines.push("\n## Startup Breakdown");
+          for (const b of run.startup.breakdowns.slice(0, 6)) {
+            lines.push(`- ${b.reason}: ${b.ms}ms (${b.pct}%)`);
+          }
+        }
+        if (run.bottlenecks?.length) {
+          lines.push("\n## Top Ranked Bottlenecks");
+          for (const b of run.bottlenecks.slice(0, 6)) {
+            lines.push(`- [${String(b.severity || "info").toUpperCase()}] ${b.title}: ${b.detail}`);
+          }
+        }
+        if (run.worstFrames?.length) {
+          lines.push("\n## Worst Janky Frames");
+          for (const wf of run.worstFrames.slice(0, 5)) {
+            lines.push(`- @ ${wf.tsRelMs}ms (${wf.durMs}ms, ${wf.jankType}): ${wf.topRnSlice || wf.topMainSlice || wf.topRenderSlice || "n/a"}`);
+          }
+        }
+        return {
+          label: `Perfetto Auto · ${run.scenarioName} (${String(run.budget?.status || "done").toUpperCase()})`,
+          description: `Automated PerfettoSQL benchmark & regression report for ${run.packageName}`,
+          text: lines.join("\n"),
+        };
+      }
     } else if (mode === "system" && sysCapId) {
       const c = st.captures.find((x) => x.id === sysCapId);
       if (c) {
         lines.push(`- Trace: ${c.engine} (${c.preset}), ${c.durationSec}s, ${fmtKB(c.sizeKB)}, file: ${c.filePath || "n/a"}`);
         if (c.summary) {
           lines.push(`- Window Metrics: Avg CPU ${c.summary.avgCpuPct}%, Peak CPU ${c.summary.peakCpuPct}%, Peak RAM ${fmtMB(c.summary.peakMemMB || 0)}${c.summary.jankyPct != null ? `, Jank ${c.summary.jankyPct}%, P95 ${c.summary.p95Ms}ms` : ""}`);
+        }
+        if (c.analysis?.bottlenecks?.length) {
+          lines.push("\n## PerfettoSQL Bottlenecks");
+          for (const b of c.analysis.bottlenecks.slice(0, 5)) {
+            lines.push(`- [${String(b.severity || "info").toUpperCase()}] ${b.title}: ${b.detail}`);
+          }
         }
       }
     } else if (latest) {
@@ -2024,6 +2791,80 @@ export function createProfilerController({
     if (sysDurBtn) {
       st.sysDuration = Number(sysDurBtn.dataset.sysDur) || 8;
       container.querySelectorAll("[data-sys-dur]").forEach((b) => b.classList.toggle("active", b === sysDurBtn));
+      return;
+    }
+
+    const sysModeBtn = e.target.closest("[data-sys-mode]");
+    if (sysModeBtn) {
+      st.sysMode = sysModeBtn.dataset.sysMode || "automation";
+      renderSystemView();
+      return;
+    }
+
+    const autoIterBtn = e.target.closest("[data-auto-iter]");
+    if (autoIterBtn) {
+      st.autoIterations = Number(autoIterBtn.dataset.autoIter) || 1;
+      container.querySelectorAll("[data-auto-iter]").forEach((b) => b.classList.toggle("active", b === autoIterBtn));
+      return;
+    }
+
+    const macroPresetBtn = e.target.closest("[data-macro-preset]");
+    if (macroPresetBtn) {
+      st.macroPreset = macroPresetBtn.dataset.macroPreset || "ui_jank";
+      container.querySelectorAll("[data-macro-preset]").forEach((b) => b.classList.toggle("active", b === macroPresetBtn));
+      return;
+    }
+
+    const selAutoRun = e.target.closest("[data-select-autorun]");
+    if (selAutoRun && !e.target.closest("button")) {
+      st.selectedAutoRunId = selAutoRun.dataset.selectAutorun;
+      renderAutomationView();
+      return;
+    }
+
+    const delAutoRun = e.target.closest("[data-del-autorun]");
+    if (delAutoRun) {
+      await callProfiler("auto_delete_run", { runId: delAutoRun.dataset.delAutorun }).catch(() => {});
+      await pollOnce();
+      return;
+    }
+
+    const autoBaseBtn = e.target.closest("[data-auto-base]");
+    if (autoBaseBtn) {
+      const runId = autoBaseBtn.dataset.autoBase;
+      const run = st.autoRuns.find((r) => r.id === runId);
+      try {
+        await callProfiler("auto_set_baseline", { scenarioId: run?.scenarioId, runId });
+        showToast?.(`Pinned "${run?.scenarioName || "run"}" as Baseline`);
+        await pollOnce();
+      } catch (err) {
+        showToast?.(err?.message || "Failed to set baseline", 2600);
+      }
+      return;
+    }
+
+    const autoRerunBtn = e.target.closest("[data-auto-rerun]");
+    if (autoRerunBtn) {
+      const scId = autoRerunBtn.dataset.autoRerun;
+      try {
+        await callProfiler("auto_run", {
+          scenarioId: scId,
+          packageName: st.targetPackage,
+          iterations: st.autoIterations,
+          compareToBaseline: true,
+          background: true,
+        });
+        ensurePollLoop();
+        await pollOnce();
+      } catch (err) {
+        showToast?.(err?.message || "Failed to start benchmark", 3000);
+      }
+      return;
+    }
+
+    const attachAuto = e.target.closest("[data-attach-auto]");
+    if (attachAuto) {
+      onAttachToChat?.(buildAttachSummary("automation", attachAuto.dataset.attachAuto));
       return;
     }
 
@@ -2171,6 +3012,167 @@ export function createProfilerController({
       } catch (err) {
         showToast?.(err?.message || "System trace failed", 3000);
       }
+    } else if (act === "auto-run") {
+      try {
+        if (st.autoActiveRun) {
+          showToast?.("Cancelling automation run…");
+          await callProfiler("auto_cancel", {});
+        } else {
+          const scId = autoScenarioSelect?.getValue() || st.selectedScenarioId;
+          await callProfiler("auto_run", {
+            scenarioId: scId,
+            packageName: st.targetPackage,
+            iterations: st.autoIterations,
+            compareToBaseline: true,
+            background: true,
+          });
+          ensurePollLoop();
+        }
+        await pollOnce();
+      } catch (err) {
+        showToast?.(err?.message || "Automation failed", 3000);
+      }
+    } else if (act === "macro-toggle") {
+      if (st.macroRecording) {
+        st.macroRecording = false;
+        st.macroReviewing = st.macroSteps.length > 0;
+        onMacroRecordingChange?.(false);
+        if (!st.macroSteps.length) showToast?.("No interactions recorded", 1800);
+        else showToast?.(`Captured ${st.macroSteps.length} steps — name & save flow`, 2400);
+      } else {
+        st.macroRecording = true;
+        st.macroReviewing = false;
+        st.macroSteps = [];
+        st.macroLastStepAt = 0;
+        if (el.macroNameInput) el.macroNameInput.value = "";
+        onMacroRecordingChange?.(true);
+        showToast?.("Macro recording started — tap, swipe or type on screen", 2400);
+      }
+      syncMacroUI();
+    } else if (act === "macro-undo") {
+      if (st.macroSteps.length) {
+        st.macroSteps.pop();
+        if (st.macroSteps.length && st.macroSteps[st.macroSteps.length - 1].type === "wait") {
+          st.macroSteps.pop();
+        }
+        syncMacroUI();
+      }
+    } else if (act === "macro-discard") {
+      st.macroRecording = false;
+      st.macroReviewing = false;
+      st.macroSteps = [];
+      onMacroRecordingChange?.(false);
+      syncMacroUI();
+    } else if (act === "macro-save") {
+      if (!st.macroSteps.length) {
+        showToast?.("Record at least one interaction before saving", 2200);
+        return;
+      }
+      const name = (el.macroNameInput?.value || "").trim() || `Recorded Flow ${fmtTime(Date.now())}`;
+      try {
+        const res = await callProfiler("auto_save_scenario", {
+          scenario: {
+            schemaVersion: 1,
+            name,
+            description: `Recorded live macro (${st.macroSteps.filter((s) => s.type !== "wait").length} actions)`,
+            platform: "android",
+            tracePreset: st.macroPreset,
+            defaultIterations: 2,
+            preSteps: [],
+            steps: [...st.macroSteps, { type: "wait", ms: 400 }],
+            budgets: { maxP95Ms: 16.6, maxJankPct: 5, maxMainStallMs: 32 },
+          },
+        });
+        st.macroRecording = false;
+        st.macroReviewing = false;
+        st.macroSteps = [];
+        onMacroRecordingChange?.(false);
+        if (res?.scenario?.id) st.selectedScenarioId = res.scenario.id;
+        st.lastAutoScenarioSig = "";
+        showToast?.(`Saved flow "${name}"`);
+        await pollOnce();
+      } catch (err) {
+        showToast?.(err?.message || "Failed to save flow", 2800);
+      }
+    } else if (act === "auto-steps-toggle") {
+      st.autoStepsExpanded = !st.autoStepsExpanded;
+      renderAutomationView();
+    } else if (act === "auto-import-toggle") {
+      st.autoImportOpen = !st.autoImportOpen;
+      renderAutomationView();
+    } else if (act === "auto-import-save") {
+      const raw = (el.autoImportText?.value || "").trim();
+      if (!raw) {
+        showToast?.("Paste a Scenario JSON definition first", 2200);
+        return;
+      }
+      try {
+        const parsed = JSON.parse(raw);
+        const res = await callProfiler("auto_save_scenario", { scenario: parsed });
+        st.autoImportOpen = false;
+        if (el.autoImportText) el.autoImportText.value = "";
+        if (res?.scenario?.id) st.selectedScenarioId = res.scenario.id;
+        st.lastAutoScenarioSig = "";
+        showToast?.(`Imported "${res?.scenario?.name || "scenario"}"`);
+        await pollOnce();
+      } catch (err) {
+        showToast?.(err?.message || "Invalid Scenario JSON", 3200);
+      }
+    } else if (act === "auto-export") {
+      const sc = st.autoScenarios.find((s) => s.id === st.selectedScenarioId);
+      if (!sc) return;
+      const jsonStr = JSON.stringify(sc, null, 2);
+      try {
+        await callProfiler("copy_clipboard", { text: jsonStr });
+        showToast?.(`Copied "${sc.name}" JSON to clipboard`);
+      } catch {
+        try {
+          await navigator.clipboard.writeText(jsonStr);
+          showToast?.(`Copied "${sc.name}" JSON to clipboard`);
+        } catch {
+          showToast?.("Clipboard export unavailable", 2400);
+        }
+      }
+    } else if (act === "auto-del-scenario") {
+      const sc = st.autoScenarios.find((s) => s.id === st.selectedScenarioId);
+      if (!sc || sc.builtin) return;
+      try {
+        await callProfiler("auto_delete_scenario", { scenarioId: sc.id });
+        st.selectedScenarioId = "cold_startup";
+        st.lastAutoScenarioSig = "";
+        showToast?.(`Deleted flow "${sc.name}"`);
+        await pollOnce();
+      } catch (err) {
+        showToast?.(err?.message || "Failed to delete flow", 2600);
+      }
+    } else if (act === "toggle-trigger-panel") {
+      st.autoTriggerOpen = !st.autoTriggerOpen;
+      renderAutomationView();
+    } else if (act === "auto-trig-toggle") {
+      try {
+        const next = !st.autoTrigger?.enabled;
+        await callProfiler("auto_trigger_config", { autoTrigger: { enabled: next } });
+        showToast?.(next ? "Anomaly Auto-Trigger enabled" : "Anomaly Auto-Trigger disabled");
+        await pollOnce();
+      } catch (err) {
+        showToast?.(err?.message || "Failed to toggle Auto-Trigger", 2600);
+      }
+    } else if (act === "auto-trig-save") {
+      try {
+        await callProfiler("auto_trigger_config", {
+          autoTrigger: {
+            jankPctThreshold: Number(el.trigJank?.value) || 20,
+            p95MsThreshold: Number(el.trigP95?.value) || 40,
+            rnJsPctThreshold: Number(el.trigRn?.value) || 80,
+            durationSec: Number(el.trigDur?.value) || 5,
+            cooldownSec: Number(el.trigCool?.value) || 45,
+          },
+        });
+        showToast?.("Saved Auto-Trigger thresholds");
+        await pollOnce();
+      } catch (err) {
+        showToast?.(err?.message || "Failed to save thresholds", 2600);
+      }
     }
   });
 
@@ -2218,6 +3220,22 @@ export function createProfilerController({
     },
     getState() {
       return st;
+    },
+    isRecordingMacro() {
+      return Boolean(isAndroid && st.macroRecording);
+    },
+    recordMacroStep(step) {
+      if (!isAndroid || !st.macroRecording || !step) return;
+      const now = Date.now();
+      if (st.macroLastStepAt > 0) {
+        const gap = Math.round(now - st.macroLastStepAt);
+        if (gap >= 150) {
+          st.macroSteps.push({ type: "wait", ms: Math.min(4000, gap) });
+        }
+      }
+      st.macroSteps.push(step);
+      st.macroLastStepAt = now;
+      syncMacroUI();
     },
   };
 }

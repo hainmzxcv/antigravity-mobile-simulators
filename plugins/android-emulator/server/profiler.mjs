@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { EXEC_ENV } from "./android.mjs";
+import { PerfettoAutomation, analyzePerfettoTrace } from "./perfetto_automation.mjs";
 
 const execFileAsync = promisify(execFile);
 
@@ -981,10 +982,15 @@ export class AndroidProfiler {
     this.simpleperfEventBySerial = new Map();
     this.pkgCapsCache = new Map();
     this.targetCapabilities = null;
+
+    // Perfetto Automation engine (scenarios, SQL analyzer, baseline diff, anomaly trigger)
+    this.automation = new PerfettoAutomation(androidManager, this, dataDir);
+    this.automation.ensureLoaded().catch(() => {});
   }
 
   dispose() {
     this.stop();
+    this.automation?.cancelRun().catch(() => {});
     if (this.cpuRecording?.proc) {
       try {
         this.cpuRecording.proc.kill("SIGTERM");
@@ -1831,6 +1837,17 @@ done
     }
 
     this.anomalies = alerts;
+
+    // Flight Recorder: optionally auto-trigger a Perfetto capture on severe live anomalies
+    const autoReason = this.automation?.shouldAutoTrigger(sample);
+    if (autoReason && this.serial) {
+      this.automation
+        .triggerAnomalyTrace(this.serial, {
+          packageName: this.resolvedPackage || undefined,
+          reason: autoReason,
+        })
+        .catch(() => {});
+    }
   }
 
   poll({ sinceSeq = 0 } = {}) {
@@ -1872,6 +1889,7 @@ done
           : null,
       },
       captures: this.captures.slice(0, 20),
+      automation: this.automation.getPollState(),
     };
   }
 
@@ -2392,11 +2410,11 @@ done
   // ===========================================================================
   // Deep Capture 3: Perfetto System Trace (.perfetto-trace)
   // ===========================================================================
-  async startSystemTrace(serial, { preset = "ui_jank", durationSec = 8, packageName } = {}) {
+  async startSystemTrace(serial, { preset = "ui_jank", durationSec = 8, packageName, skipAutoAnalyze = false } = {}) {
     if (this.systemRecording) {
       throw new Error("A Perfetto system trace is already recording.");
     }
-    const dur = Math.max(3, Math.min(30, Number(durationSec) || 8));
+    const dur = Math.max(3, Math.min(60, Number(durationSec) || 8));
     const pkg = packageName && packageName !== "__foreground__" && packageName !== "__system__" ? packageName : this.resolvedPackage;
 
     await fs.mkdir(this.dataDir, { recursive: true });
@@ -2406,21 +2424,27 @@ done
 
     const atraceCats =
       preset === "memory"
-        ? ['"dalvik"', '"bionic"', '"am"', '"wm"']
+        ? ['"dalvik"', '"bionic"', '"am"', '"wm"', '"memory"']
+        : preset === "startup"
+        ? ['"am"', '"wm"', '"view"', '"gfx"', '"input"', '"res"', '"dalvik"', '"binder_driver"', '"sched"', '"freq"', '"memory"']
         : preset === "full"
         ? ['"gfx"', '"input"', '"view"', '"wm"', '"am"', '"res"', '"dalvik"', '"binder_driver"', '"sched"', '"freq"', '"idle"', '"power"', '"memory"']
-        : ['"gfx"', '"input"', '"view"', '"wm"', '"am"', '"res"', '"dalvik"', '"sched"', '"freq"'];
+        : ['"gfx"', '"input"', '"view"', '"wm"', '"am"', '"res"', '"dalvik"', '"binder_driver"', '"sched"', '"freq"', '"memory"'];
 
-    const appLine = pkg ? `      atrace_apps: "${pkg}"` : '      atrace_apps: "*"';
+    const appLine =
+      preset === "startup" || preset === "full" || !pkg ? '      atrace_apps: "*"' : `      atrace_apps: "${pkg}"`;
     const pbtxt = `
 buffers: { size_kb: 32768 fill_policy: RING_BUFFER }
-buffers: { size_kb: 4096 fill_policy: RING_BUFFER }
+buffers: { size_kb: 4096 fill_policy: DISCARD }
 data_sources: {
   config {
     name: "linux.ftrace"
     ftrace_config {
       ftrace_events: "sched/sched_switch"
       ftrace_events: "sched/sched_waking"
+      ftrace_events: "sched/sched_process_exit"
+      ftrace_events: "sched/sched_process_free"
+      ftrace_events: "task/task_newtask"
       ftrace_events: "power/cpu_frequency"
       ftrace_events: "power/cpu_idle"
       ${atraceCats.map((c) => `atrace_categories: ${c}`).join("\n      ")}
@@ -2479,6 +2503,7 @@ duration_ms: ${dur * 1000}
       startedAt,
       durationSec: dur,
       startSampleSeq,
+      skipAutoAnalyze: Boolean(skipAutoAnalyze),
       proc,
       donePromise,
     };
@@ -2521,14 +2546,25 @@ duration_ms: ${dur * 1000}
           note = `Failed to pull Perfetto trace: ${formatProfilerError(errOut || e || `exit ${code}`, { pkg: rec.packageName, engine: "perfetto", action: "perfetto" })}`;
         }
 
-        // Aggregate correlated metrics captured during the trace window
+        // Auto-analyze manual Perfetto captures using PerfettoSQL TraceProcessor
+        let analysis = null;
+        if (sizeKB > 0 && !rec.skipAutoAnalyze) {
+          analysis = await analyzePerfettoTrace(rec.localPath, {
+            packageName: rec.packageName || "",
+          }).catch(() => null);
+        }
+
+        // Aggregate correlated metrics captured during the trace window (fallback to PerfettoSQL metrics)
         const winSamples = this.samples.filter((s) => s.seq > rec.startSampleSeq);
         const avgCpu = winSamples.length
           ? round1(winSamples.reduce((a, s) => a + s.cpu.appPct, 0) / winSamples.length)
           : 0;
         const peakCpu = winSamples.length ? round1(Math.max(...winSamples.map((s) => s.cpu.appPct))) : 0;
-        const peakMemMB = winSamples.length ? round1(Math.max(...winSamples.map((s) => s.memory.appPssMB))) : 0;
+        const peakMemMB = winSamples.length
+          ? round1(Math.max(...winSamples.map((s) => s.memory.appPssMB)))
+          : analysis?.memory?.peakRssMB || 0;
         const lastGfx = winSamples.length ? winSamples[winSamples.length - 1].graphics : this.latestGfxinfo;
+        const sqlFrames = analysis?.ok && analysis?.frames?.totalFrames > 0 ? analysis.frames : null;
 
         const capture = {
           id: rec.id,
@@ -2544,10 +2580,12 @@ duration_ms: ${dur * 1000}
             avgCpuPct: avgCpu,
             peakCpuPct: peakCpu,
             peakMemMB,
-            fps: lastGfx?.fps ?? 0,
-            jankyPct: lastGfx?.jankyPct ?? 0,
-            p95Ms: lastGfx?.p95 ?? 0,
+            fps: sqlFrames?.fps ?? lastGfx?.fps ?? 0,
+            jankyPct: sqlFrames?.jankyPct ?? lastGfx?.jankyPct ?? 0,
+            p95Ms: sqlFrames?.p95Ms ?? lastGfx?.p95 ?? 0,
+            ttidMs: analysis?.startup?.detected ? analysis.startup.ttidMs : null,
           },
+          analysis: analysis?.ok ? analysis : null,
           note,
         };
         this.captures.unshift(capture);
