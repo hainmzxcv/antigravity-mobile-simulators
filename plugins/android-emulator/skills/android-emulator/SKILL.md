@@ -1,6 +1,6 @@
 ---
 name: android-emulator
-description: Control and interact with Android Emulators (AVDs) and connected Android devices directly inside Antigravity (live 60/120fps H.264 side pane, touch/swipe/pinch/keyboard, Android Studio Extended Controls including GPS, Battery, Cellular/Network, Phone/SMS, Fingerprint, Snapshots, UI Layout Inspector with chat attachment, App Manager, and Logcat). Use whenever the user wants to open, boot, inspect, test, control, or debug an Android app or Android Emulator.
+description: Control and interact with Android Emulators (AVDs) and connected Android devices directly inside Antigravity (live 60/120fps H.264 side pane, touch/swipe/pinch/keyboard, Android Studio Extended Controls including GPS, Battery, Cellular/Network, Phone/SMS, Fingerprint, Snapshots, UI Layout Inspector with chat attachment, App Manager, Logcat, and HTTP/HTTPS Network Inspector). Use whenever the user wants to open, boot, inspect, test, control, or debug an Android app or Android Emulator.
 ---
 
 # Android Emulator Control
@@ -30,4 +30,5 @@ This plugin gives you full programmatic control over Android Emulators (AVDs) an
    - `demoStatusBar`: `"demo"` / `"clear"` (clean 12:00 / 100% status bar)
    - `clipboardText`: set device clipboard
    - `animationScale`: `0` (disable animations for crisp testing) to `2`
-6. **Debug logs** with `read_logs` (filter by `packageName`, `tag`, `level`, `grep`, `lines`, or `clear: true`).
+6. **Debug logs** with `read_logs` (filter by `packageName`, `tag`, `level`, `exactLevel`, `grep`, `lines`, or `clear: true`).
+7. **Inspect network traffic** with `read_network` (`action: "start" | "stop" | "status" | "list" | "detail" | "clear" | "install_ca" | "bypass_host" | "unbypass_host" | "set_mitm"`): captures HTTP & HTTPS traffic isolated via `adb reverse` + global `http_proxy` with automatic cleanup on stop/exit.

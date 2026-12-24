@@ -219,6 +219,11 @@
               <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3.2" y="4" width="13.6" height="12" rx="2"/><path d="M6.4 8.2L8.4 10l-2 1.8M10.4 11.8h3.2"/></svg>
               <span class="rail-label">Logcat</span>
             </button>
+            <button id="btnNetwork" type="button" class="rail-btn" data-tip="Network Inspector (HTTP/HTTPS Proxy)">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="6.4"/><path d="M3.8 10h12.4M10 3.6a9.6 9.6 0 0 1 0 12.8M10 3.6a9.6 9.6 0 0 0 0 12.8"/></svg>
+              <span class="rail-label">Network</span>
+              <span id="netRailDot" class="rail-live-dot hidden"></span>
+            </button>
             <button id="btnExtended" type="button" class="rail-btn" data-tip="Extended Controls (GPS, Battery, Network, Phone, Snapshots)">
               <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 6h4M12 6h4M4 10h8M16 10h0M4 14h2M10 14h6"/><circle cx="10" cy="6" r="1.8"/><circle cx="14" cy="10" r="1.8"/><circle cx="8" cy="14" r="1.8"/></svg>
               <span class="rail-label">Extended Controls</span>
@@ -604,6 +609,101 @@
 
       <div id="logOutput" class="log-list wrap" role="log" aria-live="polite">
         <div class="log-empty">Click Pull to load recent logcat lines…</div>
+      </div>
+    </section>
+
+    <!-- Floating Drawer 4: Network Inspector (AGY Minimal) -->
+    <section id="networkDrawer" class="drawer network-drawer hidden" aria-label="Network Inspector">
+      <div class="drawer-head">
+        <div class="drawer-title-group">
+          <div class="drawer-title">Network</div>
+          <span id="netCountBadge" class="drawer-sub-pill">0</span>
+          <span id="netPortBadge" class="drawer-sub-pill net-port-pill hidden"></span>
+        </div>
+        <div class="drawer-head-actions">
+          <button id="btnNetToggle" type="button" class="mini-btn live-btn" data-tip="Start / Stop HTTP &amp; HTTPS proxy capture">
+            <span class="live-dot"></span>
+            <span id="netToggleLabel">Start</span>
+          </button>
+          <button id="btnNetMitm" type="button" class="mini-btn active" data-tip="Toggle HTTPS MITM decryption vs Tunnel-only">MITM</button>
+          <button id="btnNetCa" type="button" class="mini-btn" data-tip="HTTPS Root CA certificate setup">CA</button>
+          <button id="btnNetExpand" type="button" class="mini-icon-btn" data-tip="Expand / Compact split view" aria-label="Expand width">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5H3.5V6M10 3.5h2.5V6M6 12.5H3.5V10M10 12.5h2.5V10"/></svg>
+          </button>
+          <button id="btnNetAttach" type="button" class="mini-btn" data-tip="Attach selected request (or summary) to chat">Attach</button>
+          <button id="btnNetClear" type="button" class="mini-btn" data-tip="Clear captured requests">Clear</button>
+          <button id="btnCloseNetwork" type="button" class="drawer-close" aria-label="Close">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <div id="netCaBanner" class="net-ca-banner hidden">
+        <div class="net-ca-head">
+          <span class="net-ca-title">Android HTTPS Decryption Setup</span>
+          <span id="netCaStatusPill" class="drawer-sub-pill">Local CA</span>
+        </div>
+        <p id="netCaDesc" class="net-ca-desc">
+          Proxy traffic is isolated to this Android device via <code>adb reverse</code> and auto-restored on Stop. To decrypt HTTPS, install the local Root CA and allow user CAs in your debug <code>network_security_config.xml</code>.
+        </p>
+        <div class="net-ca-actions">
+          <button id="btnNetInstallCa" type="button" class="primary-btn compact">Push CA &amp; Open Installer</button>
+          <button id="btnNetCopyXml" type="button" class="secondary-btn compact">Copy debug XML</button>
+        </div>
+      </div>
+
+      <div class="log-toolbar">
+        <div id="netMethodSelect" class="agy-select compact" data-value=""></div>
+        <div class="agy-input-wrap grow">
+          <svg class="input-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="7.2" cy="7.2" r="4.4"/><path d="M10.5 10.5L13.5 13.5"/></svg>
+          <input id="netFilter" class="agy-bare-input" type="text" placeholder="Filter URL, host, status, error…" autocomplete="off" spellcheck="false" />
+          <button id="btnNetFilterClear" type="button" class="input-clear-btn hidden" aria-label="Clear filter">×</button>
+        </div>
+      </div>
+
+      <div class="log-meta-bar">
+        <div id="netStatusPills" class="log-level-pills">
+          <button type="button" class="lvl-chip active" data-status="ALL">All</button>
+          <button type="button" class="lvl-chip lvl-I" data-status="2xx">2xx</button>
+          <button type="button" class="lvl-chip lvl-W" data-status="4xx">4xx</button>
+          <button type="button" class="lvl-chip lvl-E" data-status="5xx">5xx</button>
+          <button type="button" class="lvl-chip lvl-E" data-status="ERR">Err</button>
+        </div>
+        <button id="btnNetNoise" type="button" class="noise-toggle active" data-tip="Hide Google / OEM telemetry domains">
+          <span class="noise-dot"></span>
+          <span id="netNoiseLabel">Clean</span>
+        </button>
+      </div>
+
+      <div id="netSplit" class="net-split">
+        <div id="netList" class="net-list" role="list">
+          <div class="log-empty">Click <strong>Start</strong> to route Android HTTP/HTTPS traffic through the local inspector.</div>
+        </div>
+
+        <div id="netDetail" class="net-detail hidden">
+          <div class="net-detail-head">
+            <div class="net-detail-title">
+              <span id="netDetailMethod" class="net-method">GET</span>
+              <span id="netDetailStatus" class="net-status">200</span>
+              <span id="netDetailUrl" class="net-detail-url"></span>
+            </div>
+            <div class="net-detail-actions">
+              <button id="btnNetDetailCurl" type="button" class="mini-btn" data-tip="Copy as cURL command">cURL</button>
+              <button id="btnNetDetailBypass" type="button" class="mini-btn hidden" data-tip="Bypass HTTPS MITM for this SSL-pinned host">Bypass</button>
+              <button id="btnNetDetailAttach" type="button" class="mini-btn" data-tip="Attach this request/response to chat">Attach</button>
+              <button id="btnNetDetailClose" type="button" class="drawer-close" aria-label="Close detail">
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg>
+              </button>
+            </div>
+          </div>
+          <div class="net-detail-tabs" role="tablist">
+            <button type="button" class="net-tab active" data-ntab="response" role="tab">Response</button>
+            <button type="button" class="net-tab" data-ntab="request" role="tab">Request</button>
+            <button type="button" class="net-tab" data-ntab="headers" role="tab">Headers</button>
+            <span id="netDetailMeta" class="net-detail-meta"></span>
+          </div>
+          <div id="netDetailBody" class="net-detail-body"></div>
+        </div>
       </div>
     </section>
 

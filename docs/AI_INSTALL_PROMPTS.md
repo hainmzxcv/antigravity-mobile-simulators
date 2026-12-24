@@ -129,3 +129,13 @@ Using the Android Emulator plugin:
 2. Open our app and test how the map and low-battery banner behave.
 3. Read filtered Error/Warning entries via `read_logs` and summarize any crashes or warnings with file/line references from this codebase.
 ```
+
+### D. Live HTTP/HTTPS API Inspection & Debugging (iOS & Android)
+
+```text
+Debug why checkout is failing on the iOS Simulator (or Android Emulator):
+1. Start the built-in Network Inspector with `read_network(action="start", mitm=true)` (on iOS it auto-trusts the local Root CA; on Android push the CA if needed).
+2. Trigger the checkout flow in the app using `tap`/`type_text`.
+3. Filter failed API calls via `read_network(action="list", statusClass="4xx")` (and `"5xx"` / `"ERR"`), then inspect the exact request/response payloads and headers with `read_network(action="detail", id=...)`.
+4. Stop capture cleanly with `read_network(action="stop")`, then fix the client payload or backend contract bug in this codebase.
+```

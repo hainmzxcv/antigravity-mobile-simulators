@@ -1,6 +1,6 @@
 ---
 name: ios-simulator
-description: Control and interact with macOS iOS Simulators directly inside Antigravity (live streaming side pane, tap/swipe/type, accessibility tree inspection, app installation/launch, deep links, dark mode, GPS location, push notifications, and logs). Use whenever the user wants to open, inspect, test, control, or debug an iOS app or iOS Simulator.
+description: Control and interact with macOS iOS Simulators directly inside Antigravity (live streaming side pane, tap/swipe/type, accessibility tree inspection, app installation/launch, deep links, dark mode, GPS location, push notifications, live unified logs, and HTTP/HTTPS Network Inspector). Use whenever the user wants to open, inspect, test, control, or debug an iOS app or iOS Simulator.
 ---
 
 # iOS Simulator Control Workflow
@@ -27,7 +27,8 @@ Use the bundled `ios-simulator` MCP tools (`sim`) to drive iOS Simulators native
    - Use `press_button(button="home" | "lock" | "siri")` or `rotate="left" | "right"` for hardware actions.
 5. **Verify & debug:**
    - After state-changing actions, re-run `describe_ui` or `screenshot` to confirm the expected screen appeared.
-   - If an app crashes or misbehaves, inspect `read_logs(process="<AppName>", lastSeconds=30)` and check deep links via `app_control(action="open_url", url="...")`.
+   - If an app crashes or misbehaves, inspect `read_logs(processName="<AppName>", lastSeconds=30)` and check deep links via `app_control(action="open_url", url="...")`.
+   - To debug API calls, call `read_network(action="start")` (auto-trusts the local Root CA in the booted simulator keychain and safely toggles & restores the macOS proxy on stop/exit), then `read_network(action="list")` and `read_network(action="detail", id=...)`. Always call `read_network(action="stop")` when finished.
 
 ## Tips & Guardrails
 

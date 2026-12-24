@@ -8,7 +8,7 @@
 [![Platform](https://img.shields.io/badge/Platform-macOS%20%7C%20Linux-1f2328.svg)](#platform-support)
 [![Antigravity](https://img.shields.io/badge/Antigravity-MCP%20Apps-6366f1.svg)](#architecture)
 [![Streaming](https://img.shields.io/badge/Streaming-60%20%2F%20120%20FPS%20H.264-22c55e.svg)](#highlights)
-[![MCP Tools](https://img.shields.io/badge/MCP%20Tools-26%20Tools-f59e0b.svg)](#mcp-tools-reference)
+[![MCP Tools](https://img.shields.io/badge/MCP%20Tools-28%20Tools-f59e0b.svg)](#mcp-tools-reference)
 
 **English** · [Tiếng Việt](./README.vi.md) · [Installation Guide](./docs/INSTALL.md) · [AI Install Prompts](./docs/AI_INSTALL_PROMPTS.md)
 
@@ -22,13 +22,14 @@
 
 ## Why Antigravity Mobile Simulators?
 
-Switch less. Ship mobile apps faster. **Antigravity Mobile Simulators** brings both **iOS Simulator** and **Android Emulator** directly into Antigravity's **Side Pane** and **Global Sidebar** — with a unified **AGY Minimal** dark interface, hardware-accelerated **60/120fps H.264** streaming, click-to-attach **UI Inspectors**, and **26 agent-callable MCP tools** so your AI coding agent can see, tap, type, inspect, mock sensors, and debug mobile apps right alongside your code.
+Switch less. Ship mobile apps faster. **Antigravity Mobile Simulators** brings both **iOS Simulator** and **Android Emulator** directly into Antigravity's **Side Pane** and **Global Sidebar** — with a unified **AGY Minimal** dark interface, hardware-accelerated **60/120fps H.264** streaming, click-to-attach **UI Inspectors**, a built-in **HTTP/HTTPS Network Inspector (MITM Proxy)**, and **28 agent-callable MCP tools** so your AI coding agent can see, tap, type, inspect UI & API traffic, mock sensors, and debug mobile apps right alongside your code.
 
 - **Zero floating windows** — Boot iOS Simulators headless via CoreSimulator or Android AVDs embedded (`-no-window`), rendered natively inside Antigravity.
 - **Native-feeling 60/120fps interactivity** — Hardware VideoToolbox H.264 on iOS (`sim-streamer`) and `scrcpy-server` H.264 on Android, decoded directly on GPU via WebCodecs (`VideoDecoder` + `<canvas>`).
 - **Point & Attach UI Inspector** — Hover over any UI element, inspect its accessibility/view hierarchy, and attach a cropped screenshot + component metadata straight into your Antigravity chat prompt.
+- **Built-in HTTP/HTTPS Network Inspector (Zero External Deps)** — Pure-Node local MITM proxy (`127.0.0.1`) with per-host TLS decryption, JSON pretty-printing, WebSocket capture, SSL Pinning `Bypass Host`, `Copy cURL`, **Attach to Chat**, and automatic proxy cleanup/restore on stop or exit.
 - **Synchronized Multi-Pane Sessions** — Open simulators simultaneously in the Global Sidebar and any conversation Side Pane with instant real-time state sync (boot, stop, switch device, rotate, settings).
-- **Autonomous AI QA & Debugging** — 13 iOS MCP tools + 13 Android MCP tools with companion `SKILL.md` guides and `AGENTS.md` rules so Antigravity agents operate simulators accurately out of the box.
+- **Autonomous AI QA & Debugging** — 14 iOS MCP tools + 14 Android MCP tools with companion `SKILL.md` guides and `AGENTS.md` rules so Antigravity agents operate simulators and diagnose API failures accurately out of the box.
 
 ---
 
@@ -44,6 +45,7 @@ Switch less. Ship mobile apps faster. **Antigravity Mobile Simulators** brings b
 | **UI Inspector → Chat** | Live Accessibility overlay (`AXLabel`, `AXUniqueId`, `AXValue`, logical pt) + **Attach to Chat** | Live Android View Hierarchy overlay (`resource-id`, `content-desc`, `text`, px bounds) + **Attach to Chat** |
 | **Extended Controls** | Apps & Deep Links drawer, simulated GPS, privacy grants, clipboard, simulated APNs push | Full **Extended Controls** drawer: **GPS (Quick + Custom Presets)**, Battery, Cellular/Network, Phone/SMS, Fingerprint, Snapshots, Dev Toggles |
 | **Logs & Diagnostics** | Interactive **iOS Logs Viewer** (app/process filter, `15s`–`5m` window, exact/min level filter, `Live` mode, daemon `Clean`, `Clear`, Attach to Chat) + `read_logs` | Interactive **Logcat Viewer** (app & `Foreground app` filter, exact/min level filter, `Live` mode, HAL `Clean`, search, Attach to Chat) + `read_logs` |
+| **Network Inspector (MITM)** | Pure-Node **HTTP/HTTPS MITM Proxy** with 1-click `simctl keychain` CA trust, safe macOS `networksetup` auto-toggle & atomic restore, JSON viewer, `cURL`, SSL Pinning `Bypass`, Attach to Chat + `read_network` | Pure-Node **HTTP/HTTPS MITM Proxy** via automatic `adb reverse` + device `http_proxy` (auto-cleaned on stop), 1-click CA push + `network_security_config.xml` snippet, JSON viewer, `cURL`, `Bypass`, Attach to Chat + `read_network` |
 | **Headless / Embedded Boot** | Works even with `Simulator.app` closed or minimized | **Boot Embedded** (`-no-window`), Cold Boot, Windowed Boot, Wipe Data, Stop AVD |
 | **Multi-Pane Sync** | Seamless Side Pane & Global Sidebar state updates | Real-time WebSocket Event Sync Bus across Side Pane & Global Sidebar |
 
@@ -81,11 +83,20 @@ Switch less. Ship mobile apps faster. **Antigravity Mobile Simulators** brings b
   </tr>
 </table>
 
-<p align="center">
-  <img src="./assets/android-extended-controls.png" alt="Android Extended Controls Drawer — GPS Quick Presets and Custom Locations" width="52%" />
-  <br />
-  <sub><b>Android Extended Controls</b> — GPS Quick &amp; Custom Saved Presets, Battery, Network, Phone/SMS, Fingerprint, Snapshots &amp; Dev Toggles.</sub>
-</p>
+### Network Inspector (HTTP/HTTPS MITM Proxy) & Extended Controls
+
+<table>
+  <tr>
+    <td width="50%">
+      <img src="./assets/network-inspector.png" alt="Built-in HTTP/HTTPS Network Inspector with JSON response viewer and SSL Pinning detection" />
+      <p align="center"><sub><b>Network Inspector (Android &amp; iOS)</b> — Live HTTP/HTTPS MITM decryption, method/status/search filters, noise Clean toggle, SSL Pinning detection &amp; Bypass Host, JSON pretty-printer, Copy cURL &amp; Attach to Chat.</sub></p>
+    </td>
+    <td width="50%">
+      <img src="./assets/android-extended-controls.png" alt="Android Extended Controls Drawer — GPS Quick Presets and Custom Locations" />
+      <p align="center"><sub><b>Android Extended Controls</b> — GPS Quick &amp; Custom Saved Presets, Battery, Network, Phone/SMS, Fingerprint, Snapshots &amp; Dev Toggles.</sub></p>
+    </td>
+  </tr>
+</table>
 
 ---
 
@@ -140,18 +151,18 @@ Each plugin runs as an independent, self-contained **Antigravity MCP Plugin** (`
 ```mermaid
 flowchart LR
     subgraph AGY["Google Antigravity"]
-        Agent["AI Agent\n(26 MCP Tools + Skills + Rules)"]
+        Agent["AI Agent\n(28 MCP Tools + Skills + Rules)"]
         Pane["Side Pane & Global Sidebar\n(AGY Minimal · WebCodecs Canvas)"]
     end
 
     subgraph IOS["ios-simulator Plugin (macOS)"]
-        IosMcp["MCP Server\n(Node.js · stdio)"]
+        IosMcp["MCP Server + MITM Proxy\n(Node.js · stdio · 127.0.0.1)"]
         SimStream["sim-streamer\n(ObjC · VideoToolbox H.264)"]
-        SimCtl["AXe CLI + xcrun simctl\n(HID Touch · Accessibility)"]
+        SimCtl["AXe CLI + xcrun simctl\n(HID Touch · Accessibility · Keychain)"]
     end
 
     subgraph AND["android-emulator Plugin (macOS / Linux)"]
-        AndMcp["MCP Server\n(Node.js · stdio + Sync Bus)"]
+        AndMcp["MCP Server + MITM Proxy\n(Node.js · stdio + Sync Bus)"]
         Scrcpy["scrcpy-server\n(H.264 Stream + Control)"]
         Adb["adb + Emulator Console\n(AVD · Extended Controls · Logcat)"]
     end
@@ -170,7 +181,7 @@ flowchart LR
 
 ## MCP Tools Reference
 
-Both plugins expose a clean, symmetric set of **13 agent-callable MCP tools each (26 tools total)** so AI agents can drive iOS and Android using consistent mental models:
+Both plugins expose a clean, symmetric set of **14 agent-callable MCP tools each (28 tools total)** so AI agents can drive iOS and Android using consistent mental models:
 
 | Tool Category | iOS Simulator (`ios-simulator_sim`) | Android Emulator (`android-emulator_emu`) | Key Capabilities |
 | :--- | :--- | :--- | :--- |
@@ -182,6 +193,7 @@ Both plugins expose a clean, symmetric set of **13 agent-callable MCP tools each
 | **Apps & Links** | `app_control` | `app_control` | List, install (`.app`/`.apk`), uninstall, launch, terminate, deep links (`open_url`) |
 | **Environment** | `device_settings` | `device_settings` | Dark/light mode, mock GPS, battery, cellular, SMS/call, fingerprint, clipboard, push, snapshots, status bar |
 | **Diagnostics** | `read_logs` | `read_logs` | Filtered iOS unified logs & Android Logcat by tag, process, priority, or pattern |
+| **Network Traffic** | `read_network` | `read_network` | Start/stop local HTTP/HTTPS MITM proxy, trust/push Root CA, filter requests, inspect full headers/bodies & cURL, bypass SSL-pinned hosts |
 
 ---
 

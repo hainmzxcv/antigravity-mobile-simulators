@@ -188,6 +188,7 @@ async function buildUiState(requestedDevice) {
     apps,
     bootedCount: devices.filter((d) => d.state === "Booted").length,
     stream: streamServer.getConnectionInfo(),
+    network: sim.getNetworkStatus(active?.udid || null),
   };
 }
 
@@ -695,6 +696,65 @@ server.registerTool(
   }
 );
 
+server.registerTool(
+  "read_network",
+  {
+    title: "iOS Simulator Network Inspector (HTTP/HTTPS Proxy)",
+    description:
+      "Start/stop local MITM HTTP/HTTPS network capture for iOS Simulator (1-click Root CA install via simctl keychain + automatic macOS proxy toggle & safe restore on stop/exit), list captured requests/responses, inspect full headers/JSON bodies/cURL, or bypass SSL-pinned hosts.",
+    inputSchema: {
+      device: z.string().optional().describe("Simulator UDID or name. Defaults to active booted simulator."),
+      action: z
+        .enum([
+          "status",
+          "start",
+          "stop",
+          "list",
+          "detail",
+          "clear",
+          "install_ca",
+          "bypass_host",
+          "unbypass_host",
+          "set_mitm",
+        ])
+        .optional()
+        .describe("Action to perform (default 'list')."),
+      id: z.number().int().optional().describe("Entry ID when action='detail'."),
+      host: z.string().optional().describe("Host filter (action='list') or domain to bypass/unbypass."),
+      method: z.string().optional().describe("HTTP method filter (e.g. 'GET', 'POST') when action='list'."),
+      statusClass: z
+        .enum(["ALL", "2xx", "3xx", "4xx", "5xx", "ERR"])
+        .optional()
+        .describe("Status class filter when action='list'."),
+      grep: z.string().optional().describe("Substring filter on URL/host/status/error when action='list'."),
+      hideNoise: z.boolean().optional().describe("Hide Apple/macOS background telemetry domains when action='list'."),
+      limit: z.number().int().min(1).max(500).optional().describe("Max entries returned when action='list' (default 80)."),
+      mitm: z.boolean().optional().describe("Enable HTTPS MITM decryption (default true); false uses Tunnel mode."),
+    },
+  },
+  async (args = {}) => {
+    try {
+      const action = args.action || "list";
+      let udid = null;
+      if (action === "install_ca") {
+        const target = await sim.resolveUdid(args.device, { requireBooted: true });
+        udid = target.udid;
+      } else {
+        const target = await sim.resolveUdid(args.device, { requireBooted: false }).catch(() => null);
+        udid = target?.udid || sim.activeUdid || null;
+      }
+      const res = await sim.networkAction(udid, {
+        ...args,
+        action,
+        limit: args.limit ?? 80,
+      });
+      return { content: [{ type: "text", text: jsonText(res) }] };
+    } catch (err) {
+      return errorResult(err);
+    }
+  }
+);
+
 // =============================================================================
 // 3. App-Only Tools (Hidden from model; called exclusively by the Side Pane UI)
 // =============================================================================
@@ -970,6 +1030,48 @@ server.registerTool(
   async (args = {}) => {
     try {
       const res = await sim.readLogs(args.udid, args);
+      return { content: [{ type: "text", text: "ok" }], structuredContent: res };
+    } catch (err) {
+      return errorResult(err);
+    }
+  }
+);
+
+server.registerTool(
+  "app_network",
+  {
+    title: "App Network Inspector",
+    description: "App-only: control local MITM HTTP/HTTPS proxy and fetch captured traffic for the Side Pane Network drawer.",
+    inputSchema: {
+      udid: z.string().optional(),
+      action: z
+        .enum([
+          "status",
+          "start",
+          "stop",
+          "list",
+          "detail",
+          "clear",
+          "install_ca",
+          "bypass_host",
+          "unbypass_host",
+          "set_mitm",
+        ])
+        .optional(),
+      id: z.number().optional(),
+      host: z.string().optional(),
+      method: z.string().optional(),
+      statusClass: z.string().optional(),
+      grep: z.string().optional(),
+      hideNoise: z.boolean().optional(),
+      limit: z.number().optional(),
+      mitm: z.boolean().optional(),
+    },
+    _meta: APP_ONLY_META,
+  },
+  async (args = {}) => {
+    try {
+      const res = await sim.networkAction(args.udid || sim.activeUdid || null, args);
       return { content: [{ type: "text", text: "ok" }], structuredContent: res };
     } catch (err) {
       return errorResult(err);

@@ -1,13 +1,56 @@
-import { execFile, spawn } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
+import fsSync from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { NetworkProxyServer } from "./network_proxy.mjs";
 
 const execFileAsync = promisify(execFile);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SIM_STREAMER_BIN = path.resolve(__dirname, "../bin/sim-streamer");
+const MAC_PROXY_BACKUP_PATH = path.join(os.homedir(), ".gemini", "antigravity-mobile-ca", "macos-proxy-backup.json");
+
+const IOS_DEFAULT_PASSTHROUGH = [
+  "*.icloud.com",
+  "*.mzstatic.com",
+  "*.apple-cloudkit.com",
+  "*.push.apple.com",
+  "ocsp.apple.com",
+  "ocsp2.apple.com",
+  "gsp-ssl.ls.apple.com",
+  "mesu.apple.com",
+  "configuration.apple.com",
+  "xp.apple.com",
+  "init.itunes.apple.com",
+  "gs-loc.apple.com",
+  "*.apple-dns.net",
+  "cloudcode-pa.googleapis.com",
+  "daily-cloudcode-pa.sandbox.googleapis.com",
+  "generativelanguage.googleapis.com",
+  "oauth2.googleapis.com",
+  "accounts.google.com",
+];
+
+const IOS_MAC_BYPASS_DOMAINS = [
+  "localhost",
+  "127.0.0.1",
+  "::1",
+  "*.local",
+  "*.icloud.com",
+  "*.apple.com",
+  "*.mzstatic.com",
+  "*.apple-cloudkit.com",
+  "cloudcode-pa.googleapis.com",
+  "daily-cloudcode-pa.sandbox.googleapis.com",
+  "generativelanguage.googleapis.com",
+  "oauth2.googleapis.com",
+  "accounts.google.com",
+];
+
+const IOS_NOISE_HOST_RE =
+  /(^|\.)(apple\.com|icloud\.com|mzstatic\.com|apple-dns\.net|apple-cloudkit\.com|cdn-apple\.com|digicert\.com|symcb\.com|safebrowsing\.googleapis\.com|clients\d*\.google\.com|ocsp\..+)$/i;
 
 const EXEC_ENV = {
   ...process.env,
@@ -434,10 +477,26 @@ export class SimulatorManager {
     this.activeUdid = null;
     this.axeAvailable = null;
     this.muteSwitchState = new Map();
+    this.networkProxy = new NetworkProxyServer({
+      defaultPassthroughHosts: IOS_DEFAULT_PASSTHROUGH,
+      noiseHostRegex: IOS_NOISE_HOST_RE,
+    });
+    this.networkServiceName = null;
+    this.macProxyBackup = null;
+    this.networkCaInstalledUdids = new Set();
+
+    // Crash recovery: if a previous server process was killed unexpectedly while macOS proxy was active, restore it immediately
+    this._recoverStaleMacProxySync();
 
     const cleanup = () => this.dispose();
-    process.once("SIGINT", cleanup);
-    process.once("SIGTERM", cleanup);
+    process.once("SIGINT", () => {
+      cleanup();
+      process.exit(0);
+    });
+    process.once("SIGTERM", () => {
+      cleanup();
+      process.exit(0);
+    });
     process.once("exit", cleanup);
   }
 
@@ -470,6 +529,7 @@ export class SimulatorManager {
   }
 
   dispose() {
+    this.stopNetworkCaptureSync();
     for (const client of this.servePool.values()) client.close();
     this.servePool.clear();
     for (const stream of this.streams.values()) stream.stop();
@@ -1862,5 +1922,277 @@ export class SimulatorManager {
       logs: ring.join("\n"),
       levelCounts,
     };
+  }
+
+  // =========================================================================
+  // Network Inspector (Local MITM Proxy + simctl keychain CA + safe macOS proxy)
+  // =========================================================================
+  _parseNetworksetupProxy(stdout) {
+    const enabled = /^Enabled:\s*Yes$/mi.test(stdout);
+    const server = (stdout.match(/^Server:\s*(.*)$/mi)?.[1] || "").trim();
+    const port = (stdout.match(/^Port:\s*(.*)$/mi)?.[1] || "").trim();
+    return { enabled, server, port };
+  }
+
+  _parseNetworksetupBypass(stdout) {
+    const trimmed = String(stdout || "").trim();
+    if (!trimmed || /There aren't any bypass domains/i.test(trimmed)) return [];
+    return trimmed
+      .split(/\r?\n/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+  }
+
+  async _detectActiveMacNetworkService() {
+    let defaultIface = null;
+    try {
+      const { stdout } = await runCmd("route", ["-n", "get", "default"], { timeout: 4000 });
+      const m = stdout.match(/interface:\s*(\S+)/);
+      if (m) defaultIface = m[1];
+    } catch {}
+
+    if (defaultIface) {
+      try {
+        const { stdout } = await runCmd("networksetup", ["-listallhardwareports"], { timeout: 4000 });
+        const blocks = stdout.split(/\n\s*\n/);
+        for (const blk of blocks) {
+          const portMatch = blk.match(/Hardware Port:\s*(.+)/);
+          const devMatch = blk.match(/Device:\s*(\S+)/);
+          if (portMatch && devMatch && devMatch[1] === defaultIface) {
+            return portMatch[1].trim();
+          }
+        }
+      } catch {}
+    }
+
+    const { stdout } = await runCmd("networksetup", ["-listallnetworkservices"], { timeout: 4000 });
+    const services = stdout
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l && !l.startsWith("*") && !/^An asterisk/i.test(l));
+    if (services.includes("Wi-Fi")) return "Wi-Fi";
+    if (services.length > 0) return services[0];
+    throw new Error("Could not detect an active macOS network service (e.g. Wi-Fi).");
+  }
+
+  async _snapshotMacProxy(service) {
+    const [webOut, secOut, bypassOut] = await Promise.all([
+      runCmd("networksetup", ["-getwebproxy", service], { timeout: 4000 }),
+      runCmd("networksetup", ["-getsecurewebproxy", service], { timeout: 4000 }),
+      runCmd("networksetup", ["-getproxybypassdomains", service], { timeout: 4000 }),
+    ]);
+    return {
+      service,
+      web: this._parseNetworksetupProxy(webOut.stdout),
+      secure: this._parseNetworksetupProxy(secOut.stdout),
+      bypass: this._parseNetworksetupBypass(bypassOut.stdout),
+      pid: process.pid,
+      savedAt: Date.now(),
+    };
+  }
+
+  _restoreMacProxyFromBackupSync(backup) {
+    if (!backup || !backup.service) return;
+    const svc = backup.service;
+    const opts = { env: EXEC_ENV, timeout: 3000, stdio: "ignore" };
+    try {
+      if (backup.web?.enabled && backup.web.server && backup.web.port) {
+        execFileSync("networksetup", ["-setwebproxy", svc, backup.web.server, String(backup.web.port)], opts);
+        execFileSync("networksetup", ["-setwebproxystate", svc, "on"], opts);
+      } else {
+        execFileSync("networksetup", ["-setwebproxystate", svc, "off"], opts);
+      }
+    } catch {}
+    try {
+      if (backup.secure?.enabled && backup.secure.server && backup.secure.port) {
+        execFileSync("networksetup", ["-setsecurewebproxy", svc, backup.secure.server, String(backup.secure.port)], opts);
+        execFileSync("networksetup", ["-setsecurewebproxystate", svc, "on"], opts);
+      } else {
+        execFileSync("networksetup", ["-setsecurewebproxystate", svc, "off"], opts);
+      }
+    } catch {}
+    try {
+      const domains = Array.isArray(backup.bypass) && backup.bypass.length > 0 ? backup.bypass : ["Empty"];
+      execFileSync("networksetup", ["-setproxybypassdomains", svc, ...domains], opts);
+    } catch {}
+  }
+
+  _recoverStaleMacProxySync() {
+    try {
+      if (!fsSync.existsSync(MAC_PROXY_BACKUP_PATH)) return;
+      const raw = fsSync.readFileSync(MAC_PROXY_BACKUP_PATH, "utf8");
+      const backup = JSON.parse(raw);
+      let ownerAlive = false;
+      if (backup?.pid && Number.isInteger(backup.pid) && backup.pid !== process.pid) {
+        try {
+          process.kill(backup.pid, 0);
+          ownerAlive = true;
+        } catch {
+          ownerAlive = false;
+        }
+      }
+      if (!ownerAlive) {
+        this._restoreMacProxyFromBackupSync(backup);
+        fsSync.unlinkSync(MAC_PROXY_BACKUP_PATH);
+      }
+    } catch {}
+  }
+
+  getNetworkStatus(udid = null) {
+    const base = this.networkProxy.getStatus();
+    const targetUdid = udid || this.activeUdid;
+    return {
+      ...base,
+      platform: "ios",
+      service: this.networkServiceName,
+      caInstalled: Boolean(targetUdid && this.networkCaInstalledUdids.has(targetUdid)),
+    };
+  }
+
+  async installNetworkCA(udid) {
+    const targetUdid = udid || this.activeUdid;
+    if (!targetUdid) throw new Error("A booted iOS Simulator is required to install the Root CA certificate.");
+    const paths = await this.networkProxy.ca.ensureCA();
+    await runCmd("xcrun", ["simctl", "keychain", targetUdid, "add-root-cert", paths.caPemPath], {
+      timeout: 15_000,
+    });
+    this.networkCaInstalledUdids.add(targetUdid);
+    return {
+      ok: true,
+      installed: true,
+      udid: targetUdid,
+      caPemPath: paths.caPemPath,
+      ...this.getNetworkStatus(targetUdid),
+    };
+  }
+
+  async startNetworkCapture(udid, { mitm = true, autoInstallCA = true } = {}) {
+    const targetUdid = udid || this.activeUdid;
+    this.networkProxy.setMitmEnabled(mitm !== false);
+
+    // 1-click zero-config: automatically trust Root CA in the booted simulator keychain when MITM is on
+    let caAutoInstalled = false;
+    if (mitm !== false && autoInstallCA && targetUdid && !this.networkCaInstalledUdids.has(targetUdid)) {
+      try {
+        await this.installNetworkCA(targetUdid);
+        caAutoInstalled = true;
+      } catch {
+        // Non-fatal if simulator isn't booted yet; user can still click Install CA later
+      }
+    }
+
+    const st = await this.networkProxy.start(0);
+    const service = await this._detectActiveMacNetworkService();
+
+    // Only capture snapshot if we don't already hold one (never overwrite user's true original proxy settings)
+    if (!this.macProxyBackup) {
+      let existingBackup = null;
+      try {
+        if (fsSync.existsSync(MAC_PROXY_BACKUP_PATH)) {
+          existingBackup = JSON.parse(fsSync.readFileSync(MAC_PROXY_BACKUP_PATH, "utf8"));
+        }
+      } catch {}
+      const backup = existingBackup || (await this._snapshotMacProxy(service));
+      backup.pid = process.pid;
+      await fs.mkdir(path.dirname(MAC_PROXY_BACKUP_PATH), { recursive: true, mode: 0o700 });
+      await fs.writeFile(MAC_PROXY_BACKUP_PATH, JSON.stringify(backup, null, 2), "utf8");
+      this.macProxyBackup = backup;
+    }
+
+    try {
+      const mergedBypass = Array.from(
+        new Set([...(this.macProxyBackup.bypass || []), ...IOS_MAC_BYPASS_DOMAINS])
+      );
+      await runCmd("networksetup", ["-setwebproxy", service, "127.0.0.1", String(st.port)], { timeout: 5000 });
+      await runCmd("networksetup", ["-setsecurewebproxy", service, "127.0.0.1", String(st.port)], { timeout: 5000 });
+      await runCmd("networksetup", ["-setproxybypassdomains", service, ...mergedBypass], { timeout: 5000 });
+      this.networkServiceName = service;
+      return {
+        ok: true,
+        caAutoInstalled,
+        ...this.getNetworkStatus(targetUdid),
+      };
+    } catch (err) {
+      this.stopNetworkCaptureSync();
+      await this.networkProxy.stop().catch(() => {});
+      throw new Error(`Failed to configure macOS proxy on "${service}": ${err?.message || err}`);
+    }
+  }
+
+  stopNetworkCaptureSync() {
+    let backup = this.macProxyBackup;
+    this.macProxyBackup = null;
+    this.networkServiceName = null;
+    if (!backup) {
+      try {
+        if (fsSync.existsSync(MAC_PROXY_BACKUP_PATH)) {
+          const parsed = JSON.parse(fsSync.readFileSync(MAC_PROXY_BACKUP_PATH, "utf8"));
+          if (parsed?.pid === process.pid) backup = parsed;
+        }
+      } catch {}
+    }
+    if (backup) {
+      this._restoreMacProxyFromBackupSync(backup);
+      try {
+        if (fsSync.existsSync(MAC_PROXY_BACKUP_PATH)) fsSync.unlinkSync(MAC_PROXY_BACKUP_PATH);
+      } catch {}
+    }
+  }
+
+  async stopNetworkCapture() {
+    this.stopNetworkCaptureSync();
+    await this.networkProxy.stop();
+    return { ok: true, ...this.getNetworkStatus(this.activeUdid) };
+  }
+
+  async networkAction(udid, args = {}) {
+    const action = args.action || "list";
+    switch (action) {
+      case "status":
+        return { ok: true, ...this.getNetworkStatus(udid) };
+      case "start":
+        return await this.startNetworkCapture(udid, {
+          mitm: args.mitm !== false,
+          autoInstallCA: args.autoInstallCA !== false,
+        });
+      case "stop":
+        return await this.stopNetworkCapture();
+      case "list":
+        return {
+          ok: true,
+          ...this.getNetworkStatus(udid),
+          ...this.networkProxy.listEntries({
+            host: args.host,
+            method: args.method,
+            statusClass: args.statusClass,
+            grep: args.grep,
+            hideNoise: Boolean(args.hideNoise),
+            limit: args.limit,
+          }),
+        };
+      case "detail": {
+        const entry = this.networkProxy.getEntryDetail(args.id);
+        if (!entry) throw new Error(`Network entry #${args.id} not found.`);
+        return { ok: true, entry };
+      }
+      case "clear":
+        this.networkProxy.clear();
+        return { ok: true, ...this.getNetworkStatus(udid), entries: [], total: 0, hiddenNoiseCount: 0 };
+      case "set_mitm":
+        this.networkProxy.setMitmEnabled(Boolean(args.mitm));
+        return { ok: true, ...this.getNetworkStatus(udid) };
+      case "bypass_host":
+        if (!args.host) throw new Error("host is required for bypass_host.");
+        this.networkProxy.addPassthroughHost(args.host);
+        return { ok: true, ...this.getNetworkStatus(udid) };
+      case "unbypass_host":
+        if (!args.host) throw new Error("host is required for unbypass_host.");
+        this.networkProxy.removePassthroughHost(args.host);
+        return { ok: true, ...this.getNetworkStatus(udid) };
+      case "install_ca":
+        return await this.installNetworkCA(udid);
+      default:
+        throw new Error(`Unsupported network action: ${action}`);
+    }
   }
 }

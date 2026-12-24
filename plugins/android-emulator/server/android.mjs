@@ -1,10 +1,29 @@
-import { execFile, spawn } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
+import { NetworkProxyServer } from "./network_proxy.mjs";
 
 const execFileAsync = promisify(execFile);
+
+const ANDROID_DEFAULT_PASSTHROUGH = [
+  "mtalk.google.com",
+  "android.clients.google.com",
+  "play.googleapis.com",
+  "android.googleapis.com",
+];
+
+const ANDROID_NOISE_HOST_RE =
+  /(^|\.)(connectivitycheck\.gstatic\.com|mtalk\.google\.com|play\.googleapis\.com|android\.clients\.google\.com|firebaselogging-pa\.googleapis\.com|app-measurement\.com|crashlyticsreports-pa\.googleapis\.com|clients\d*\.google\.com|data\.mistat\.xiaomi\.com|tracking\.miui\.com|safebrowsing\.googleapis\.com|ocsp\..+)$/i;
+
+const ANDROID_NETWORK_SECURITY_SNIPPET = `<network-security-config>
+  <debug-overrides>
+    <trust-anchors>
+      <certificates src="user" />
+    </trust-anchors>
+  </debug-overrides>
+</network-security-config>`;
 
 export const ANDROID_SDK =
   process.env.ANDROID_HOME ||
@@ -238,6 +257,13 @@ export class AndroidManager {
     this.displayCache = new Map();
     this.recordings = new Map(); // serial -> { proc, remotePath, localPath, startedAt }
     this.stoppingSerials = new Set(); // serials actively shutting down via emu kill
+    this.networkProxy = new NetworkProxyServer({
+      defaultPassthroughHosts: ANDROID_DEFAULT_PASSTHROUGH,
+      noiseHostRegex: ANDROID_NOISE_HOST_RE,
+    });
+    this.networkTargetSerial = null;
+    this.networkTargetPort = null;
+    this.networkCaPushedSerials = new Set();
     this.bootingAvds = new Set(); // AVD names currently booting
     this._scrcpyServerPath = undefined;
     this._adbBin = null;
@@ -780,6 +806,9 @@ export class AndroidManager {
 
   async shutdownEmulator(deviceQuery) {
     if (deviceQuery && String(deviceQuery).toLowerCase() === "all") {
+      if (this.networkTargetSerial) {
+        await this.stopNetworkCapture().catch(() => {});
+      }
       const running = await this.listAdbDevices();
       const emus = running.filter((d) => d.isEmulator && d.serial);
       for (const e of emus) this.stoppingSerials.add(e.serial);
@@ -836,6 +865,9 @@ export class AndroidManager {
 
     this.stoppingSerials.add(targetSerial);
     try {
+      if (this.networkTargetSerial === targetSerial) {
+        await this.stopNetworkCapture().catch(() => {});
+      }
       await this.emuCmd(targetSerial, ["kill"]).catch(async () => {
         await this.adb(targetSerial, ["shell", "reboot", "-p"]).catch(() => {});
       });
@@ -1988,5 +2020,170 @@ export class AndroidManager {
       appNotRunning,
       levelCounts,
     };
+  }
+
+  // =========================================================================
+  // Network Inspector (Local MITM HTTP/HTTPS Proxy via adb reverse)
+  // =========================================================================
+  getNetworkStatus(serial = null) {
+    const base = this.networkProxy.getStatus();
+    const targetSerial = serial || this.networkTargetSerial;
+    return {
+      ...base,
+      platform: "android",
+      activeSerial: this.networkTargetSerial,
+      caPushed: Boolean(targetSerial && this.networkCaPushedSerials.has(targetSerial)),
+      networkSecurityConfigSnippet: ANDROID_NETWORK_SECURITY_SNIPPET,
+    };
+  }
+
+  async _clearAndroidProxy(serial, port) {
+    if (!serial) return;
+    await this.adb(serial, ["shell", "settings", "put", "global", "http_proxy", ":0"], { timeout: 5000 }).catch(() => {});
+    await this.adb(serial, ["shell", "settings", "delete", "global", "http_proxy"], { timeout: 5000 }).catch(() => {});
+    if (port) {
+      await this.adb(serial, ["reverse", "--remove", `tcp:${port}`], { timeout: 5000 }).catch(() => {});
+    }
+  }
+
+  async startNetworkCapture(serial, { mitm = true } = {}) {
+    if (!serial) throw new Error("A running Android emulator or device is required to start network capture.");
+
+    // Clean up any previous target device first
+    if (this.networkTargetSerial && this.networkTargetSerial !== serial) {
+      await this._clearAndroidProxy(this.networkTargetSerial, this.networkTargetPort);
+      this.networkTargetSerial = null;
+      this.networkTargetPort = null;
+    }
+
+    this.networkProxy.setMitmEnabled(mitm !== false);
+    const st = await this.networkProxy.start(0);
+
+    try {
+      await this.adb(serial, ["reverse", `tcp:${st.port}`, `tcp:${st.port}`], { timeout: 8000 });
+      await this.adb(serial, ["shell", "settings", "put", "global", "http_proxy", `127.0.0.1:${st.port}`], {
+        timeout: 8000,
+      });
+      this.networkTargetSerial = serial;
+      this.networkTargetPort = st.port;
+      return { ok: true, ...this.getNetworkStatus(serial) };
+    } catch (err) {
+      await this._clearAndroidProxy(serial, st.port).catch(() => {});
+      await this.networkProxy.stop().catch(() => {});
+      throw new Error(`Failed to configure Android proxy on ${serial}: ${err?.message || err}`);
+    }
+  }
+
+  async stopNetworkCapture() {
+    const serial = this.networkTargetSerial;
+    const port = this.networkTargetPort;
+    this.networkTargetSerial = null;
+    this.networkTargetPort = null;
+
+    if (serial) {
+      await this._clearAndroidProxy(serial, port);
+    }
+    await this.networkProxy.stop();
+    return { ok: true, ...this.getNetworkStatus(serial) };
+  }
+
+  stopNetworkCaptureSync() {
+    const serial = this.networkTargetSerial;
+    const port = this.networkTargetPort;
+    this.networkTargetSerial = null;
+    this.networkTargetPort = null;
+    if (!serial) return;
+
+    const adbBin = this._adbBin || "adb";
+    const opts = { env: EXEC_ENV, timeout: 2500, stdio: "ignore" };
+    try {
+      execFileSync(adbBin, ["-s", serial, "shell", "settings", "put", "global", "http_proxy", ":0"], opts);
+    } catch {}
+    try {
+      execFileSync(adbBin, ["-s", serial, "shell", "settings", "delete", "global", "http_proxy"], opts);
+    } catch {}
+    if (port) {
+      try {
+        execFileSync(adbBin, ["-s", serial, "reverse", "--remove", `tcp:${port}`], opts);
+      } catch {}
+    }
+  }
+
+  async installNetworkCA(serial) {
+    if (!serial) throw new Error("A running Android emulator or device is required to install the CA certificate.");
+    const paths = await this.networkProxy.ca.ensureCA();
+    const remotePath = "/sdcard/Download/Antigravity-Proxy-CA.crt";
+    await this.adb(serial, ["push", paths.caCrtPath, remotePath], { timeout: 10_000 });
+
+    // Open Android CA certificate installer / Security Settings gracefully across AOSP 11-16 & OEMs
+    await this.adb(
+      serial,
+      [
+        "shell",
+        "am start -n com.android.settings/.security.InstallCaCertificateWarning >/dev/null 2>&1 || " +
+          "am start -a android.credentials.INSTALL >/dev/null 2>&1 || " +
+          "am start -a android.settings.SECURITY_SETTINGS >/dev/null 2>&1 || true",
+      ],
+      { timeout: 6000 }
+    ).catch(() => {});
+
+    this.networkCaPushedSerials.add(serial);
+    return {
+      ok: true,
+      remotePath,
+      caCrtPath: paths.caCrtPath,
+      caPemPath: paths.caPemPath,
+      instructions:
+        "Select 'Install anyway' → pick Download/Antigravity-Proxy-CA.crt. For Android 7+ apps, ensure your debug build trusts user CAs in res/xml/network_security_config.xml.",
+      ...this.getNetworkStatus(serial),
+    };
+  }
+
+  async networkAction(serial, args = {}) {
+    const action = args.action || "list";
+    switch (action) {
+      case "status":
+        return { ok: true, ...this.getNetworkStatus(serial) };
+      case "start":
+        return await this.startNetworkCapture(serial, { mitm: args.mitm !== false });
+      case "stop":
+        return await this.stopNetworkCapture();
+      case "list":
+        return {
+          ok: true,
+          ...this.getNetworkStatus(serial),
+          ...this.networkProxy.listEntries({
+            host: args.host,
+            method: args.method,
+            statusClass: args.statusClass,
+            grep: args.grep,
+            hideNoise: Boolean(args.hideNoise),
+            limit: args.limit,
+          }),
+        };
+      case "detail": {
+        const entry = this.networkProxy.getEntryDetail(args.id);
+        if (!entry) throw new Error(`Network entry #${args.id} not found.`);
+        return { ok: true, entry };
+      }
+      case "clear":
+        this.networkProxy.clear();
+        return { ok: true, ...this.getNetworkStatus(serial), entries: [], total: 0, hiddenNoiseCount: 0 };
+      case "set_mitm":
+        this.networkProxy.setMitmEnabled(Boolean(args.mitm));
+        return { ok: true, ...this.getNetworkStatus(serial) };
+      case "bypass_host":
+        if (!args.host) throw new Error("host is required for bypass_host.");
+        this.networkProxy.addPassthroughHost(args.host);
+        return { ok: true, ...this.getNetworkStatus(serial) };
+      case "unbypass_host":
+        if (!args.host) throw new Error("host is required for unbypass_host.");
+        this.networkProxy.removePassthroughHost(args.host);
+        return { ok: true, ...this.getNetworkStatus(serial) };
+      case "install_ca":
+        return await this.installNetworkCA(serial);
+      default:
+        throw new Error(`Unsupported network action: ${action}`);
+    }
   }
 }

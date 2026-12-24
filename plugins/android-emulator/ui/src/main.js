@@ -83,6 +83,8 @@ const els = {
   btnInspect: $("btnInspect"),
   btnApps: $("btnApps"),
   btnLogcat: $("btnLogcat"),
+  btnNetwork: $("btnNetwork"),
+  netRailDot: $("netRailDot"),
   btnExtended: $("btnExtended"),
   btnScreenshot: $("btnScreenshot"),
   btnRecord: $("btnRecord"),
@@ -170,6 +172,41 @@ const els = {
   logNoiseLabel: $("logNoiseLabel"),
   logOutput: $("logOutput"),
 
+  networkDrawer: $("networkDrawer"),
+  btnCloseNetwork: $("btnCloseNetwork"),
+  netCountBadge: $("netCountBadge"),
+  netPortBadge: $("netPortBadge"),
+  btnNetToggle: $("btnNetToggle"),
+  netToggleLabel: $("netToggleLabel"),
+  btnNetMitm: $("btnNetMitm"),
+  btnNetCa: $("btnNetCa"),
+  btnNetExpand: $("btnNetExpand"),
+  btnNetAttach: $("btnNetAttach"),
+  btnNetClear: $("btnNetClear"),
+  netCaBanner: $("netCaBanner"),
+  netCaStatusPill: $("netCaStatusPill"),
+  netCaDesc: $("netCaDesc"),
+  btnNetInstallCa: $("btnNetInstallCa"),
+  btnNetCopyXml: $("btnNetCopyXml"),
+  netMethodSelect: $("netMethodSelect"),
+  netFilter: $("netFilter"),
+  btnNetFilterClear: $("btnNetFilterClear"),
+  netStatusPills: $("netStatusPills"),
+  btnNetNoise: $("btnNetNoise"),
+  netNoiseLabel: $("netNoiseLabel"),
+  netSplit: $("netSplit"),
+  netList: $("netList"),
+  netDetail: $("netDetail"),
+  netDetailMethod: $("netDetailMethod"),
+  netDetailStatus: $("netDetailStatus"),
+  netDetailUrl: $("netDetailUrl"),
+  btnNetDetailCurl: $("btnNetDetailCurl"),
+  btnNetDetailBypass: $("btnNetDetailBypass"),
+  btnNetDetailAttach: $("btnNetDetailAttach"),
+  btnNetDetailClose: $("btnNetDetailClose"),
+  netDetailMeta: $("netDetailMeta"),
+  netDetailBody: $("netDetailBody"),
+
   typeInput: $("typeInput"),
   btnSendText: $("btnSendText"),
   btnBackspace: $("btnBackspace"),
@@ -242,6 +279,27 @@ const logState = {
   autoLive: false,
   autoTimer: null,
   loading: false,
+};
+
+const netState = {
+  running: false,
+  port: null,
+  mitmEnabled: true,
+  caReady: false,
+  caPushed: false,
+  networkSecurityConfigSnippet: "",
+  entries: [],
+  hiddenNoiseCount: 0,
+  selectedId: null,
+  selectedDetail: null,
+  detailTab: "response", // "response" | "request" | "headers"
+  statusClass: "ALL",
+  method: "",
+  hideNoise: true,
+  expanded: false,
+  caBannerOpen: false,
+  pollTimer: null,
+  polling: false,
 };
 
 const wsState = {
@@ -1219,6 +1277,9 @@ function connectEventBus(wsOrigin) {
         } else if (msg.type === "gps_presets_changed" && Array.isArray(msg.gpsPresets)) {
           state.gpsPresets = msg.gpsPresets;
           renderGpsPresets();
+        } else if (msg.type === "network_changed" && msg.status) {
+          applyNetworkStatus(msg.status);
+          if (state.activeDrawer === "network") pullNetworkList({ silent: true });
         }
       } catch {
         // ignore
@@ -1716,9 +1777,11 @@ function setActiveDrawer(name) {
   els.extendedDrawer.classList.toggle("hidden", state.activeDrawer !== "extended");
   els.appsDrawer.classList.toggle("hidden", state.activeDrawer !== "apps");
   els.logcatDrawer.classList.toggle("hidden", state.activeDrawer !== "logcat");
+  els.networkDrawer.classList.toggle("hidden", state.activeDrawer !== "network");
   els.btnExtended.classList.toggle("active", state.activeDrawer === "extended");
   els.btnApps.classList.toggle("active", state.activeDrawer === "apps");
   els.btnLogcat.classList.toggle("active", state.activeDrawer === "logcat");
+  els.btnNetwork.classList.toggle("active", state.activeDrawer === "network");
   closeAgySelect();
   if (state.activeDrawer) setDeviceMenuOpen(false);
   if (state.activeDrawer === "apps") renderAppsList();
@@ -1728,6 +1791,12 @@ function setActiveDrawer(name) {
     pullLogcat();
   } else if (logState.autoLive) {
     setLogAutoLive(false);
+  }
+  if (state.activeDrawer === "network") {
+    pullNetworkList({ silent: true });
+    syncNetworkPoller();
+  } else {
+    stopNetworkPoller();
   }
 }
 
@@ -2105,6 +2174,24 @@ const selects = {
       logState.quickLevel = ["E", "W", "I", "D", "V"].includes(mode) ? mode : "ALL";
       syncLogLevelPills();
       pullLogcat();
+    },
+  }),
+  netMethod: createAgySelect({
+    mountEl: els.netMethodSelect,
+    value: "",
+    menuMaxWidth: 160,
+    options: [
+      { value: "", label: "All methods", shortLabel: "All", dot: "#9a9da6" },
+      { value: "GET", label: "GET", dot: "#60a5fa" },
+      { value: "POST", label: "POST", dot: "#4ade80" },
+      { value: "PUT", label: "PUT", dot: "#fbbf24" },
+      { value: "PATCH", label: "PATCH", dot: "#fbbf24" },
+      { value: "DELETE", label: "DELETE", dot: "#f87171" },
+      { value: "WS", label: "WebSocket", shortLabel: "WS", dot: "#c084fc" },
+    ],
+    onChange: (val) => {
+      netState.method = val;
+      pullNetworkList({ silent: true });
     },
   }),
 };
@@ -2781,6 +2868,474 @@ async function pullLogcat({ silent = false } = {}) {
 }
 
 // ============================================================================
+// Network Inspector — AGY Minimal Proxy Controller & Master-Detail Viewer
+// ============================================================================
+function formatBytesShort(n) {
+  const v = Number(n) || 0;
+  if (v < 1024) return `${v}B`;
+  if (v < 1024 * 1024) return `${(v / 1024).toFixed(1)}KB`;
+  return `${(v / (1024 * 1024)).toFixed(2)}MB`;
+}
+
+function formatDurationShort(ms) {
+  const v = Number(ms) || 0;
+  if (v <= 0) return "…";
+  if (v < 1000) return `${v}ms`;
+  return `${(v / 1000).toFixed(2)}s`;
+}
+
+function statusBadgeClass(entry) {
+  if (entry.sslError || entry.state === "error") {
+    if (entry.status >= 400 && entry.status < 500) return "s-4xx";
+    return "s-err";
+  }
+  if (entry.status >= 200 && entry.status < 300) return "s-2xx";
+  if (entry.status >= 300 && entry.status < 400) return "s-3xx";
+  if (entry.status >= 400 && entry.status < 500) return "s-4xx";
+  if (entry.status >= 500) return "s-5xx";
+  return "";
+}
+
+function statusBadgeLabel(entry) {
+  if (entry.sslError) return "TLS";
+  if (entry.state === "tunnel") return entry.method === "WS" ? "101" : "TUN";
+  if (entry.status > 0) return String(entry.status);
+  if (entry.state === "error") return "ERR";
+  return "···";
+}
+
+function prettyFormatBody(text, contentType = "") {
+  if (!text) return "";
+  const trimmed = String(text).trim();
+  if (
+    /json/i.test(contentType) ||
+    (trimmed.startsWith("{") && trimmed.endsWith("}")) ||
+    (trimmed.startsWith("[") && trimmed.endsWith("]"))
+  ) {
+    try {
+      return JSON.stringify(JSON.parse(trimmed), null, 2);
+    } catch {
+      return text;
+    }
+  }
+  return text;
+}
+
+function applyNetworkStatus(st) {
+  if (!st) return;
+  netState.running = Boolean(st.running);
+  netState.port = st.port || null;
+  if (typeof st.mitmEnabled === "boolean") netState.mitmEnabled = st.mitmEnabled;
+  if (typeof st.caReady === "boolean") netState.caReady = st.caReady;
+  if (typeof st.caPushed === "boolean") netState.caPushed = st.caPushed;
+  if (st.networkSecurityConfigSnippet) {
+    netState.networkSecurityConfigSnippet = st.networkSecurityConfigSnippet;
+  }
+
+  els.netRailDot.classList.toggle("hidden", !netState.running);
+  els.btnNetToggle.classList.toggle("active", netState.running);
+  els.netToggleLabel.textContent = netState.running ? "Stop" : "Start";
+  if (netState.running && netState.port) {
+    els.netPortBadge.textContent = `:${netState.port}`;
+    els.netPortBadge.classList.remove("hidden");
+  } else {
+    els.netPortBadge.classList.add("hidden");
+  }
+  els.btnNetMitm.classList.toggle("active", netState.mitmEnabled);
+  els.btnNetMitm.textContent = netState.mitmEnabled ? "MITM" : "Tunnel";
+  els.netCaStatusPill.textContent = netState.caPushed
+    ? "CA pushed"
+    : netState.caReady
+    ? "CA ready"
+    : "Local CA";
+
+  if (state.activeDrawer === "network") {
+    syncNetworkPoller();
+  }
+}
+
+function stopNetworkPoller() {
+  if (netState.pollTimer) {
+    clearInterval(netState.pollTimer);
+    netState.pollTimer = null;
+  }
+}
+
+function syncNetworkPoller() {
+  stopNetworkPoller();
+  if (state.activeDrawer === "network" && netState.running) {
+    netState.pollTimer = setInterval(() => {
+      if (state.activeDrawer === "network" && netState.running && !netState.polling) {
+        pullNetworkList({ silent: true });
+      }
+    }, 1200);
+  }
+}
+
+function renderNetworkList() {
+  const query = els.netFilter.value.trim();
+  els.btnNetFilterClear.classList.toggle("hidden", !query);
+  els.netCountBadge.textContent = String(netState.entries.length);
+
+  els.btnNetNoise.classList.toggle("active", netState.hideNoise);
+  els.netNoiseLabel.textContent =
+    netState.hideNoise && netState.hiddenNoiseCount > 0
+      ? `Clean · ${netState.hiddenNoiseCount} hidden`
+      : netState.hideNoise
+      ? "Clean"
+      : "Raw All";
+
+  if (!netState.entries.length) {
+    els.netList.innerHTML = `<div class="log-empty">${
+      netState.running
+        ? "Proxy active on 127.0.0.1:" +
+          netState.port +
+          " — interact with your app to capture HTTP/HTTPS traffic."
+        : "Click <strong>Start</strong> to route Android HTTP/HTTPS traffic through the local inspector."
+    }</div>`;
+    return;
+  }
+
+  const prevScrollTop = els.netList.scrollTop;
+  const nearBottom = els.netList.scrollHeight - els.netList.clientHeight - prevScrollTop < 48;
+
+  const frag = document.createDocumentFragment();
+  for (const e of netState.entries) {
+    const row = document.createElement("div");
+    const isErr = e.sslError || e.state === "error" || e.status >= 400;
+    row.className = `net-row${isErr ? " is-err" : ""}${netState.selectedId === e.id ? " selected" : ""}`;
+    row.setAttribute("role", "listitem");
+
+    const top = document.createElement("div");
+    top.className = "net-row-top";
+
+    const methodEl = document.createElement("span");
+    methodEl.className = `net-method m-${e.method}`;
+    methodEl.textContent = e.method === "CONNECT" ? "TUN" : e.method;
+
+    const statusEl = document.createElement("span");
+    statusEl.className = `net-status ${statusBadgeClass(e)}`;
+    statusEl.textContent = statusBadgeLabel(e);
+
+    const hostEl = document.createElement("span");
+    hostEl.className = "net-host";
+    appendHighlightedText(hostEl, e.host, query);
+
+    const metricsEl = document.createElement("span");
+    metricsEl.className = "net-metrics";
+    metricsEl.textContent = `${formatDurationShort(e.durationMs)} · ${formatBytesShort(e.resSize)}`;
+
+    top.append(methodEl, statusEl, hostEl, metricsEl);
+
+    const bot = document.createElement("div");
+    bot.className = "net-row-bot";
+
+    const pathEl = document.createElement("span");
+    pathEl.className = `net-path${e.sslError ? " ssl-warn" : ""}`;
+    appendHighlightedText(pathEl, e.sslError ? e.error || "TLS handshake rejected" : e.path || "/", query);
+
+    const timeEl = document.createElement("span");
+    timeEl.className = "net-time";
+    timeEl.textContent = e.time || "";
+
+    bot.append(pathEl, timeEl);
+    row.append(top, bot);
+
+    row.addEventListener("click", () => selectNetworkEntry(e.id));
+    frag.appendChild(row);
+  }
+
+  els.netList.innerHTML = "";
+  els.netList.appendChild(frag);
+  if (nearBottom) {
+    els.netList.scrollTop = els.netList.scrollHeight;
+  } else {
+    els.netList.scrollTop = prevScrollTop;
+  }
+}
+
+function renderHeadersTable(title, headersObj) {
+  const sec = document.createElement("div");
+  sec.className = "net-kv-section";
+  const h = document.createElement("div");
+  h.className = "net-kv-title";
+  h.textContent = title;
+  sec.appendChild(h);
+
+  const pairs = Object.entries(headersObj || {});
+  if (!pairs.length) {
+    const empty = document.createElement("div");
+    empty.className = "net-kv-row";
+    empty.innerHTML = `<span class="net-kv-key">(none)</span><span class="net-kv-val"></span>`;
+    sec.appendChild(empty);
+    return sec;
+  }
+
+  for (const [k, v] of pairs) {
+    const row = document.createElement("div");
+    row.className = "net-kv-row";
+    const keyEl = document.createElement("span");
+    keyEl.className = "net-kv-key";
+    keyEl.textContent = k;
+    const valEl = document.createElement("span");
+    valEl.className = "net-kv-val";
+    valEl.textContent = Array.isArray(v) ? v.join(", ") : String(v ?? "");
+    row.append(keyEl, valEl);
+    sec.appendChild(row);
+  }
+  return sec;
+}
+
+function renderNetworkDetail() {
+  const entry = netState.selectedDetail;
+  if (!entry) {
+    els.netDetail.classList.add("hidden");
+    els.netSplit.classList.remove("has-detail");
+    return;
+  }
+
+  els.netDetail.classList.remove("hidden");
+  els.netSplit.classList.add("has-detail");
+
+  els.netDetailMethod.className = `net-method m-${entry.method}`;
+  els.netDetailMethod.textContent = entry.method === "CONNECT" ? "TUN" : entry.method;
+  els.netDetailStatus.className = `net-status ${statusBadgeClass(entry)}`;
+  els.netDetailStatus.textContent = statusBadgeLabel(entry);
+  els.netDetailUrl.textContent = entry.url;
+  els.netDetailUrl.title = entry.url;
+  els.netDetailMeta.textContent = `${formatDurationShort(entry.durationMs)} · ${formatBytesShort(entry.resSize)}`;
+
+  els.btnNetDetailCurl.classList.toggle("hidden", !entry.curl);
+  els.btnNetDetailBypass.classList.toggle("hidden", entry.protocol !== "https" && !entry.sslError);
+
+  els.netDetail.querySelectorAll(".net-tab").forEach((t) => {
+    t.classList.toggle("active", t.dataset.ntab === netState.detailTab);
+  });
+
+  els.netDetailBody.innerHTML = "";
+
+  if (entry.sslError) {
+    const card = document.createElement("div");
+    card.className = "net-ssl-card";
+    card.innerHTML = `
+      <div class="net-ssl-title">HTTPS TLS Handshake Rejected (${entry.host})</div>
+      <div class="net-ssl-msg">Either the Root CA is not installed/trusted by this Android app (Android 7+ requires <code>network_security_config.xml</code>), or the app enforces SSL Pinning for <code>${entry.host}</code>.</div>
+      <div class="net-ssl-btns">
+        <button type="button" class="primary-btn compact" data-ssl-action="ca">Push Root CA</button>
+        <button type="button" class="secondary-btn compact" data-ssl-action="bypass">Bypass ${entry.host}</button>
+      </div>
+    `;
+    card.querySelector('[data-ssl-action="ca"]').onclick = () => triggerInstallAndroidCa();
+    card.querySelector('[data-ssl-action="bypass"]').onclick = () => bypassNetworkHost(entry.host);
+    els.netDetailBody.appendChild(card);
+  }
+
+  if (netState.detailTab === "response") {
+    const pre = document.createElement("pre");
+    pre.className = "net-code";
+    if (entry.error && !entry.resBody) {
+      pre.textContent = `Error: ${entry.error}`;
+    } else if (!entry.resBody) {
+      pre.textContent = entry.state === "pending" ? "(Waiting for response…)" : "(Empty response body)";
+    } else {
+      pre.textContent = prettyFormatBody(entry.resBody, entry.contentType) + (entry.resBodyTruncated ? "\n\n… [truncated]" : "");
+    }
+    els.netDetailBody.appendChild(pre);
+  } else if (netState.detailTab === "request") {
+    const pre = document.createElement("pre");
+    pre.className = "net-code";
+    if (!entry.reqBody) {
+      pre.textContent = "(Empty request body)";
+    } else {
+      pre.textContent =
+        prettyFormatBody(entry.reqBody, entry.reqHeaders?.["content-type"] || "") +
+        (entry.reqBodyTruncated ? "\n\n… [truncated]" : "");
+    }
+    els.netDetailBody.appendChild(pre);
+  } else {
+    els.netDetailBody.appendChild(
+      renderHeadersTable("General", {
+        URL: entry.url,
+        Method: entry.method,
+        Status: entry.status ? `${entry.status} ${entry.statusText || ""}`.trim() : entry.state,
+        Duration: formatDurationShort(entry.durationMs),
+        "Content-Type": entry.contentType || "(none)",
+      })
+    );
+    els.netDetailBody.appendChild(renderHeadersTable("Request Headers", entry.reqHeaders));
+    els.netDetailBody.appendChild(renderHeadersTable("Response Headers", entry.resHeaders));
+  }
+}
+
+async function selectNetworkEntry(id) {
+  netState.selectedId = id;
+  renderNetworkList();
+  try {
+    const res = await callServer("app_network", {
+      device: state.activeDevice?.serial,
+      action: "detail",
+      id,
+    });
+    netState.selectedDetail = res?.entry || null;
+    renderNetworkDetail();
+  } catch (e) {
+    showToast(e.message, 2600);
+  }
+}
+
+async function pullNetworkList({ silent = false } = {}) {
+  if (netState.polling) return;
+  netState.polling = true;
+  try {
+    const res = await callServer("app_network", {
+      device: state.activeDevice?.serial,
+      action: "list",
+      method: netState.method || undefined,
+      statusClass: netState.statusClass !== "ALL" ? netState.statusClass : undefined,
+      grep: els.netFilter.value.trim() || undefined,
+      hideNoise: netState.hideNoise,
+      limit: 200,
+    });
+    applyNetworkStatus(res);
+    netState.entries = res?.entries || [];
+    netState.hiddenNoiseCount = res?.hiddenNoiseCount || 0;
+    renderNetworkList();
+    if (netState.selectedId && netState.selectedDetail?.state === "pending") {
+      const updated = netState.entries.find((x) => x.id === netState.selectedId);
+      if (updated && updated.state !== "pending") {
+        selectNetworkEntry(netState.selectedId);
+      }
+    }
+  } catch (e) {
+    if (!silent) showToast(e.message, 2800);
+  } finally {
+    netState.polling = false;
+  }
+}
+
+async function toggleNetworkCapture() {
+  if (netState.running) {
+    try {
+      const res = await callServer("app_network", {
+        device: state.activeDevice?.serial,
+        action: "stop",
+      });
+      applyNetworkStatus(res);
+      stopNetworkPoller();
+      showToast("Network capture stopped — device proxy restored");
+    } catch (e) {
+      showToast(e.message, 3200);
+    }
+    return;
+  }
+  if (!state.activeDevice?.isRunning) {
+    showToast("Boot an Android emulator or connect a device first", 2600);
+    return;
+  }
+  try {
+    const res = await callServer("app_network", {
+      device: state.activeDevice.serial,
+      action: "start",
+      mitm: netState.mitmEnabled,
+    });
+    applyNetworkStatus(res);
+    pullNetworkList({ silent: true });
+    showToast(`Capturing on 127.0.0.1:${res.port} (${netState.mitmEnabled ? "HTTP + HTTPS MITM" : "Tunnel"})`);
+  } catch (e) {
+    showToast(e.message, 3400);
+  }
+}
+
+async function triggerInstallAndroidCa() {
+  if (!state.activeDevice?.isRunning) {
+    showToast("Boot an Android emulator or connect a device first", 2600);
+    return;
+  }
+  try {
+    showToast("Pushing Root CA to /sdcard/Download/…", 2000);
+    const res = await callServer("app_network", {
+      device: state.activeDevice.serial,
+      action: "install_ca",
+    });
+    applyNetworkStatus(res);
+    showToast("Pushed Antigravity-Proxy-CA.crt & opened Android installer", 3600);
+  } catch (e) {
+    showToast(e.message, 3400);
+  }
+}
+
+async function bypassNetworkHost(host) {
+  if (!host) return;
+  try {
+    const res = await callServer("app_network", {
+      device: state.activeDevice?.serial,
+      action: "bypass_host",
+      host,
+    });
+    applyNetworkStatus(res);
+    showToast(`Bypassed MITM for ${host} (direct TLS tunnel)`);
+  } catch (e) {
+    showToast(e.message, 2800);
+  }
+}
+
+async function attachNetworkToChat(entry = null) {
+  const caps = app.getHostCapabilities?.();
+  if (!caps?.updateModelContext) {
+    showToast("Chat attachment unavailable in this view", 2400);
+    return;
+  }
+  const devName = state.activeDevice?.name || "Android Emulator";
+  if (entry) {
+    const reqSnippet = entry.reqBody ? prettyFormatBody(entry.reqBody, entry.reqHeaders?.["content-type"]).slice(0, 3000) : "";
+    const resSnippet = entry.resBody ? prettyFormatBody(entry.resBody, entry.contentType).slice(0, 5000) : "";
+    const parts = [
+      `Android Network Request (${devName}):`,
+      `${entry.method} ${entry.url}`,
+      `Status: ${entry.status || entry.state} (${formatDurationShort(entry.durationMs)}, ${formatBytesShort(entry.resSize)})`,
+      entry.error ? `Error: ${entry.error}` : null,
+      `\nRequest Headers:\n\`\`\`json\n${JSON.stringify(entry.reqHeaders || {}, null, 2).slice(0, 1800)}\n\`\`\``,
+      reqSnippet ? `\nRequest Body:\n\`\`\`\n${reqSnippet}\n\`\`\`` : null,
+      `\nResponse Headers:\n\`\`\`json\n${JSON.stringify(entry.resHeaders || {}, null, 2).slice(0, 1800)}\n\`\`\``,
+      resSnippet ? `\nResponse Body:\n\`\`\`\n${resSnippet}\n\`\`\`` : null,
+    ].filter(Boolean);
+    await app.updateModelContext({
+      content: [
+        {
+          type: "text",
+          text: parts.join("\n"),
+          _meta: { "com.google.antigravity/ui": { label: `${entry.method} ${entry.host}${entry.path.slice(0, 24)}` } },
+        },
+      ],
+    });
+    showToast("Attached request & response to chat");
+    return;
+  }
+
+  if (!netState.entries.length) {
+    showToast("No captured requests to attach", 2000);
+    return;
+  }
+  const lines = netState.entries
+    .slice(-60)
+    .map(
+      (e) =>
+        `[${e.time}] ${e.method} ${statusBadgeLabel(e)} ${e.url} (${formatDurationShort(e.durationMs)}, ${formatBytesShort(e.resSize)})${e.error ? ` — ${e.error}` : ""}`
+    )
+    .join("\n");
+  await app.updateModelContext({
+    content: [
+      {
+        type: "text",
+        text: `Android Network Traffic (${devName}, ${netState.entries.length} requests):\n\`\`\`\n${lines.slice(-8000)}\n\`\`\``,
+        _meta: { "com.google.antigravity/ui": { label: "Android Network Traffic" } },
+      },
+    ],
+  });
+  showToast(`Attached ${netState.entries.length} requests to chat`);
+}
+
+// ============================================================================
 // UI Layout Inspector + Attach Component to Antigravity Chat
 // ============================================================================
 async function loadInspector() {
@@ -3132,6 +3687,7 @@ function applyState(next) {
   state.apps = next.apps || [];
   state.extended = next.extended || null;
   if (Array.isArray(next.gpsPresets)) state.gpsPresets = next.gpsPresets;
+  if (next.network) applyNetworkStatus(next.network);
   state.stream = next.stream || null;
   state.recording = Boolean(next.extended?.recording);
 
@@ -3228,6 +3784,7 @@ els.btnDarkMode.addEventListener("click", async () => {
 els.btnInspect.addEventListener("click", toggleInspector);
 els.btnApps.addEventListener("click", () => setActiveDrawer("apps"));
 els.btnLogcat.addEventListener("click", () => setActiveDrawer("logcat"));
+els.btnNetwork.addEventListener("click", () => setActiveDrawer("network"));
 els.btnExtended.addEventListener("click", () => setActiveDrawer("extended"));
 els.btnScreenshot.addEventListener("click", saveScreenshot);
 els.btnRecord.addEventListener("click", async () => {
@@ -3251,6 +3808,7 @@ els.btnAttachChat.addEventListener("click", attachCurrentScreenToChat);
 els.btnCloseExtended.addEventListener("click", () => setActiveDrawer(null));
 els.btnCloseApps.addEventListener("click", () => setActiveDrawer(null));
 els.btnCloseLogcat.addEventListener("click", () => setActiveDrawer(null));
+els.btnCloseNetwork.addEventListener("click", () => setActiveDrawer(null));
 
 els.btnInspAttach.addEventListener("click", attachSelectedComponent);
 els.btnInspCopy.addEventListener("click", async () => {
@@ -3554,6 +4112,106 @@ els.btnLogAttach.addEventListener("click", async () => {
     ],
   });
   showToast(`Attached ${logState.visibleEntries.length} log lines to chat`);
+});
+
+// Network Inspector handlers (AGY Minimal)
+els.btnNetToggle.addEventListener("click", toggleNetworkCapture);
+els.btnNetMitm.addEventListener("click", async () => {
+  const next = !netState.mitmEnabled;
+  try {
+    const res = await callServer("app_network", {
+      device: state.activeDevice?.serial,
+      action: "set_mitm",
+      mitm: next,
+    });
+    applyNetworkStatus(res);
+    showToast(next ? "HTTPS MITM decryption enabled" : "Tunnel-only mode enabled (no HTTPS decryption)");
+  } catch (e) {
+    showToast(e.message, 2800);
+  }
+});
+els.btnNetCa.addEventListener("click", () => {
+  netState.caBannerOpen = !netState.caBannerOpen;
+  els.btnNetCa.classList.toggle("active", netState.caBannerOpen);
+  els.netCaBanner.classList.toggle("hidden", !netState.caBannerOpen);
+});
+els.btnNetInstallCa.addEventListener("click", triggerInstallAndroidCa);
+els.btnNetCopyXml.addEventListener("click", () => {
+  const xml =
+    netState.networkSecurityConfigSnippet ||
+    `<network-security-config>\n  <debug-overrides>\n    <trust-anchors>\n      <certificates src="user" />\n    </trust-anchors>\n  </debug-overrides>\n</network-security-config>`;
+  navigator.clipboard?.writeText(xml).catch(() => {});
+  showToast("Copied network_security_config.xml snippet");
+});
+els.btnNetExpand.addEventListener("click", () => {
+  netState.expanded = !netState.expanded;
+  els.btnNetExpand.classList.toggle("active", netState.expanded);
+  els.networkDrawer.classList.toggle("expanded", netState.expanded);
+});
+els.btnNetClear.addEventListener("click", async () => {
+  await callServer("app_network", { device: state.activeDevice?.serial, action: "clear" }).catch(() => {});
+  netState.entries = [];
+  netState.selectedId = null;
+  netState.selectedDetail = null;
+  renderNetworkList();
+  renderNetworkDetail();
+  showToast("Cleared network capture");
+});
+els.btnNetAttach.addEventListener("click", () => attachNetworkToChat(netState.selectedDetail || null));
+
+let netFilterDebounce = null;
+els.netFilter.addEventListener("input", () => {
+  els.btnNetFilterClear.classList.toggle("hidden", !els.netFilter.value.trim());
+  if (netFilterDebounce) clearTimeout(netFilterDebounce);
+  netFilterDebounce = setTimeout(() => pullNetworkList({ silent: true }), 180);
+});
+els.netFilter.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    els.netFilter.value = "";
+    pullNetworkList({ silent: true });
+  }
+});
+els.btnNetFilterClear.addEventListener("click", () => {
+  els.netFilter.value = "";
+  pullNetworkList({ silent: true });
+  els.netFilter.focus();
+});
+
+els.netStatusPills.querySelectorAll(".lvl-chip").forEach((chip) => {
+  chip.addEventListener("click", () => {
+    netState.statusClass = chip.dataset.status;
+    els.netStatusPills.querySelectorAll(".lvl-chip").forEach((c) => c.classList.toggle("active", c === chip));
+    pullNetworkList({ silent: true });
+  });
+});
+
+els.btnNetNoise.addEventListener("click", () => {
+  netState.hideNoise = !netState.hideNoise;
+  pullNetworkList({ silent: true });
+});
+
+els.netDetail.querySelectorAll(".net-tab").forEach((tab) => {
+  tab.addEventListener("click", () => {
+    netState.detailTab = tab.dataset.ntab;
+    renderNetworkDetail();
+  });
+});
+els.btnNetDetailClose.addEventListener("click", () => {
+  netState.selectedId = null;
+  netState.selectedDetail = null;
+  renderNetworkList();
+  renderNetworkDetail();
+});
+els.btnNetDetailCurl.addEventListener("click", () => {
+  if (!netState.selectedDetail?.curl) return;
+  navigator.clipboard?.writeText(netState.selectedDetail.curl).catch(() => {});
+  showToast("Copied cURL command");
+});
+els.btnNetDetailBypass.addEventListener("click", () => {
+  if (netState.selectedDetail?.host) bypassNetworkHost(netState.selectedDetail.host);
+});
+els.btnNetDetailAttach.addEventListener("click", () => {
+  if (netState.selectedDetail) attachNetworkToChat(netState.selectedDetail);
 });
 
 // Bottom Composer Bar

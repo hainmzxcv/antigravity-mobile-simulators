@@ -269,6 +269,7 @@ async function buildUiState(requestedDevice) {
 
   const conn = streamServer.getConnectionInfo();
   const gpsPresets = await loadGpsPresets();
+  const network = android.getNetworkStatus(active?.serial || null);
   return {
     scrcpyReady,
     stream: conn
@@ -287,6 +288,7 @@ async function buildUiState(requestedDevice) {
     apps,
     extended,
     gpsPresets,
+    network,
   };
 }
 
@@ -869,6 +871,68 @@ server.registerTool(
   }
 );
 
+server.registerTool(
+  "read_network",
+  {
+    title: "Android Network Inspector (HTTP/HTTPS Proxy)",
+    description:
+      "Start/stop local MITM HTTP/HTTPS network capture on the Android emulator/device (isolated via adb reverse + global http_proxy with automatic cleanup), push the Root CA certificate, list captured requests/responses, inspect full headers/JSON bodies/cURL for an entry, or bypass SSL-pinned hosts.",
+    inputSchema: {
+      device: z.string().optional().describe("Device serial or AVD name."),
+      action: z
+        .enum([
+          "status",
+          "start",
+          "stop",
+          "list",
+          "detail",
+          "clear",
+          "install_ca",
+          "bypass_host",
+          "unbypass_host",
+          "set_mitm",
+        ])
+        .optional()
+        .describe("Action to perform (default 'list')."),
+      id: z.number().int().optional().describe("Entry ID when action='detail'."),
+      host: z.string().optional().describe("Host filter (action='list') or domain to bypass/unbypass."),
+      method: z.string().optional().describe("HTTP method filter (e.g. 'GET', 'POST') when action='list'."),
+      statusClass: z
+        .enum(["ALL", "2xx", "3xx", "4xx", "5xx", "ERR"])
+        .optional()
+        .describe("Status class filter when action='list'."),
+      grep: z.string().optional().describe("Substring filter on URL/host/status/error when action='list'."),
+      hideNoise: z.boolean().optional().describe("Hide Android/Google system telemetry domains when action='list'."),
+      limit: z.number().int().min(1).max(500).optional().describe("Max entries returned when action='list' (default 80)."),
+      mitm: z.boolean().optional().describe("Enable HTTPS MITM decryption (default true); false uses Tunnel mode."),
+    },
+  },
+  async (args = {}) => {
+    try {
+      const action = args.action || "list";
+      let serial = null;
+      if (action === "start" || action === "install_ca") {
+        const target = await android.resolveDevice(args.device);
+        serial = target.serial;
+      } else {
+        const target = await android.resolveDevice(args.device, { requireRunning: false }).catch(() => null);
+        serial = target?.serial || null;
+      }
+      const res = await android.networkAction(serial, {
+        ...args,
+        action,
+        limit: args.limit ?? 80,
+      });
+      if (["start", "stop", "clear", "set_mitm", "bypass_host", "unbypass_host", "install_ca"].includes(action)) {
+        streamServer.broadcastEvent({ type: "network_changed", status: android.getNetworkStatus(serial) });
+      }
+      return { content: [{ type: "text", text: jsonText(res) }] };
+    } catch (err) {
+      return errorResult(err);
+    }
+  }
+);
+
 // =============================================================================
 // 3. App-Only Internal Tools (hidden from model, called by side pane UI)
 // =============================================================================
@@ -1232,6 +1296,61 @@ registerAppTool(
 
 registerAppTool(
   server,
+  "app_network",
+  {
+    title: "Network Inspector UI Control",
+    description: "App-only: control local MITM proxy and fetch captured HTTP/HTTPS requests for the side pane Network drawer.",
+    inputSchema: {
+      device: z.string().optional(),
+      action: z
+        .enum([
+          "status",
+          "start",
+          "stop",
+          "list",
+          "detail",
+          "clear",
+          "install_ca",
+          "bypass_host",
+          "unbypass_host",
+          "set_mitm",
+        ])
+        .optional(),
+      id: z.number().optional(),
+      host: z.string().optional(),
+      method: z.string().optional(),
+      statusClass: z.string().optional(),
+      grep: z.string().optional(),
+      hideNoise: z.boolean().optional(),
+      limit: z.number().optional(),
+      mitm: z.boolean().optional(),
+    },
+    _meta: { ui: { visibility: ["app"] } },
+  },
+  async (args = {}) => {
+    try {
+      const action = args.action || "list";
+      let serial = null;
+      if (action === "start" || action === "install_ca") {
+        const target = await android.resolveDevice(args.device);
+        serial = target.serial;
+      } else {
+        const target = await android.resolveDevice(args.device, { requireRunning: false }).catch(() => null);
+        serial = target?.serial || null;
+      }
+      const res = await android.networkAction(serial, { ...args, action });
+      if (["start", "stop", "clear", "set_mitm", "bypass_host", "unbypass_host", "install_ca"].includes(action)) {
+        streamServer.broadcastEvent({ type: "network_changed", status: android.getNetworkStatus(serial) });
+      }
+      return { content: [{ type: "text", text: "ok" }], structuredContent: res };
+    } catch (err) {
+      return errorResult(err);
+    }
+  }
+);
+
+registerAppTool(
+  server,
   "app_attach_component",
   {
     title: "Store Inspected Android Component Snapshot",
@@ -1265,6 +1384,19 @@ async function main() {
 
   registerUiResource();
   registerComponentSnapshotResource();
+
+  const cleanupNetwork = () => {
+    android.stopNetworkCaptureSync();
+  };
+  process.once("SIGINT", () => {
+    cleanupNetwork();
+    process.exit(0);
+  });
+  process.once("SIGTERM", () => {
+    cleanupNetwork();
+    process.exit(0);
+  });
+  process.once("exit", cleanupNetwork);
 
   const transport = new StdioServerTransport();
   await server.connect(transport);
