@@ -2160,6 +2160,24 @@ const pinchState = {
   lastPtr: { rx: 0.62, ry: 0.5 },
 };
 
+function isAltKeyEvent(e) {
+  return Boolean(e && (e.key === "Alt" || e.key === "AltGraph" || e.code === "AltLeft" || e.code === "AltRight"));
+}
+
+function isShiftKeyEvent(e) {
+  return Boolean(e && (e.key === "Shift" || e.code === "ShiftLeft" || e.code === "ShiftRight"));
+}
+
+function isTextInputElement(el) {
+  if (!el || el.nodeType !== 1) return false;
+  const tag = (el.tagName || "").toUpperCase();
+  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || Boolean(el.isContentEditable);
+}
+
+function isTextInputFocused(e) {
+  return isTextInputElement(document.activeElement) || isTextInputElement(e?.target);
+}
+
 let pointerState = null;
 
 const trackpadPinch = {
@@ -2189,7 +2207,7 @@ function renderTouchIndicators() {
   const w = rect.width;
   const h = rect.height;
 
-  if (state.inspectorOpen || w < 10 || h < 10) {
+  if (state.inspectorOpen || state.activeDevice?.state !== "Booted" || w < 10 || h < 10) {
     els.touchDot1.classList.add("hidden");
     els.touchDot2.classList.add("hidden");
     els.pinchCenter.classList.add("hidden");
@@ -2418,14 +2436,14 @@ els.deviceShell.addEventListener("contextmenu", (e) => {
 
 els.deviceShell.addEventListener("pointerenter", (e) => {
   pinchState.pointerOver = true;
-  pinchState.optionHeld = e.altKey;
-  pinchState.shiftHeld = e.shiftKey;
+  pinchState.optionHeld = Boolean(e.altKey) && !isTextInputFocused();
+  pinchState.shiftHeld = Boolean(e.shiftKey);
   const pt = toScreenPoint(e.clientX, e.clientY);
   pinchState.lastPtr = { rx: pt.rx, ry: pt.ry };
   renderTouchIndicators();
 });
 
-els.deviceShell.addEventListener("pointerleave", () => {
+els.deviceShell.addEventListener("pointerleave", (e) => {
   pinchState.pointerOver = false;
   els.coordBadge.classList.add("hidden");
   if (state.hoveredElement) {
@@ -2435,6 +2453,8 @@ els.deviceShell.addEventListener("pointerleave", () => {
     setHoveredElement(null);
   }
   if (!pointerState) {
+    pinchState.optionHeld = Boolean(e?.altKey) && !isTextInputFocused();
+    pinchState.shiftHeld = Boolean(e?.shiftKey);
     renderTouchIndicators();
   }
 });
@@ -2524,6 +2544,21 @@ els.deviceShell.addEventListener("pointermove", (e) => {
   }
   els.coordBadge.classList.add("hidden");
 
+  // Self-heal modifier & pointer button state (e.g. if keyup or pointerup was missed on blur/iframe exit)
+  const altNow = Boolean(e.altKey) && (!isTextInputFocused() || pointerState?.mode === "touch2");
+  const altChanged = pinchState.optionHeld !== altNow;
+  pinchState.optionHeld = altNow;
+  pinchState.shiftHeld = Boolean(e.shiftKey);
+
+  if (pointerState && pointerState.pointerId === e.pointerId && e.buttons === 0) {
+    endPointerTouch(e.clientX, e.clientY);
+    return;
+  }
+  if (pointerState?.mode === "touch2" && !altNow) {
+    endPointerTouch(e.clientX, e.clientY);
+    return;
+  }
+
   // Option+Shift shifts the two-finger pinch center together with the cursor (just like Simulator.app)
   const shiftingPinch =
     (e.shiftKey || pinchState.shiftHeld) &&
@@ -2549,19 +2584,29 @@ els.deviceShell.addEventListener("pointermove", (e) => {
       const dist = Math.hypot(pt.px - pointerState.startPx, pt.py - pointerState.startPy);
       if (dist > 10) pointerState.moved = true;
     }
-  } else if (pinchState.optionHeld && pinchState.pointerOver) {
+  } else if ((pinchState.optionHeld && pinchState.pointerOver) || altChanged) {
     renderTouchIndicators();
   }
 });
 
 els.deviceShell.addEventListener("pointerup", (e) => {
+  pinchState.optionHeld = Boolean(e.altKey) && !isTextInputFocused();
+  pinchState.shiftHeld = Boolean(e.shiftKey);
   if (!pointerState || pointerState.pointerId !== e.pointerId) return;
   endPointerTouch(e.clientX, e.clientY);
 });
 
 els.deviceShell.addEventListener("pointercancel", (e) => {
+  pinchState.optionHeld = Boolean(e.altKey) && !isTextInputFocused();
+  pinchState.shiftHeld = Boolean(e.shiftKey);
   if (!pointerState || pointerState.pointerId !== e.pointerId) return;
   endPointerTouch(e.clientX, e.clientY);
+});
+
+els.deviceShell.addEventListener("lostpointercapture", (e) => {
+  if (pointerState && pointerState.pointerId === e.pointerId) {
+    endPointerTouch();
+  }
 });
 
 // Fallback wheel accumulator (only used when WS live touch is unavailable)
@@ -2704,15 +2749,20 @@ els.deviceShell.addEventListener(
 
 // Track Option & Shift keys globally for Simulator.app pinch-zoom & pan indicators
 window.addEventListener("keydown", (e) => {
-  if (e.key === "Alt") {
-    pinchState.optionHeld = true;
-    // Reset pinch center to screen middle on fresh Option press (matches Simulator.app)
-    if (!pointerState) {
-      pinchState.anchor = { rx: 0.5, ry: 0.5 };
+  if (isAltKeyEvent(e)) {
+    if (!isTextInputFocused(e) && !state.inspectorOpen && state.activeDevice?.state === "Booted") {
+      pinchState.optionHeld = true;
+      // Reset pinch center to screen middle on fresh Option press (matches Simulator.app)
+      if (!pointerState) {
+        pinchState.anchor = { rx: 0.5, ry: 0.5 };
+      }
+      renderTouchIndicators();
     }
-    renderTouchIndicators();
-  } else if (e.key === "Shift") {
+  } else if (isShiftKeyEvent(e)) {
     pinchState.shiftHeld = true;
+  } else if (!e.altKey && pinchState.optionHeld) {
+    pinchState.optionHeld = false;
+    renderTouchIndicators();
   }
 
   // Native Simulator.app shortcuts (active unless typing inside an <input> / <select>)
@@ -2793,19 +2843,19 @@ window.addEventListener("keyup", (e) => {
     pressedHidKeys.delete(hidCode);
     sendLiveKey(0, hidCode);
   }
-  if (e.key === "Alt") {
+  if (isAltKeyEvent(e) || (!e.altKey && pinchState.optionHeld)) {
     pinchState.optionHeld = false;
     if (pointerState?.mode === "touch2") {
       endPointerTouch();
     } else {
       renderTouchIndicators();
     }
-  } else if (e.key === "Shift") {
+  } else if (isShiftKeyEvent(e) || (!e.shiftKey && pinchState.shiftHeld)) {
     pinchState.shiftHeld = false;
   }
 });
 
-window.addEventListener("blur", () => {
+function resetAllInputAndTouchState() {
   pinchState.optionHeld = false;
   pinchState.shiftHeld = false;
   pinchState.pointerOver = false;
@@ -2814,6 +2864,19 @@ window.addEventListener("blur", () => {
   endWheelTouch();
   endTrackpadPinch();
   renderTouchIndicators();
+}
+
+window.addEventListener("blur", resetAllInputAndTouchState);
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) resetAllInputAndTouchState();
+});
+window.addEventListener("mouseout", (e) => {
+  if (!e.relatedTarget && !pointerState) {
+    pinchState.pointerOver = false;
+    pinchState.optionHeld = false;
+    pinchState.shiftHeld = false;
+    renderTouchIndicators();
+  }
 });
 
 els.deviceShell.addEventListener("focus", () => els.deviceShell.classList.add("kbd-active"));

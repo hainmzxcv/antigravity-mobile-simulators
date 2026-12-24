@@ -1443,6 +1443,30 @@ window.addEventListener("focus", handleViewResync);
 let pointerState = null;
 const pinchState = { optionHeld: false, pointerOver: false, anchor: { rx: 0.5, ry: 0.5 }, lastPtr: { rx: 0.65, ry: 0.5 } };
 
+function isAltKeyEvent(e) {
+  return Boolean(e && (e.key === "Alt" || e.key === "AltGraph" || e.code === "AltLeft" || e.code === "AltRight"));
+}
+
+function isTextInputElement(el) {
+  if (!el || el.nodeType !== 1) return false;
+  const tag = (el.tagName || "").toUpperCase();
+  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || Boolean(el.isContentEditable);
+}
+
+function isTextInputFocused(e) {
+  return isTextInputElement(document.activeElement) || isTextInputElement(e?.target);
+}
+
+function resetTouchAndPinchState() {
+  pinchState.optionHeld = false;
+  pinchState.pointerOver = false;
+  if (pointerState) {
+    finishPointer(null);
+  } else {
+    updateTouchVisuals();
+  }
+}
+
 function toScreenPoint(clientX, clientY) {
   const r = els.screenFrame.getBoundingClientRect();
   const rx = clamp((clientX - r.left) / Math.max(1, r.width), 0, 1);
@@ -1472,6 +1496,15 @@ function updateTouchVisuals() {
   const r = els.screenFrame.getBoundingClientRect();
   const w = r.width;
   const h = r.height;
+
+  if (state.inspectorOpen || !state.activeDevice?.isRunning || w < 10 || h < 10) {
+    els.deviceShell.classList.remove("pinch-mode");
+    els.touchDot1.classList.add("hidden");
+    els.touchDot2.classList.add("hidden");
+    els.pinchCenter.classList.add("hidden");
+    return;
+  }
+
   const showPinch =
     (pointerState && pointerState.mode === "touch2") ||
     (pinchState.optionHeld && pinchState.pointerOver && (!pointerState || pointerState.mode === "touch2"));
@@ -1503,13 +1536,19 @@ function updateTouchVisuals() {
   }
 }
 
-els.screenFrame.addEventListener("pointerenter", () => {
+els.screenFrame.addEventListener("pointerenter", (e) => {
   pinchState.pointerOver = true;
+  pinchState.optionHeld = Boolean(e.altKey) && !isTextInputFocused();
+  const pt = toScreenPoint(e.clientX, e.clientY);
+  pinchState.lastPtr = { rx: pt.rx, ry: pt.ry };
   updateTouchVisuals();
 });
-els.screenFrame.addEventListener("pointerleave", () => {
+els.screenFrame.addEventListener("pointerleave", (e) => {
   pinchState.pointerOver = false;
-  if (!pointerState) updateTouchVisuals();
+  if (!pointerState) {
+    pinchState.optionHeld = Boolean(e?.altKey) && !isTextInputFocused();
+    updateTouchVisuals();
+  }
 });
 
 els.screenFrame.addEventListener("pointerdown", (e) => {
@@ -1519,9 +1558,10 @@ els.screenFrame.addEventListener("pointerdown", (e) => {
 
   const pt = toScreenPoint(e.clientX, e.clientY);
   const wsReady = wsState.socket && wsState.socket.readyState === WebSocket.OPEN;
+  pinchState.pointerOver = true;
+  pinchState.optionHeld = Boolean(e.altKey);
 
   if (e.altKey && wsReady) {
-    pinchState.optionHeld = true;
     pinchState.lastPtr = { rx: pt.rx, ry: pt.ry };
     const { f1, f2 } = getPinchFingers();
     pointerState = {
@@ -1568,11 +1608,29 @@ els.screenFrame.addEventListener("pointermove", (e) => {
   if (state.inspectorOpen) return;
   const pt = toScreenPoint(e.clientX, e.clientY);
 
+  // Self-heal modifier state (e.g., if Alt keyup was lost on window blur or OS shortcut)
+  const altNow = Boolean(e.altKey) && (!isTextInputFocused() || pointerState?.mode === "touch2");
+  const altChanged = pinchState.optionHeld !== altNow;
+  pinchState.optionHeld = altNow;
+
+  // Self-heal dropped pointerup inside sandboxed iframes
+  if (pointerState && e.buttons === 0) {
+    finishPointer(e);
+    return;
+  }
+
   if (!pointerState) {
     if (pinchState.optionHeld) {
       pinchState.lastPtr = { rx: pt.rx, ry: pt.ry };
       updateTouchVisuals();
+    } else if (altChanged) {
+      updateTouchVisuals();
     }
+    return;
+  }
+
+  if (pointerState.mode === "touch2" && !altNow) {
+    finishPointer(e);
     return;
   }
 
@@ -1606,6 +1664,9 @@ function finishPointer(e) {
   if (!pointerState) return;
   const ps = pointerState;
   pointerState = null;
+  if (e && typeof e.altKey === "boolean") {
+    pinchState.optionHeld = Boolean(e.altKey) && !isTextInputFocused();
+  }
   try {
     els.screenFrame.releasePointerCapture(ps.pointerId);
   } catch {
@@ -1632,6 +1693,11 @@ function finishPointer(e) {
 
 els.screenFrame.addEventListener("pointerup", finishPointer);
 els.screenFrame.addEventListener("pointercancel", finishPointer);
+els.screenFrame.addEventListener("lostpointercapture", (e) => {
+  if (pointerState && pointerState.pointerId === e.pointerId) {
+    finishPointer(null);
+  }
+});
 
 // Native Android scroll via scrcpy INJECT_SCROLL_EVENT (mouse wheel / 2-finger trackpad)
 els.screenFrame.addEventListener(
@@ -1678,8 +1744,16 @@ const KEY_TO_ANDROID = {
 };
 
 window.addEventListener("keydown", (e) => {
-  if (e.key === "Alt") {
-    pinchState.optionHeld = true;
+  if (isAltKeyEvent(e)) {
+    if (!isTextInputFocused(e) && !state.inspectorOpen && state.activeDevice?.isRunning) {
+      pinchState.optionHeld = true;
+      if (!pointerState) {
+        pinchState.anchor = { rx: 0.5, ry: 0.5 };
+      }
+      updateTouchVisuals();
+    }
+  } else if (!e.altKey && pinchState.optionHeld) {
+    pinchState.optionHeld = false;
     updateTouchVisuals();
   }
 
@@ -1732,7 +1806,23 @@ window.addEventListener("keydown", (e) => {
 });
 
 window.addEventListener("keyup", (e) => {
-  if (e.key === "Alt") {
+  if (isAltKeyEvent(e) || (!e.altKey && pinchState.optionHeld)) {
+    pinchState.optionHeld = false;
+    if (pointerState?.mode === "touch2") {
+      finishPointer(null);
+    } else {
+      updateTouchVisuals();
+    }
+  }
+});
+
+window.addEventListener("blur", resetTouchAndPinchState);
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) resetTouchAndPinchState();
+});
+window.addEventListener("mouseout", (e) => {
+  if (!e.relatedTarget && !pointerState) {
+    pinchState.pointerOver = false;
     pinchState.optionHeld = false;
     updateTouchVisuals();
   }
@@ -1857,6 +1947,7 @@ function renderDevicePickerButton() {
 async function selectDevice(id) {
   setDeviceMenuOpen(false);
   if (!id || id === state.activeDevice?.id) return;
+  resetTouchAndPinchState();
   stopAllStreams();
   closeInspector();
   await refreshState(id);
@@ -4241,6 +4332,7 @@ async function loadInspector() {
 function toggleInspector() {
   if (!state.activeDevice?.isRunning) return;
   state.inspectorOpen = !state.inspectorOpen;
+  resetTouchAndPinchState();
   els.btnInspect.classList.toggle("active", state.inspectorOpen);
   els.inspectorOverlay.classList.toggle("hidden", !state.inspectorOpen);
   if (state.inspectorOpen) {
