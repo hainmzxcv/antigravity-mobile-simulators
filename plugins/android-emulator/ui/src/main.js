@@ -464,12 +464,28 @@ function hex2(n) {
   return (n & 0xff).toString(16).padStart(2, "0");
 }
 
+function sanitizeToastMessage(msg) {
+  let s = String(msg ?? "").trim();
+  if (!s) return "";
+  s = s
+    .replace(/\s+at\s+[\w.$<>/]+\([^)]*\)/g, "")
+    .replace(/^Error:\s*/i, "")
+    .replace(/^Command failed:\s*[^\n]+\n+/i, "")
+    .replace(/Exception occurred while executing '[^']*':?\s*/gi, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (s.length > 220) s = `${s.slice(0, 217).trimEnd()}…`;
+  return s;
+}
+
 function showToast(msg, ms = 2200) {
-  if (!msg) return;
-  els.toast.textContent = msg;
+  const clean = sanitizeToastMessage(msg);
+  if (!clean) return;
+  els.toast.textContent = clean;
   els.toast.classList.remove("hidden");
   if (toastTimer) clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => els.toast.classList.add("hidden"), ms);
+  const dur = clean.length > 75 ? Math.max(ms, 4500) : ms;
+  toastTimer = setTimeout(() => els.toast.classList.add("hidden"), dur);
 }
 
 async function callServer(name, args = {}) {

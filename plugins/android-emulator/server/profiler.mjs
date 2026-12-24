@@ -57,6 +57,62 @@ function cleanSymbolName(sym, file = "") {
   return s;
 }
 
+function formatProfilerError(err, { pkg = "", engine = "", action = "" } = {}) {
+  const rawParts = [];
+  if (typeof err === "string") {
+    rawParts.push(err);
+  } else if (err) {
+    if (err.stderr) rawParts.push(String(err.stderr));
+    if (err.stdout) rawParts.push(String(err.stdout));
+    if (err.message) rawParts.push(String(err.message));
+  }
+  const raw = rawParts.join("\n").trim();
+  const target = pkg || "Target app";
+
+  if (/not debuggable,\s*and not profileable|isn't debuggable\/profileable|not profileable by shell/i.test(raw)) {
+    return `${target} is a release build (not debuggable or profileable). Use a debug build, add <profileable android:shell="true"/> to AndroidManifest.xml, or use Perfetto.`;
+  }
+  if (/Process not debuggable|enforceDebuggable/i.test(raw)) {
+    if (action === "dumpheap") {
+      return `Heap dump (.hprof) requires a debuggable build — ${target} is a release build. Full Meminfo breakdown was captured.`;
+    }
+    return `${target} is not debuggable. Use a debug build or record a Perfetto system trace.`;
+  }
+  if (/No process found|is not running|doesn't exist/i.test(raw) && !/debuggable|profileable/i.test(raw)) {
+    return `${target} is not running on the device. Open the app first.`;
+  }
+  if (/Permission denied|perf_event_open|Operation not permitted|\bEACCES\b|\bEPERM\b/i.test(raw)) {
+    return `Device blocked ${engine || "native"} profiling (non-root user build). Use a debuggable/profileable build or Perfetto.`;
+  }
+  if (/Event type ['"]?cpu-cycles['"]? is not supported/i.test(raw)) {
+    return "Hardware PMU cpu-cycles is unavailable on this device — switching to cpu-clock.";
+  }
+  if (/device ['"]?[^'"]*['"]? not found|device offline|protocol fault/i.test(raw)) {
+    return "Android device disconnected. Reconnect USB or verify emulator status.";
+  }
+  if (/\bENOENT\b/i.test(raw)) {
+    return "Capture file is not available on disk.";
+  }
+
+  // Generic cleanup: strip raw shell command prefix, Java stack frames, and local host paths
+  let cleaned = raw
+    .replace(/\r/g, "")
+    .replace(/\s+at\s+[\w.$<>/]+\([^)]*\)/g, "")
+    .replace(/Exception occurred while executing '[^']*':?\s*/gi, "")
+    .replace(/^Command failed:\s*[^\n]+\n*/i, "")
+    .replace(/(?:\/Users|\/home)\/[^\s'"]+\/([^\s/'"]+)/g, "$1")
+    .split("\n")
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .join(" ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  if (!cleaned) cleaned = `${action || engine || "Profiler"} operation failed.`;
+  if (cleaned.length > 180) cleaned = `${cleaned.slice(0, 177).trimEnd()}…`;
+  return cleaned;
+}
+
 function classifyThreadRole(name, pkg = "") {
   const n = String(name || "");
   if (pkg && (n === pkg || pkg.endsWith(n) || n.startsWith(pkg.slice(0, 15)))) return "main";
@@ -923,6 +979,8 @@ export class AndroidProfiler {
     this.systemRecording = null;
     this.captures = []; // saved CPU traces, Memory snapshots, Perfetto traces (newest first)
     this.simpleperfEventBySerial = new Map();
+    this.pkgCapsCache = new Map();
+    this.targetCapabilities = null;
   }
 
   dispose() {
@@ -972,6 +1030,9 @@ export class AndroidProfiler {
       'echo "DENSITY=$(wm density 2>/dev/null | tail -n 1)"',
       'echo "PERFETTO=$(which perfetto 2>/dev/null)"',
       'echo "SIMPLEPERF=$(which simpleperf 2>/dev/null)"',
+      'echo "BUILDTYPE=$(getprop ro.build.type)"',
+      'echo "RODEBUG=$(getprop ro.debuggable)"',
+      'echo "SHELLUID=$(id -u 2>/dev/null)"',
     ].join("; ");
 
     try {
@@ -982,6 +1043,9 @@ export class AndroidProfiler {
         if (eq > 0) kv[line.slice(0, eq)] = line.slice(eq + 1).trim();
       }
       const isEmulator = serial.startsWith("emulator-") || kv.QEMU === "1";
+      const buildType = kv.BUILDTYPE || "";
+      const deviceDebuggable =
+        kv.RODEBUG === "1" || kv.SHELLUID === "0" || buildType === "userdebug" || buildType === "eng";
       const refreshM = String(kv.REFRESH || "").match(/fps=([\d.]+)/);
       const sizeM = String(kv.SIZE || "").match(/(\d+x\d+)/);
       const denM = String(kv.DENSITY || "").match(/(\d+)/);
@@ -994,6 +1058,8 @@ export class AndroidProfiler {
         platform: "android",
         serial,
         isEmulator,
+        buildType,
+        deviceDebuggable,
         connectionType: isEmulator ? "Emulator" : serial.includes(":") ? "Wi-Fi ADB (Real Device)" : "USB (Real Device)",
         model: kv.MODEL || kv.DEVICE || serial,
         manufacturer: kv.MFR || "",
@@ -1089,6 +1155,8 @@ export class AndroidProfiler {
       this.samples = [];
       this.events = [];
       this.anomalies = [];
+      this.targetCapabilities = null;
+      this.pkgCapsCache.clear();
     }
 
     this.serial = serial;
@@ -1276,6 +1344,14 @@ done
       this._adb(this.serial, ["shell", `printf '%s' '${pid || ""}' > /data/local/tmp/.agy_prof_pid`], {
         timeout: 2500,
       }).catch(() => {});
+    }
+
+    if (pkg) {
+      this.targetCapabilities = await this._inspectTargetCapabilities(this.serial, pkg).catch(
+        () => this.targetCapabilities
+      );
+    } else {
+      this.targetCapabilities = null;
     }
 
     // 2. Gather meminfo + gfxinfo + battery + thermal (+ storage every 3rd cycle) in ONE batched adb call
@@ -1767,6 +1843,7 @@ done
       targetPackage: this.targetPackage,
       resolvedPackage: this.resolvedPackage,
       resolvedPid: this.resolvedPid,
+      targetCapabilities: this.targetCapabilities,
       hardware: this.hardwareInfo,
       processes: this.latestProcesses,
       samples: fresh,
@@ -1800,6 +1877,51 @@ done
 
   getSnapshotStatus() {
     return this.poll({ sinceSeq: 0 });
+  }
+
+  async _inspectTargetCapabilities(serial, pkg, { force = false } = {}) {
+    if (!serial || !pkg || pkg === "__system__" || pkg === "__foreground__") return null;
+    const key = `${serial}:${pkg}`;
+    const cached = this.pkgCapsCache.get(key);
+    if (!force && cached && Date.now() - cached.checkedAt < 10000) {
+      return cached.value;
+    }
+
+    if (!this.hardwareInfo || this.hardwareSerial !== serial) {
+      await this.getHardwareInfo(serial).catch(() => {});
+    }
+    const deviceDebuggable = Boolean(this.hardwareInfo?.deviceDebuggable);
+
+    try {
+      const safePkg = pkg.replace(/[^a-zA-Z0-9._-]/g, "");
+      const { stdout } = await this._adb(
+        serial,
+        [
+          "shell",
+          `dumpsys package "${safePkg}" 2>/dev/null | grep -E 'Package \\[|flags=\\[|privateFlags|pkgFlags=\\[|privatePkgFlags|profileable'`,
+        ],
+        { timeout: 4000 }
+      );
+      const found =
+        stdout.includes("flags=[") || stdout.includes("pkgFlags=[") || stdout.includes(`Package [${safePkg}]`);
+      const debuggable = /\bDEBUGGABLE\b/.test(stdout);
+      const profileable =
+        /\bPROFILEABLE(_BY_SHELL)?\b/i.test(stdout) || /profileableByShell\s*=\s*true/i.test(stdout);
+      const value = {
+        packageName: pkg,
+        found,
+        debuggable,
+        profileable,
+        deviceDebuggable,
+        buildKind: debuggable ? "debuggable" : profileable ? "profileable" : "release",
+        canProfileCpu: !found ? true : Boolean(deviceDebuggable || debuggable || profileable),
+        canDumpHeap: !found ? true : Boolean(deviceDebuggable || debuggable),
+      };
+      this.pkgCapsCache.set(key, { checkedAt: Date.now(), value });
+      return value;
+    } catch {
+      return cached?.value || null;
+    }
   }
 
   async _detectSimpleperfEvent(serial) {
@@ -1846,6 +1968,15 @@ done
     if (!pid && !pkg) {
       throw new Error("No foreground app detected. Open an app on the Android device first.");
     }
+    if (pkg && !pid) {
+      throw new Error(`${pkg} is not running on the device. Open the app first.`);
+    }
+
+    if (pkg) {
+      this.targetCapabilities = await this._inspectTargetCapabilities(serial, pkg, { force: true }).catch(
+        () => this.targetCapabilities
+      );
+    }
 
     await fs.mkdir(this.dataDir, { recursive: true });
     const id = crypto.randomBytes(4).toString("hex");
@@ -1853,14 +1984,18 @@ done
     const localPath = path.join(this.dataDir, `android-cpu-${id}.${engine === "art" ? "trace" : "perf.data"}`);
     const adb = await this.android.resolveAdb();
 
-    this.events.push({ ts: Date.now(), kind: "info", code: "cpu_trace", label: `CPU Trace (${engine}, ${dur}s)` });
-
     if (engine === "art") {
       if (!pkg) throw new Error("ART Method Trace requires an app package name.");
       const artRemote = `/data/local/tmp/agy_art_${id}.trace`;
-      await this._adb(serial, ["shell", "am", "profile", "start", "--sampling", "1000", pkg, artRemote], {
-        timeout: 8000,
-      });
+      try {
+        await this._adb(serial, ["shell", "am", "profile", "start", "--sampling", "1000", pkg, artRemote], {
+          timeout: 8000,
+        });
+      } catch (err) {
+        await this._adb(serial, ["shell", "rm", "-f", artRemote], { timeout: 3000 }).catch(() => {});
+        throw new Error(formatProfilerError(err, { pkg, engine: "art", action: "cpu" }));
+      }
+      this.events.push({ ts: Date.now(), kind: "info", code: "cpu_trace", label: `CPU Trace (art, ${dur}s)` });
       this.cpuRecording = {
         id,
         serial,
@@ -1881,45 +2016,73 @@ done
     // Simpleperf: ALWAYS prefer `--app <pkg>` first (Android Studio's official non-root `--in-app`
     // profiling path that works on both Emulators and physical USB devices), with `-e cpu-clock` on
     // Emulators where hardware PMU `cpu-cycles` is unsupported.
-    const event = await this._detectSimpleperfEvent(serial);
     const useAppFlag = Boolean(pkg);
-    const args = [
-      "-s",
-      serial,
-      "shell",
-      "simpleperf",
-      "record",
-      "-e",
-      event,
-      "-f",
-      "1000",
-      "--call-graph",
-      "dwarf",
-      "--duration",
-      String(dur),
-      "-o",
-      remotePath,
-    ];
-    if (useAppFlag) {
-      args.push("--app", pkg);
-    } else {
-      args.push("-p", String(pid));
+    const spawnSimpleperf = (eventName) => {
+      const args = [
+        "-s",
+        serial,
+        "shell",
+        "simpleperf",
+        "record",
+        "-e",
+        eventName,
+        "-f",
+        "1000",
+        "--call-graph",
+        "dwarf",
+        "--duration",
+        String(dur),
+        "-o",
+        remotePath,
+      ];
+      if (useAppFlag) {
+        args.push("--app", pkg);
+      } else {
+        args.push("-p", String(pid));
+      }
+
+      const proc = spawn(adb, args, { env: EXEC_ENV, stdio: ["ignore", "pipe", "pipe"] });
+      let stderr = "";
+      proc.stdout.on("data", (d) => (stderr += d.toString("utf8")));
+      proc.stderr.on("data", (d) => (stderr += d.toString("utf8")));
+      const donePromise = new Promise((resolve) => {
+        proc.on("close", (code) => resolve({ code, stderr }));
+      });
+      return { proc, donePromise, event: eventName };
+    };
+
+    let event = await this._detectSimpleperfEvent(serial);
+    let run = spawnSimpleperf(event);
+
+    // Wait briefly (450ms) to catch instant startup rejections (non-debuggable release app,
+    // permission denied, or unsupported cpu-cycles PMU) before committing to an active recording.
+    const earlyCheck = async (attempt) =>
+      Promise.race([
+        attempt.donePromise.then((res) => ({ exited: true, ...res })),
+        new Promise((resolve) => setTimeout(() => resolve({ exited: false }), 450)),
+      ]);
+
+    let probe = await earlyCheck(run);
+    if (probe.exited && probe.code !== 0 && run.event !== "cpu-clock" && /not supported|cpu-cycles/i.test(probe.stderr || "")) {
+      this.simpleperfEventBySerial.set(serial, "cpu-clock");
+      await this._adb(serial, ["shell", "rm", "-f", remotePath], { timeout: 3000 }).catch(() => {});
+      event = "cpu-clock";
+      run = spawnSimpleperf(event);
+      probe = await earlyCheck(run);
     }
 
-    const proc = spawn(adb, args, { env: EXEC_ENV, stdio: ["ignore", "pipe", "pipe"] });
-    let stderr = "";
-    proc.stdout.on("data", (d) => (stderr += d.toString("utf8")));
-    proc.stderr.on("data", (d) => (stderr += d.toString("utf8")));
+    if (probe.exited && probe.code !== 0) {
+      await this._adb(serial, ["shell", "rm", "-f", remotePath], { timeout: 3000 }).catch(() => {});
+      throw new Error(formatProfilerError(probe.stderr || `exit ${probe.code}`, { pkg, engine: "simpleperf", action: "cpu" }));
+    }
 
-    const donePromise = new Promise((resolve) => {
-      proc.on("close", (code) => resolve({ code, stderr }));
-    });
+    this.events.push({ ts: Date.now(), kind: "info", code: "cpu_trace", label: `CPU Trace (simpleperf, ${dur}s)` });
 
     this.cpuRecording = {
       id,
       serial,
       engine: "simpleperf",
-      event,
+      event: run.event,
       useAppFlag,
       packageName: pkg || `pid:${pid}`,
       pid,
@@ -1927,12 +2090,12 @@ done
       localPath,
       startedAt: Date.now(),
       durationSec: dur,
-      proc,
-      donePromise,
+      proc: run.proc,
+      donePromise: run.donePromise,
     };
 
     // Auto-finalize when duration finishes
-    donePromise.then(async ({ code, stderr: errOut }) => {
+    run.donePromise.then(async ({ code, stderr: errOut }) => {
       if (this.cpuRecording?.id === id) {
         await this._finalizeSimpleperf(this.cpuRecording, code, errOut).catch(() => {});
       }
@@ -2057,25 +2220,21 @@ done
         let parsed = { flameRoot: null, hotFunctions: [], sampleCount: 0 };
         let note = "";
 
-        const extractCleanErr = (raw) => {
-          const lines = String(raw || "")
-            .split(/\r?\n/)
-            .map((l) => l.trim())
-            .filter((l) => /simpleperf E|not supported|failed|not debuggable|Permission denied|error/i.test(l));
-          return (lines[0] || String(raw || "")).slice(0, 180);
-        };
-
+        const combinedErr = `${errOut || ""}`;
         try {
-          if (code !== 0 && /not supported|not found|Permission denied|not debuggable|failed to open/i.test(errOut || "")) {
-            throw new Error(extractCleanErr(errOut));
+          if (code !== 0 && /not supported|not found|Permission denied|not debuggable|profileable|failed to open/i.test(combinedErr)) {
+            throw new Error(combinedErr);
           }
           parsed = await this._readSimpleperfData(rec);
         } catch (firstErr) {
           // Smart fallback:
           // 1) If `cpu-cycles` wasn't supported on this device, retry full duration with software `cpu-clock`
-          // 2) Or if `--app` failed on a rooted/system process and we have a PID, retry with `-p <pid> -e cpu-clock`
-          const needSwFallback = rec.event !== "cpu-clock" && /not supported|cpu-cycles/i.test(`${errOut} ${firstErr?.message}`);
-          const canRetryPid = rec.useAppFlag && Boolean(rec.pid);
+          // 2) Or if `--app` failed on a debuggable/rooted device and we have a PID, retry with `-p <pid> -e cpu-clock`
+          const errBlob = `${errOut || ""} ${firstErr?.message || ""}`;
+          const isAccessRestriction = /isn't debuggable\/profileable|not debuggable|not profileable|Permission denied/i.test(errBlob);
+          const needSwFallback = rec.event !== "cpu-clock" && /not supported|cpu-cycles/i.test(errBlob);
+          const canRetryPid =
+            rec.useAppFlag && Boolean(rec.pid) && (!isAccessRestriction || Boolean(this.hardwareInfo?.deviceDebuggable));
           if (needSwFallback || canRetryPid) {
             if (needSwFallback) {
               this.simpleperfEventBySerial.set(rec.serial, "cpu-clock");
@@ -2101,13 +2260,19 @@ done
               parsed = await this._readSimpleperfData(rec);
             } catch (retryErr) {
               await this._adb(rec.serial, ["shell", "rm", "-f", rec.remotePath], { timeout: 4000 }).catch(() => {});
-              const detail = extractCleanErr(retryErr?.stderr || retryErr?.message || errOut || firstErr?.message);
-              note = `Simpleperf failed (${detail}). Ensure the app is debuggable/profileable, or try ART Method.`;
+              note = formatProfilerError(retryErr || errOut || firstErr, {
+                pkg: rec.packageName,
+                engine: "simpleperf",
+                action: "cpu",
+              });
             }
           } else {
             await this._adb(rec.serial, ["shell", "rm", "-f", rec.remotePath], { timeout: 4000 }).catch(() => {});
-            const detail = extractCleanErr(errOut || firstErr?.message || `exit ${code}`);
-            note = `Simpleperf failed (${detail}). Ensure the app is debuggable/profileable, or try ART Method.`;
+            note = formatProfilerError(errOut || firstErr || `exit ${code}`, {
+              pkg: rec.packageName,
+              engine: "simpleperf",
+              action: "cpu",
+            });
           }
         }
 
@@ -2204,7 +2369,7 @@ done
         filePath = localHprof;
       } catch (e) {
         await this._adb(serial, ["shell", "rm", "-f", remoteHprof], { timeout: 5000 }).catch(() => {});
-        hprofNote = `Heap dump (.hprof) skipped — app may be non-debuggable (${e?.message || "restricted"}). Meminfo breakdown captured.`;
+        hprofNote = formatProfilerError(e, { pkg, action: "dumpheap" });
       }
     }
 
@@ -2353,7 +2518,7 @@ duration_ms: ${dur * 1000}
           const st = await fs.stat(rec.localPath);
           sizeKB = round1(st.size / 1024);
         } catch (e) {
-          note = `Failed to pull Perfetto trace (${errOut || e?.message || `exit ${code}`})`;
+          note = `Failed to pull Perfetto trace: ${formatProfilerError(errOut || e || `exit ${code}`, { pkg: rec.packageName, engine: "perfetto", action: "perfetto" })}`;
         }
 
         // Aggregate correlated metrics captured during the trace window
@@ -2397,7 +2562,11 @@ duration_ms: ${dur * 1000}
 
   async openCaptureExternally(filePath, { reveal = false } = {}) {
     if (!filePath) throw new Error("Capture file is not available on disk.");
-    await fs.access(filePath);
+    try {
+      await fs.access(filePath);
+    } catch {
+      throw new Error("Capture file is not available on disk.");
+    }
     // Raw Android trace binaries (.trace / .perf.data / .perfetto-trace) have no default
     // macOS GUI app registered, so always reveal them cleanly in Finder instead of failing.
     const shouldReveal = reveal || /\.(trace|perf\.data|perfetto-trace|hprof)$/i.test(filePath);

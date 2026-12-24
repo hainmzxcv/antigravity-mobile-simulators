@@ -280,11 +280,28 @@ const canvasCtx = els.liveCanvas.getContext("2d", {
 const app = new App({ name: "iOS Simulator", version: "1.1.0" }, {});
 
 let toastTimer = null;
+function sanitizeToastMessage(msg) {
+  let s = String(msg ?? "").trim();
+  if (!s) return "";
+  s = s
+    .replace(/\s+at\s+[\w.$<>/]+\([^)]*\)/g, "")
+    .replace(/^Error:\s*/i, "")
+    .replace(/^Command failed:\s*[^\n]+\n+/i, "")
+    .replace(/Exception occurred while executing '[^']*':?\s*/gi, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (s.length > 220) s = `${s.slice(0, 217).trimEnd()}…`;
+  return s;
+}
+
 function showToast(msg, ms = 2200) {
-  els.toast.textContent = msg;
+  const clean = sanitizeToastMessage(msg);
+  if (!clean) return;
+  els.toast.textContent = clean;
   els.toast.classList.remove("hidden");
   if (toastTimer) clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => els.toast.classList.add("hidden"), ms);
+  const dur = clean.length > 75 ? Math.max(ms, 4500) : ms;
+  toastTimer = setTimeout(() => els.toast.classList.add("hidden"), dur);
 }
 
 let profilerCtrl = null;

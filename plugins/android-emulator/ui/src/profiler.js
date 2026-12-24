@@ -303,6 +303,7 @@ export function createProfilerController({
     targetPackage: "__foreground__",
     resolvedPackage: null,
     resolvedPid: null,
+    targetCapabilities: null,
     hardware: null,
     processes: [],
     samples: [],
@@ -483,6 +484,8 @@ export function createProfilerController({
           </button>
         </div>
 
+        <div class="prof-alerts hidden" data-prof-el="cpuCapNotice"></div>
+
         <div class="prof-flame-bar">
           <div class="prof-search-wrap">
             <svg class="prof-search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="7.2" cy="7.2" r="4.4"/><path d="M10.5 10.5L13.5 13.5"/></svg>
@@ -535,6 +538,8 @@ export function createProfilerController({
           <button type="button" class="prof-mini-btn" data-prof-act="attach-mem">Attach</button>
           <span class="prof-muted prof-ml-auto" data-prof-el="memSnapStatus"></span>
         </div>
+
+        <div class="prof-alerts hidden" data-prof-el="memCapNotice"></div>
 
         <div class="prof-diff-bar hidden" data-prof-el="diffBar">
           <span class="prof-diff-lbl">Compare</span>
@@ -624,6 +629,7 @@ export function createProfilerController({
     chartNet: q('[data-prof-chart="net"]'),
     cpuRecBtn: q('[data-prof-act="rec-cpu"]'),
     cpuRecLabel: q('[data-prof-el="cpuRecLabel"]'),
+    cpuCapNotice: q('[data-prof-el="cpuCapNotice"]'),
     flameCanvas: q('[data-prof-el="flameCanvas"]'),
     flameTip: q('[data-prof-el="flameTip"]'),
     flameSearch: q('[data-prof-el="flameSearch"]'),
@@ -633,6 +639,7 @@ export function createProfilerController({
     cpuCapList: q('[data-prof-el="cpuCapList"]'),
     memSnapBtn: q('[data-prof-act="mem-snap"]'),
     memSnapStatus: q('[data-prof-el="memSnapStatus"]'),
+    memCapNotice: q('[data-prof-el="memCapNotice"]'),
     diffBar: q('[data-prof-el="diffBar"]'),
     selMemAMount: q('[data-prof-el="selMemA"]'),
     selMemBMount: q('[data-prof-el="selMemB"]'),
@@ -1191,7 +1198,47 @@ export function createProfilerController({
     updateChartsData();
   }
 
+  function renderCapabilityNotices() {
+    const caps = isAndroid ? st.targetCapabilities : null;
+
+    if (el.cpuCapNotice) {
+      if (caps && caps.canProfileCpu === false) {
+        const pkgLabel = shortPkgName(caps.packageName || st.resolvedPackage || "Target app");
+        el.cpuCapNotice.classList.remove("hidden");
+        el.cpuCapNotice.innerHTML = `<div class="prof-alert warn">
+          <span class="prof-alert-badge warn">RELEASE</span>
+          <div class="prof-alert-body">
+            <strong>${esc(pkgLabel)} is not debuggable or profileable</strong>
+            <span>Needs a debug build or <code>&lt;profileable android:shell="true"/&gt;</code> on non-root devices.</span>
+          </div>
+          <button type="button" class="prof-mini-btn" data-prof-view="system">Perfetto</button>
+        </div>`;
+      } else {
+        el.cpuCapNotice.classList.add("hidden");
+        el.cpuCapNotice.innerHTML = "";
+      }
+    }
+
+    if (el.memCapNotice) {
+      if (caps && caps.canDumpHeap === false) {
+        const pkgLabel = shortPkgName(caps.packageName || st.resolvedPackage || "Target app");
+        el.memCapNotice.classList.remove("hidden");
+        el.memCapNotice.innerHTML = `<div class="prof-alert info">
+          <span class="prof-alert-badge info">INFO</span>
+          <div class="prof-alert-body">
+            <strong>Meminfo active · HPROF class dump requires a debuggable build</strong>
+            <span>Snapshots on ${esc(pkgLabel)} still capture full PSS, Java, Native, Graphics &amp; Views breakdown.</span>
+          </div>
+        </div>`;
+      } else {
+        el.memCapNotice.classList.add("hidden");
+        el.memCapNotice.innerHTML = "";
+      }
+    }
+  }
+
   function renderCpuView() {
+    renderCapabilityNotices();
     const rec = st.recordings.cpu;
     el.cpuRecBtn.classList.toggle("recording", Boolean(rec));
     el.cpuRecBtn.disabled = Boolean(rec?.finalizing);
@@ -1252,6 +1299,7 @@ export function createProfilerController({
   }
 
   function renderMemoryView() {
+    renderCapabilityNotices();
     const memCaps = st.captures.filter((c) => c.kind === "memory");
     if (!memCaps.length) {
       el.diffBar.classList.add("hidden");
@@ -1476,6 +1524,7 @@ export function createProfilerController({
     if (Array.isArray(data.processes)) st.processes = data.processes;
     if (data.resolvedPackage !== undefined) st.resolvedPackage = data.resolvedPackage;
     if (data.resolvedPid !== undefined) st.resolvedPid = data.resolvedPid;
+    if (data.targetCapabilities !== undefined) st.targetCapabilities = data.targetCapabilities;
     if (Array.isArray(data.events)) st.events = data.events;
     if (Array.isArray(data.anomalies)) st.anomalies = data.anomalies;
     if (data.recordings) st.recordings = data.recordings;
@@ -1857,6 +1906,7 @@ export function createProfilerController({
       st.anomalies = [];
       st.latestSeq = 0;
       st.hardware = null;
+      st.targetCapabilities = null;
       st.lastProcSig = "";
       st.lastMemSig = "";
       if (st.open || st.hudPinned) {
