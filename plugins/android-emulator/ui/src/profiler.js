@@ -396,47 +396,53 @@ export function createProfilerController({
           </div>
         </div>
 
-        <div class="prof-charts">
-          <div class="prof-chart-card">
+        <div class="prof-charts" data-prof-el="chartsWrap">
+          <div class="prof-chart-card" data-prof-card="cpu">
             <div class="prof-chart-head">
               <span class="prof-chart-title">CPU Utilization</span>
-              <div class="prof-legend">
-                <span class="prof-leg-item"><i class="prof-dot" style="background:var(--accent)"></i>App</span>
-                <span class="prof-leg-item"><i class="prof-dot" style="background:#8b909c"></i>System</span>
-                <span class="prof-leg-item hidden" data-prof-el="legRn"><i class="prof-dot" style="background:#f59e0b"></i>RN JS</span>
+              <div class="prof-legend" data-prof-el="cpuLegend">
+                <span class="prof-leg-item"><i class="prof-dot" data-prof-dot="cpuApp"></i>App</span>
+                <span class="prof-leg-item"><i class="prof-dot" data-prof-dot="cpuSys"></i>System</span>
+                <span class="prof-leg-item hidden" data-prof-el="legRn"><i class="prof-dot" data-prof-dot="cpuRn"></i>RN JS</span>
               </div>
+              <div class="prof-chart-readout hidden" data-prof-readout="cpu"></div>
             </div>
             <div class="prof-chart-host" data-prof-chart="cpu"></div>
             <div class="prof-cores hidden" data-prof-el="coresBar"></div>
           </div>
 
-          <div class="prof-chart-card">
+          <div class="prof-chart-card" data-prof-card="mem">
             <div class="prof-chart-head">
               <span class="prof-chart-title">${isAndroid ? "Memory Breakdown" : "Memory Footprint"}</span>
               <div class="prof-legend" data-prof-el="memLegend"></div>
+              <div class="prof-chart-readout hidden" data-prof-readout="mem"></div>
             </div>
             <div class="prof-chart-host" data-prof-chart="mem"></div>
           </div>
 
-          <div class="prof-chart-card">
+          <div class="prof-chart-card" data-prof-card="gfx">
             <div class="prof-chart-head">
               <span class="prof-chart-title">${isAndroid ? "Frame Time & FPS" : "Energy & Disk"}</span>
               <div class="prof-legend" data-prof-el="gfxLegend"></div>
+              <div class="prof-chart-readout hidden" data-prof-readout="gfx"></div>
             </div>
             <div class="prof-chart-host" data-prof-chart="gfx"></div>
             <div class="prof-jank-strip hidden" data-prof-el="jankStrip"></div>
           </div>
 
-          <div class="prof-chart-card">
+          <div class="prof-chart-card" data-prof-card="net">
             <div class="prof-chart-head">
               <span class="prof-chart-title">Network I/O</span>
-              <div class="prof-legend">
-                <span class="prof-leg-item"><i class="prof-dot" style="background:#2dd4bf"></i>Down</span>
-                <span class="prof-leg-item"><i class="prof-dot" style="background:#a78bfa"></i>Up</span>
+              <div class="prof-legend" data-prof-el="netLegend">
+                <span class="prof-leg-item"><i class="prof-dot" data-prof-dot="netRx"></i>Down</span>
+                <span class="prof-leg-item"><i class="prof-dot" data-prof-dot="netTx"></i>Up</span>
               </div>
+              <div class="prof-chart-readout hidden" data-prof-readout="net"></div>
             </div>
             <div class="prof-chart-host" data-prof-chart="net"></div>
           </div>
+
+          <div class="prof-chart-tip hidden" data-prof-el="chartTip" role="tooltip"></div>
         </div>
 
         <div class="prof-section">
@@ -613,9 +619,21 @@ export function createProfilerController({
     kpiBatSub: q('[data-prof-el="kpiBatSub"]'),
     kpiDisk: q('[data-prof-el="kpiDisk"]'),
     kpiDiskSub: q('[data-prof-el="kpiDiskSub"]'),
+    chartsWrap: q('[data-prof-el="chartsWrap"]'),
+    chartTip: q('[data-prof-el="chartTip"]'),
+    cpuLegend: q('[data-prof-el="cpuLegend"]'),
     legRn: q('[data-prof-el="legRn"]'),
     memLegend: q('[data-prof-el="memLegend"]'),
     gfxLegend: q('[data-prof-el="gfxLegend"]'),
+    netLegend: q('[data-prof-el="netLegend"]'),
+    readoutCpu: q('[data-prof-readout="cpu"]'),
+    readoutMem: q('[data-prof-readout="mem"]'),
+    readoutGfx: q('[data-prof-readout="gfx"]'),
+    readoutNet: q('[data-prof-readout="net"]'),
+    cardCpu: q('[data-prof-card="cpu"]'),
+    cardMem: q('[data-prof-card="mem"]'),
+    cardGfx: q('[data-prof-card="gfx"]'),
+    cardNet: q('[data-prof-card="net"]'),
     coresBar: q('[data-prof-el="coresBar"]'),
     jankStrip: q('[data-prof-el="jankStrip"]'),
     threadsList: q('[data-prof-el="threadsList"]'),
@@ -749,26 +767,283 @@ export function createProfilerController({
     },
   });
 
-  // Setup static legends
-  el.memLegend.innerHTML = isAndroid
-    ? `<span class="prof-leg-item"><i class="prof-dot" style="background:#60a5fa"></i>Java</span>
-       <span class="prof-leg-item"><i class="prof-dot" style="background:#3ddc84"></i>Native</span>
-       <span class="prof-leg-item"><i class="prof-dot" style="background:#fbbf24"></i>Gfx</span>
-       <span class="prof-leg-item"><i class="prof-dot" style="background:#c084fc"></i>Code</span>`
-    : `<span class="prof-leg-item"><i class="prof-dot" style="background:var(--accent)"></i>Footprint</span>
-       <span class="prof-leg-item"><i class="prof-dot" style="background:#8b909c"></i>RSS</span>`;
+  // Sync legend dots with exact plotted series colors for current theme
+  function syncChartLegends(c) {
+    const setDot = (key, color) => {
+      const dot = container.querySelector(`[data-prof-dot="${key}"]`);
+      if (dot) dot.style.background = color;
+    };
+    setDot("cpuApp", c.cpuApp);
+    setDot("cpuSys", c.cpuSys);
+    setDot("cpuRn", c.cpuRn);
+    setDot("netRx", c.netRx);
+    setDot("netTx", c.netTx);
 
-  el.gfxLegend.innerHTML = isAndroid
-    ? `<span class="prof-leg-item"><i class="prof-dot" style="background:#38bdf8"></i>FPS</span>
-       <span class="prof-leg-item"><i class="prof-dot" style="background:#f87171"></i>P95 ms</span>`
-    : `<span class="prof-leg-item"><i class="prof-dot" style="background:#f59e0b"></i>Wake/s</span>
-       <span class="prof-leg-item"><i class="prof-dot" style="background:#38bdf8"></i>Disk KB/s</span>`;
+    el.memLegend.innerHTML = isAndroid
+      ? `<span class="prof-leg-item"><i class="prof-dot" style="background:${c.memNative}"></i>PSS</span>
+         <span class="prof-leg-item"><i class="prof-dot" style="background:${c.memJava}"></i>Native</span>
+         <span class="prof-leg-item"><i class="prof-dot" style="background:${c.memCode}"></i>Java</span>
+         <span class="prof-leg-item"><i class="prof-dot" style="background:${c.memGfx}"></i>Gfx</span>`
+      : `<span class="prof-leg-item"><i class="prof-dot" style="background:${c.cpuApp}"></i>Footprint</span>
+         <span class="prof-leg-item"><i class="prof-dot" style="background:${c.cpuSys}"></i>RSS</span>`;
+
+    el.gfxLegend.innerHTML = isAndroid
+      ? `<span class="prof-leg-item"><i class="prof-dot" style="background:${c.fpsLine}"></i>FPS</span>
+         <span class="prof-leg-item"><i class="prof-dot" style="background:${c.p95Line}"></i>P95 ms</span>`
+      : `<span class="prof-leg-item"><i class="prof-dot" style="background:${c.cpuRn}"></i>Wake/s</span>
+         <span class="prof-leg-item"><i class="prof-dot" style="background:${c.fpsLine}"></i>Disk KB/s</span>`;
+  }
+  syncChartLegends(themeColors(isAndroid));
 
   const flame = new FlameGraphView(el.flameCanvas, el.flameTip);
 
-  // uPlot chart instances
+  // uPlot chart instances & synchronized hover state
   const charts = { cpu: null, mem: null, gfx: null, net: null };
   const syncKey = uPlot.sync(`agy-prof-${platform}`);
+  let visSamples = [];
+  let hoveredChartKey = null;
+  let hoveredIdx = null;
+  let lastCursorPos = null; // { left, top } preserved across 1Hz setData updates
+  let isUpdatingData = false;
+
+  const chartLegendEls = { cpu: el.cpuLegend, mem: el.memLegend, gfx: el.gfxLegend, net: el.netLegend };
+  const chartReadoutEls = { cpu: el.readoutCpu, mem: el.readoutMem, gfx: el.readoutGfx, net: el.readoutNet };
+  const chartHostEls = { cpu: el.chartCpu, mem: el.chartMem, gfx: el.chartGfx, net: el.chartNet };
+  const chartCardEls = { cpu: el.cardCpu, mem: el.cardMem, gfx: el.cardGfx, net: el.cardNet };
+
+  const allCorrelatedEvents = () => {
+    const extra = typeof getCorrelatedEvents === "function" ? getCorrelatedEvents() || [] : [];
+    return [...st.events, ...extra];
+  };
+
+  function clearChartHover() {
+    hoveredChartKey = null;
+    hoveredIdx = null;
+    lastCursorPos = null;
+    el.chartTip?.classList.add("hidden");
+    for (const k of ["cpu", "mem", "gfx", "net"]) {
+      chartLegendEls[k]?.classList.remove("hidden");
+      chartReadoutEls[k]?.classList.add("hidden");
+    }
+  }
+
+  for (const [key, hostEl] of Object.entries(chartHostEls)) {
+    if (!hostEl) continue;
+    hostEl.addEventListener("mouseenter", () => {
+      hoveredChartKey = key;
+    });
+    hostEl.addEventListener("mousemove", () => {
+      hoveredChartKey = key;
+    });
+    hostEl.addEventListener("mouseleave", () => {
+      if (hoveredChartKey === key) clearChartHover();
+    });
+  }
+  el.chartsWrap?.addEventListener("mouseleave", () => clearChartHover());
+
+  function buildChartTooltipHtml(key, s, c) {
+    const tsStr = fmtTime(s.ts);
+    const ageSec = Math.max(0, Math.round((Date.now() - s.ts) / 1000));
+    const ageTag = ageSec <= 1 ? "now" : `-${ageSec}s`;
+    const rows = [];
+    const metaLines = [];
+
+    if (key === "cpu") {
+      rows.push({ dot: c.cpuApp, label: "App CPU", val: `${(s.cpu?.appPct ?? 0).toFixed(1)}%` });
+      rows.push({ dot: c.cpuSys, label: "System", val: `${(s.cpu?.totalPct ?? 0).toFixed(1)}%` });
+      if (s.cpu?.rnDetected) {
+        rows.push({ dot: c.cpuRn, label: "RN JS", val: `${(s.cpu?.rnJsThreadPct ?? 0).toFixed(1)}%` });
+      }
+      const parts = [];
+      if (s.cpu?.threadCount) parts.push(`${s.cpu.threadCount} threads`);
+      if (s.cpu?.load1m != null) parts.push(`load ${s.cpu.load1m}`);
+      if (parts.length) metaLines.push(parts.join(" · "));
+
+      const topThr = (s.threads || [])[0];
+      if (topThr && topThr.cpuPct > 0) {
+        metaLines.push(`Top: ${topThr.name} (${topThr.cpuPct.toFixed(1)}%)`);
+      }
+      const cores = s.cpu?.cores || [];
+      if (cores.length) {
+        const peak = cores.reduce((best, cur) => (cur.pct > best.pct ? cur : best), cores[0]);
+        metaLines.push(
+          `Peak ${peak.core.toUpperCase()} ${Math.round(peak.pct)}%${peak.mhz ? ` · ${(peak.mhz / 1000).toFixed(1)} GHz` : ""}`
+        );
+      }
+    } else if (key === "mem") {
+      const m = s.memory || {};
+      if (isAndroid) {
+        rows.push({ dot: c.memNative, label: "Total PSS", val: fmtMB(m.appPssMB || 0) });
+        rows.push({ dot: c.memJava, label: "Native", val: fmtMB(m.nativeMB || 0) });
+        rows.push({ dot: c.memCode, label: "Java", val: fmtMB(m.javaMB || 0) });
+        rows.push({ dot: c.memGfx, label: "Graphics", val: fmtMB(m.graphicsMB || 0) });
+        if (m.codeMB > 0) rows.push({ dot: c.memOther, label: "Code", val: fmtMB(m.codeMB) });
+        if (m.sysTotalMB > 0) metaLines.push(`Sys ${fmtMB(m.sysUsedMB)} / ${fmtMB(m.sysTotalMB)}`);
+        if (m.views || m.activities) {
+          metaLines.push(`${m.views || 0} Views · ${m.activities || 0} Act${m.webViews ? ` · ${m.webViews} WebView` : ""}`);
+        }
+      } else {
+        rows.push({ dot: c.cpuApp, label: "Footprint", val: fmtMB(m.appPssMB || 0) });
+        rows.push({ dot: c.cpuSys, label: "RSS", val: fmtMB(m.appRssMB || 0) });
+        if (m.sysTotalMB > 0) metaLines.push(`Host ${fmtMB(m.sysUsedMB)} / ${fmtMB(m.sysTotalMB)}`);
+      }
+    } else if (key === "gfx") {
+      if (isAndroid) {
+        const g = s.graphics || {};
+        rows.push({ dot: c.fpsLine, label: "FPS", val: g.fps ? `${Math.round(g.fps)} fps` : "—" });
+        rows.push({ dot: c.p95Line, label: "P95 Frame", val: `${g.p95 ?? 0} ms` });
+        rows.push({
+          dot: g.jankyPct >= 15 ? c.eventErr : g.jankyPct >= 5 ? c.eventWarn : c.axis,
+          label: "Jank",
+          val: `${g.jankyPct ?? 0}%`,
+        });
+        if (g.gpuBusyPct != null) rows.push({ dot: c.cpuApp, label: "GPU Load", val: `${g.gpuBusyPct}%` });
+        if (g.p50 || g.p90 || g.p99) {
+          metaLines.push(`P50 ${g.p50 ?? 0} · P90 ${g.p90 ?? 0} · P99 ${g.p99 ?? 0} ms`);
+        }
+        const ca = g.causes;
+        if (ca && (ca.slowUiThread || ca.slowIssueDraw || ca.slowBitmapUploads || ca.missedVsync)) {
+          metaLines.push(`UI ${ca.slowUiThread || 0} · Draw ${ca.slowIssueDraw || 0} · Bmp ${ca.slowBitmapUploads || 0} · VSync ${ca.missedVsync || 0}`);
+        }
+      } else {
+        const b = s.battery || {};
+        const d = s.storage || {};
+        rows.push({ dot: c.cpuRn, label: "Wakeups", val: `${Math.round(b.wakeupsPerSec || 0)} /s` });
+        rows.push({ dot: c.fpsLine, label: "Disk Read", val: fmtRate(d.readKBps || 0) });
+        rows.push({ dot: c.netTx, label: "Disk Write", val: fmtRate(d.writeKBps || 0) });
+        metaLines.push(`Energy ${b.energyLabel || "Low"} (${b.energyScore ?? 0}/20)`);
+      }
+    } else if (key === "net") {
+      const n = s.network || {};
+      rows.push({ dot: c.netRx, label: "Down (RX)", val: fmtRate(n.rxKBps || 0) });
+      rows.push({ dot: c.netTx, label: "Up (TX)", val: fmtRate(n.txKBps || 0) });
+      metaLines.push(`Total ${fmtRate((n.rxKBps || 0) + (n.txKBps || 0))}`);
+    }
+
+    // Correlated events near this timestamp (±1.5s)
+    const nearbyEvts = allCorrelatedEvents()
+      .filter((ev) => Math.abs((ev.ts || 0) - s.ts) <= 1500)
+      .slice(0, 2);
+
+    return `
+      <div class="prof-ctip-head">
+        <span class="prof-ctip-ts">${esc(tsStr)}</span>
+        <span class="prof-ctip-age">${esc(ageTag)}</span>
+      </div>
+      <div class="prof-ctip-rows">
+        ${rows
+          .map(
+            (r) => `<div class="prof-ctip-row">
+              <span class="prof-ctip-k"><i class="prof-dot" style="background:${r.dot}"></i>${esc(r.label)}</span>
+              <span class="prof-ctip-v">${esc(r.val)}</span>
+            </div>`
+          )
+          .join("")}
+      </div>
+      ${
+        metaLines.length
+          ? `<div class="prof-ctip-meta">${metaLines.map((l) => `<div>${esc(l)}</div>`).join("")}</div>`
+          : ""
+      }
+      ${
+        nearbyEvts.length
+          ? `<div class="prof-ctip-evts">${nearbyEvts
+              .map(
+                (ev) => `<div class="prof-ctip-evt ${esc(ev.kind || "info")}">
+                  <i class="prof-dot" style="background:${ev.kind === "error" ? c.eventErr : ev.kind === "warn" ? c.eventWarn : c.eventInfo}"></i>
+                  <span>${esc(ev.label || ev.code || "Event")}</span>
+                </div>`
+              )
+              .join("")}</div>`
+          : ""
+      }
+    `;
+  }
+
+  function renderHoverReadouts(s, c) {
+    const tsStr = fmtTime(s.ts);
+    const hasRn = Boolean(s.cpu?.rnDetected);
+    const cpuHtml = `<span class="ro-ts">${esc(tsStr)}</span><span class="ro-sep">·</span><span><i class="prof-dot" style="background:${c.cpuApp}"></i><b>${(s.cpu?.appPct ?? 0).toFixed(1)}%</b></span><span><i class="prof-dot" style="background:${c.cpuSys}"></i><b>${Math.round(s.cpu?.totalPct ?? 0)}%</b></span>${
+      hasRn ? `<span><i class="prof-dot" style="background:${c.cpuRn}"></i><b>${Math.round(s.cpu?.rnJsThreadPct ?? 0)}%</b></span>` : ""
+    }`;
+
+    const m = s.memory || {};
+    const memHtml = isAndroid
+      ? `<span><i class="prof-dot" style="background:${c.memNative}"></i><b>${fmtMB(m.appPssMB || 0)}</b></span><span><i class="prof-dot" style="background:${c.memJava}"></i><b>${Math.round(m.nativeMB || 0)}M</b></span><span><i class="prof-dot" style="background:${c.memCode}"></i><b>${Math.round(m.javaMB || 0)}M</b></span>`
+      : `<span><i class="prof-dot" style="background:${c.cpuApp}"></i><b>${fmtMB(m.appPssMB || 0)}</b></span><span><i class="prof-dot" style="background:${c.cpuSys}"></i><b>${fmtMB(m.appRssMB || 0)}</b></span>`;
+
+    const gfxHtml = isAndroid
+      ? `<span><i class="prof-dot" style="background:${c.fpsLine}"></i><b>${s.graphics?.fps ? `${Math.round(s.graphics.fps)} fps` : "—"}</b></span><span><i class="prof-dot" style="background:${c.p95Line}"></i><b>${s.graphics?.p95 ?? 0}ms</b></span>`
+      : `<span><i class="prof-dot" style="background:${c.cpuRn}"></i><b>${Math.round(s.battery?.wakeupsPerSec || 0)} w/s</b></span><span><i class="prof-dot" style="background:${c.fpsLine}"></i><b>${fmtRate((s.storage?.readKBps || 0) + (s.storage?.writeKBps || 0))}</b></span>`;
+
+    const netHtml = `<span><i class="prof-dot" style="background:${c.netRx}"></i><b>↓ ${fmtRate(s.network?.rxKBps || 0)}</b></span><span><i class="prof-dot" style="background:${c.netTx}"></i><b>↑ ${fmtRate(s.network?.txKBps || 0)}</b></span>`;
+
+    const map = { cpu: cpuHtml, mem: memHtml, gfx: gfxHtml, net: netHtml };
+    for (const k of ["cpu", "mem", "gfx", "net"]) {
+      chartLegendEls[k]?.classList.add("hidden");
+      if (chartReadoutEls[k]) {
+        chartReadoutEls[k].innerHTML = map[k];
+        chartReadoutEls[k].classList.remove("hidden");
+      }
+    }
+  }
+
+  function renderChartHover(key, idx, u) {
+    const s = visSamples[idx];
+    if (!s || !el.chartTip || !el.chartsWrap) {
+      clearChartHover();
+      return;
+    }
+    const c = themeColors(isAndroid);
+    renderHoverReadouts(s, c);
+
+    el.chartTip.innerHTML = buildChartTooltipHtml(key, s, c);
+    el.chartTip.classList.remove("hidden");
+
+    const wrapRect = el.chartsWrap.getBoundingClientRect();
+    const cardEl = chartCardEls[key];
+    const overEl = u?.over || chartHostEls[key];
+    if (!wrapRect.width || !overEl) return;
+
+    const overRect = overEl.getBoundingClientRect();
+    const cardRect = (cardEl || overEl).getBoundingClientRect();
+    const tipRect = el.chartTip.getBoundingClientRect();
+    const cursorX = (overRect.left - wrapRect.left) + Math.max(0, u?.cursor?.left ?? 0);
+
+    let left = cursorX + 14;
+    if (left + tipRect.width > wrapRect.width - 6) {
+      left = cursorX - tipRect.width - 14;
+    }
+    left = Math.max(6, Math.min(wrapRect.width - tipRect.width - 6, left));
+
+    let top = (cardRect.top - wrapRect.top) + 26;
+    if (top + tipRect.height > wrapRect.height - 6) {
+      top = wrapRect.height - tipRect.height - 6;
+    }
+    top = Math.max(6, top);
+
+    el.chartTip.style.left = `${Math.round(left)}px`;
+    el.chartTip.style.top = `${Math.round(top)}px`;
+  }
+
+  function onChartCursor(key, u) {
+    if (isUpdatingData) return;
+    const idx = u.cursor?.idx;
+    if (idx == null || !visSamples[idx]) {
+      if (hoveredChartKey === key) clearChartHover();
+      return;
+    }
+    // uPlot.sync triggers setCursor on sibling charts too; only drive the tooltip from the hovered chart
+    if (!hoveredChartKey && u.cursor.top >= 0) {
+      hoveredChartKey = key;
+    }
+    if (hoveredChartKey !== key) return;
+    hoveredIdx = idx;
+    if (u.cursor.left >= 0) {
+      lastCursorPos = { left: u.cursor.left, top: Math.max(0, u.cursor.top ?? 0) };
+    }
+    renderChartHover(key, idx, u);
+  }
 
   function makeEventDrawHook(getEventsFn) {
     return (u) => {
@@ -799,15 +1074,13 @@ export function createProfilerController({
 
   function buildCharts() {
     const c = themeColors(isAndroid);
+    syncChartLegends(c);
+    clearChartHover();
     const w = Math.max(240, el.chartCpu.clientWidth || 380);
+    lastChartWidth = w;
     const h = 88;
 
-    const allEvents = () => {
-      const extra = typeof getCorrelatedEvents === "function" ? getCorrelatedEvents() || [] : [];
-      return [...st.events, ...extra];
-    };
-
-    const baseOpts = (series, yLabel, yRange, drawExtra) => ({
+    const baseOpts = (chartKey, series, yLabel, yRange, drawExtra) => ({
       width: w,
       height: h,
       cursor: { sync: { key: syncKey.key, setSeries: false }, drag: { x: false, y: false } },
@@ -835,7 +1108,8 @@ export function createProfilerController({
       ],
       series,
       hooks: {
-        draw: [makeEventDrawHook(allEvents), ...(drawExtra ? [drawExtra] : [])],
+        draw: [makeEventDrawHook(allCorrelatedEvents), ...(drawExtra ? [drawExtra] : [])],
+        setCursor: [(u) => onChartCursor(chartKey, u)],
       },
     });
 
@@ -849,6 +1123,7 @@ export function createProfilerController({
     el.chartCpu.innerHTML = "";
     charts.cpu = new uPlot(
       baseOpts(
+        "cpu",
         [
           {},
           { label: "App %", stroke: c.cpuApp, fill: c.cpuAppFill, width: 1.65 },
@@ -865,6 +1140,7 @@ export function createProfilerController({
     el.chartMem.innerHTML = "";
     charts.mem = new uPlot(
       baseOpts(
+        "mem",
         isAndroid
           ? [
               {},
@@ -888,6 +1164,7 @@ export function createProfilerController({
     el.chartGfx.innerHTML = "";
     charts.gfx = new uPlot(
       baseOpts(
+        "gfx",
         isAndroid
           ? [
               {},
@@ -926,6 +1203,7 @@ export function createProfilerController({
     el.chartNet.innerHTML = "";
     charts.net = new uPlot(
       baseOpts(
+        "net",
         [
           {},
           { label: "RX KB/s", stroke: c.netRx, fill: "rgba(45, 212, 191, 0.10)", width: 1.5 },
@@ -939,12 +1217,23 @@ export function createProfilerController({
     );
   }
 
+  let lastChartWidth = 0;
   function resizeCharts() {
     if (!st.open) return;
     if (st.subview === "monitor") {
       const w = Math.max(240, el.chartCpu.clientWidth || 380);
-      for (const k of Object.keys(charts)) {
-        if (charts[k]) charts[k].setSize({ width: w, height: 88 });
+      if (w === lastChartWidth) return;
+      lastChartWidth = w;
+      isUpdatingData = true;
+      try {
+        for (const k of Object.keys(charts)) {
+          if (charts[k]) charts[k].setSize({ width: w, height: 88 });
+        }
+      } finally {
+        isUpdatingData = false;
+      }
+      if (hoveredChartKey && lastCursorPos && charts[hoveredChartKey]) {
+        charts[hoveredChartKey].setCursor(lastCursorPos);
       }
     } else if (st.subview === "cpu") {
       flame.render();
@@ -960,50 +1249,63 @@ export function createProfilerController({
     if (!charts.cpu) buildCharts();
     const cutoff = Date.now() - st.windowSec * 1000;
     const vis = st.samples.filter((s) => s.ts >= cutoff);
-    if (!vis.length) return;
+    visSamples = vis;
+    if (!vis.length) {
+      clearChartHover();
+      return;
+    }
 
     const xs = vis.map((s) => s.ts / 1000);
     const hasRn = vis.some((s) => s.cpu?.rnDetected);
     el.legRn.classList.toggle("hidden", !hasRn);
 
-    charts.cpu.setData([
-      xs,
-      vis.map((s) => s.cpu?.appPct ?? 0),
-      vis.map((s) => s.cpu?.totalPct ?? 0),
-      vis.map((s) => (hasRn ? s.cpu?.rnJsThreadPct ?? 0 : null)),
-    ]);
+    isUpdatingData = true;
+    try {
+      charts.cpu.setData([
+        xs,
+        vis.map((s) => s.cpu?.appPct ?? 0),
+        vis.map((s) => s.cpu?.totalPct ?? 0),
+        vis.map((s) => (hasRn ? s.cpu?.rnJsThreadPct ?? 0 : null)),
+      ]);
 
-    if (isAndroid) {
-      charts.mem.setData([
+      if (isAndroid) {
+        charts.mem.setData([
+          xs,
+          vis.map((s) => s.memory?.appPssMB ?? 0),
+          vis.map((s) => s.memory?.nativeMB ?? 0),
+          vis.map((s) => s.memory?.javaMB ?? 0),
+          vis.map((s) => s.memory?.graphicsMB ?? 0),
+        ]);
+        charts.gfx.setData([
+          xs,
+          vis.map((s) => s.graphics?.fps ?? 0),
+          vis.map((s) => Math.min(120, s.graphics?.p95 ?? 0)),
+        ]);
+      } else {
+        charts.mem.setData([
+          xs,
+          vis.map((s) => s.memory?.appPssMB ?? 0),
+          vis.map((s) => s.memory?.appRssMB ?? 0),
+        ]);
+        charts.gfx.setData([
+          xs,
+          vis.map((s) => s.battery?.wakeupsPerSec ?? 0),
+          vis.map((s) => (s.storage?.readKBps || 0) + (s.storage?.writeKBps || 0)),
+        ]);
+      }
+
+      charts.net.setData([
         xs,
-        vis.map((s) => s.memory?.appPssMB ?? 0),
-        vis.map((s) => s.memory?.nativeMB ?? 0),
-        vis.map((s) => s.memory?.javaMB ?? 0),
-        vis.map((s) => s.memory?.graphicsMB ?? 0),
+        vis.map((s) => s.network?.rxKBps ?? 0),
+        vis.map((s) => s.network?.txKBps ?? 0),
       ]);
-      charts.gfx.setData([
-        xs,
-        vis.map((s) => s.graphics?.fps ?? 0),
-        vis.map((s) => Math.min(120, s.graphics?.p95 ?? 0)),
-      ]);
-    } else {
-      charts.mem.setData([
-        xs,
-        vis.map((s) => s.memory?.appPssMB ?? 0),
-        vis.map((s) => s.memory?.appRssMB ?? 0),
-      ]);
-      charts.gfx.setData([
-        xs,
-        vis.map((s) => s.battery?.wakeupsPerSec ?? 0),
-        vis.map((s) => (s.storage?.readKBps || 0) + (s.storage?.writeKBps || 0)),
-      ]);
+    } finally {
+      isUpdatingData = false;
     }
 
-    charts.net.setData([
-      xs,
-      vis.map((s) => s.network?.rxKBps ?? 0),
-      vis.map((s) => s.network?.txKBps ?? 0),
-    ]);
+    if (hoveredChartKey && lastCursorPos && charts[hoveredChartKey]) {
+      charts[hoveredChartKey].setCursor(lastCursorPos);
+    }
   }
 
   function renderHud(latest) {
@@ -1689,6 +1991,7 @@ export function createProfilerController({
         p.classList.toggle("hidden", p.dataset.profPanel !== st.subview);
       });
       if (st.subview === "monitor") resizeCharts();
+      else clearChartHover();
       if (st.subview === "cpu") renderCpuView();
       if (st.subview === "memory") renderMemoryView();
       if (st.subview === "system") renderSystemView();
