@@ -5218,6 +5218,7 @@ if (els.profilerDrawer) {
     platform: "android",
     container: els.profilerDrawer,
     hudEl: els.profHudPill,
+    createAgySelect,
     callProfiler: (action, payload = {}) =>
       callServer("app_profiler", {
         device: state.activeDevice?.serial || undefined,

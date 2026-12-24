@@ -10,7 +10,7 @@ function esc(s) {
 
 function fmtMB(mb) {
   const n = Number(mb) || 0;
-  if (n >= 1024) return `${(n / 1024).toFixed(2)} GB`;
+  if (n >= 1024) return `${(n / 1024).toFixed(1)} GB`;
   return `${n.toFixed(n >= 100 ? 0 : 1)} MB`;
 }
 
@@ -31,6 +31,17 @@ function fmtTime(ts) {
   return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}:${String(d.getSeconds()).padStart(2, "0")}`;
 }
 
+function shortPkgName(pkg) {
+  const s = String(pkg || "").trim();
+  if (!s) return "";
+  if (s.length <= 24) return s;
+  const parts = s.split(".");
+  if (parts.length >= 3) {
+    return `${parts[0]}.${parts.slice(-2).join(".")}`;
+  }
+  return s;
+}
+
 const FLAME_COLORS = {
   app: { dark: "#3ddc84", light: "#16a34a" },
   "react-native": { dark: "#f59e0b", light: "#d97706" },
@@ -49,17 +60,17 @@ function themeColors(isAndroid = true) {
   const light = isLightTheme();
   return {
     light,
-    grid: light ? "rgba(15, 23, 42, 0.08)" : "rgba(255, 255, 255, 0.07)",
-    axis: light ? "#64748b" : "#8b909c",
+    grid: light ? "rgba(15, 23, 42, 0.06)" : "rgba(255, 255, 255, 0.055)",
+    axis: light ? "#8b8f9c" : "#6c707a",
     cpuApp: isAndroid ? (light ? "#16a34a" : "#3ddc84") : light ? "#2563eb" : "#3b82f6",
     cpuAppFill: isAndroid
       ? light
-        ? "rgba(22, 163, 74, 0.14)"
-        : "rgba(61, 220, 132, 0.16)"
+        ? "rgba(22, 163, 74, 0.11)"
+        : "rgba(61, 220, 132, 0.13)"
       : light
-        ? "rgba(37, 99, 235, 0.13)"
-        : "rgba(59, 130, 246, 0.18)",
-    cpuSys: light ? "#64748b" : "#94a3b8",
+        ? "rgba(37, 99, 235, 0.11)"
+        : "rgba(59, 130, 246, 0.14)",
+    cpuSys: light ? "#8b8f9c" : "#8b909c",
     cpuRn: light ? "#d97706" : "#f59e0b",
     memJava: light ? "#2563eb" : "#60a5fa",
     memNative: light ? "#16a34a" : "#3ddc84",
@@ -67,7 +78,7 @@ function themeColors(isAndroid = true) {
     memCode: light ? "#7c3aed" : "#c084fc",
     memOther: light ? "#64748b" : "#94a3b8",
     fpsLine: light ? "#0284c7" : "#38bdf8",
-    fpsFill: light ? "rgba(2, 132, 199, 0.12)" : "rgba(56, 189, 248, 0.14)",
+    fpsFill: light ? "rgba(2, 132, 199, 0.10)" : "rgba(56, 189, 248, 0.12)",
     p95Line: light ? "#dc2626" : "#f87171",
     netRx: light ? "#0d9488" : "#2dd4bf",
     netTx: light ? "#7c3aed" : "#a78bfa",
@@ -116,7 +127,7 @@ class FlameGraphView {
     const canvas = this.canvas;
     const parent = canvas.parentElement;
     if (!parent) return;
-    const w = Math.max(280, parent.clientWidth || 440);
+    const w = Math.max(280, parent.clientWidth - 12 || 440);
     const root = this.zoomNode || this.root;
     this.rects = [];
 
@@ -127,14 +138,13 @@ class FlameGraphView {
       canvas.style.height = "120px";
       const ctx = canvas.getContext("2d");
       ctx.clearRect(0, 0, w, 120);
-      ctx.fillStyle = isLightTheme() ? "#64748b" : "#8b909c";
-      ctx.font = '12px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif';
+      ctx.fillStyle = isLightTheme() ? "#8b8f9c" : "#6c707a";
+      ctx.font = '11.5px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif';
       ctx.textAlign = "center";
       ctx.fillText("No callstack samples yet — click Record CPU to capture a Flame Graph", w / 2, 64);
       return;
     }
 
-    // Measure max depth
     let maxDepth = 0;
     const walkDepth = (n, d) => {
       if (d > maxDepth) maxDepth = d;
@@ -145,7 +155,7 @@ class FlameGraphView {
 
     const rowH = 21;
     const padY = 8;
-    const h = Math.max(140, (maxDepth + 1) * rowH + padY * 2);
+    const h = Math.max(96, (maxDepth + 1) * rowH + padY * 2);
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     canvas.width = Math.round(w * dpr);
     canvas.height = Math.round(h * dpr);
@@ -255,10 +265,27 @@ class FlameGraphView {
   }
 }
 
+const ANDROID_TRACE_PRESETS = [
+  { value: "ui_jank", label: "Perfetto: UI & Frame Jank", shortLabel: "UI & Frame Jank", hint: "ftrace · FrameTimeline" },
+  { value: "full", label: "Perfetto: Full System + Power", shortLabel: "Full System + Power", hint: "CPU · GPU · Power" },
+  { value: "memory", label: "Perfetto: Memory & ART", shortLabel: "Memory & ART", hint: "RSS · Heap · GC" },
+];
+
+const IOS_TRACE_PRESETS = [
+  { value: "Animation Hitches", label: "Animation Hitches", hint: "CoreAnimation" },
+  { value: "SwiftUI", label: "SwiftUI", hint: "Body evals" },
+  { value: "App Launch", label: "App Launch", hint: "dyld · init" },
+  { value: "Allocations", label: "Allocations", hint: "Heap growth" },
+  { value: "Leaks", label: "Leaks", hint: "Retain cycles" },
+  { value: "Metal System Trace", label: "Metal System Trace", hint: "GPU pipeline" },
+  { value: "System Trace", label: "System Trace", hint: "Sched · VM" },
+];
+
 export function createProfilerController({
   platform, // "android" | "ios"
   container,
   hudEl,
+  createAgySelect,
   callProfiler,
   getCorrelatedEvents,
   onAttachToChat,
@@ -294,44 +321,41 @@ export function createProfilerController({
     sysPreset: isAndroid ? "ui_jank" : "Animation Hitches",
     sysDuration: 8,
     hwExpanded: false,
-    procMenuOpen: false,
+    lastProcSig: "",
+    lastMemSig: "",
   };
 
-  // Build full Agy Minimal Profiler DOM once
+  // Build strict AGY Minimal Profiler DOM (matches Network / Logcat / Extended Controls / Settings)
   container.innerHTML = `
     <div class="prof-shell">
-      <div class="prof-toolbar">
-        <button type="button" class="prof-live-btn" data-prof-act="toggle-live" data-tip="Start / Pause live hardware monitor">
-          <span class="prof-live-dot"></span>
-          <span data-prof-el="liveLabel">Live</span>
-        </button>
-
-        <div class="prof-proc-picker" data-prof-el="procPicker">
-          <button type="button" class="prof-proc-btn" data-prof-act="toggle-proc-menu" aria-haspopup="listbox" aria-expanded="false">
-            <span class="prof-proc-name" data-prof-el="procLabel">Auto (Foreground)</span>
-            <svg class="prof-chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 6.5L8 10l3.5-3.5"/></svg>
+      <div class="prof-action-bar">
+        <div class="prof-action-left">
+          <button type="button" class="prof-live-btn" data-prof-act="toggle-live" data-tip="Start / Pause live hardware monitor">
+            <span class="prof-live-dot"></span>
+            <span data-prof-el="liveLabel">Live</span>
           </button>
-          <div class="prof-proc-menu hidden" data-prof-el="procMenu" role="listbox"></div>
+          <div class="agy-select prof-select-sm grow" data-prof-el="procSelect" data-value="__foreground__"></div>
         </div>
 
-        <div class="prof-win-seg" role="group" aria-label="Time window">
-          <button type="button" class="prof-win-btn" data-prof-win="30">30s</button>
-          <button type="button" class="prof-win-btn active" data-prof-win="60">1m</button>
-          <button type="button" class="prof-win-btn" data-prof-win="300">5m</button>
-        </div>
-
-        <div class="prof-toolbar-right">
-          <button type="button" class="prof-mini-btn" data-prof-act="toggle-hud" data-tip="Pin live CPU · RAM · FPS HUD on topbar">HUD</button>
+        <div class="prof-action-right">
+          <div class="prof-seg-track" role="group" aria-label="Time window">
+            <button type="button" class="prof-seg-opt" data-prof-win="30">30s</button>
+            <button type="button" class="prof-seg-opt active" data-prof-win="60">1m</button>
+            <button type="button" class="prof-seg-opt" data-prof-win="300">5m</button>
+          </div>
+          <button type="button" class="prof-mini-btn neutral-toggle" data-prof-act="toggle-hud" data-tip="Pin live CPU · RAM · FPS HUD on topbar">HUD</button>
+          <button type="button" class="prof-mini-btn" data-prof-act="attach" data-tip="Attach profiler telemetry & diagnostics to chat">Attach</button>
           <button type="button" class="prof-mini-btn" data-prof-act="clear" data-tip="Clear live chart history">Clear</button>
-          <button type="button" class="prof-mini-btn accent" data-prof-act="attach" data-tip="Attach profiler telemetry & diagnostics to chat">Attach</button>
         </div>
       </div>
 
-      <div class="prof-subtabs" role="tablist" aria-label="Profiler Views">
-        <button type="button" class="prof-subtab active" data-prof-view="monitor" role="tab" aria-selected="true">Monitor</button>
-        <button type="button" class="prof-subtab" data-prof-view="cpu" role="tab" aria-selected="false">CPU Trace</button>
-        <button type="button" class="prof-subtab" data-prof-view="memory" role="tab" aria-selected="false">Memory</button>
-        <button type="button" class="prof-subtab" data-prof-view="system" role="tab" aria-selected="false">${isAndroid ? "Perfetto" : "Instruments"}</button>
+      <div class="prof-subtabs-wrap">
+        <div class="prof-subtabs" role="tablist" aria-label="Profiler Views">
+          <button type="button" class="prof-subtab active" data-prof-view="monitor" role="tab" aria-selected="true">Monitor</button>
+          <button type="button" class="prof-subtab" data-prof-view="cpu" role="tab" aria-selected="false">CPU Trace</button>
+          <button type="button" class="prof-subtab" data-prof-view="memory" role="tab" aria-selected="false">Memory</button>
+          <button type="button" class="prof-subtab" data-prof-view="system" role="tab" aria-selected="false">${isAndroid ? "Perfetto" : "Instruments"}</button>
+        </div>
       </div>
 
       <!-- SUBVIEW 1: LIVE HARDWARE & APP MONITOR -->
@@ -342,30 +366,30 @@ export function createProfilerController({
           <div class="prof-kpi">
             <div class="prof-kpi-head"><span class="prof-kpi-label">CPU</span><span class="prof-kpi-tag hidden" data-prof-el="kpiRnBadge">RN JS</span></div>
             <div class="prof-kpi-val" data-prof-el="kpiCpu">—</div>
-            <div class="prof-kpi-sub" data-prof-el="kpiCpuSub">Waiting for sample…</div>
+            <div class="prof-kpi-sub" data-prof-el="kpiCpuSub">Waiting…</div>
           </div>
           <div class="prof-kpi">
-            <div class="prof-kpi-head"><span class="prof-kpi-label">${isAndroid ? "Memory (PSS)" : "Memory (Footprint)"}</span></div>
+            <div class="prof-kpi-head"><span class="prof-kpi-label">${isAndroid ? "Memory" : "Footprint"}</span></div>
             <div class="prof-kpi-val" data-prof-el="kpiMem">—</div>
             <div class="prof-kpi-sub" data-prof-el="kpiMemSub">—</div>
           </div>
           <div class="prof-kpi">
-            <div class="prof-kpi-head"><span class="prof-kpi-label">${isAndroid ? "FPS & Jank" : "Graphics"}</span></div>
+            <div class="prof-kpi-head"><span class="prof-kpi-label">${isAndroid ? "Frame Rate" : "Graphics"}</span></div>
             <div class="prof-kpi-val" data-prof-el="kpiFps">—</div>
             <div class="prof-kpi-sub" data-prof-el="kpiFpsSub">—</div>
           </div>
           <div class="prof-kpi">
-            <div class="prof-kpi-head"><span class="prof-kpi-label">Network I/O</span></div>
+            <div class="prof-kpi-head"><span class="prof-kpi-label">Network</span></div>
             <div class="prof-kpi-val" data-prof-el="kpiNet">—</div>
             <div class="prof-kpi-sub" data-prof-el="kpiNetSub">—</div>
           </div>
           <div class="prof-kpi">
-            <div class="prof-kpi-head"><span class="prof-kpi-label">${isAndroid ? "Battery & Thermal" : "Energy Impact"}</span></div>
+            <div class="prof-kpi-head"><span class="prof-kpi-label">${isAndroid ? "Battery" : "Energy"}</span></div>
             <div class="prof-kpi-val" data-prof-el="kpiBat">—</div>
             <div class="prof-kpi-sub" data-prof-el="kpiBatSub">—</div>
           </div>
           <div class="prof-kpi">
-            <div class="prof-kpi-head"><span class="prof-kpi-label">${isAndroid ? "Storage & Disk" : "Disk I/O"}</span></div>
+            <div class="prof-kpi-head"><span class="prof-kpi-label">${isAndroid ? "Storage" : "Disk I/O"}</span></div>
             <div class="prof-kpi-val" data-prof-el="kpiDisk">—</div>
             <div class="prof-kpi-sub" data-prof-el="kpiDiskSub">—</div>
           </div>
@@ -377,7 +401,7 @@ export function createProfilerController({
               <span class="prof-chart-title">CPU Utilization</span>
               <div class="prof-legend">
                 <span class="prof-leg-item"><i class="prof-dot" style="background:var(--accent)"></i>App</span>
-                <span class="prof-leg-item"><i class="prof-dot" style="background:#94a3b8"></i>System</span>
+                <span class="prof-leg-item"><i class="prof-dot" style="background:#8b909c"></i>System</span>
                 <span class="prof-leg-item hidden" data-prof-el="legRn"><i class="prof-dot" style="background:#f59e0b"></i>RN JS</span>
               </div>
             </div>
@@ -387,7 +411,7 @@ export function createProfilerController({
 
           <div class="prof-chart-card">
             <div class="prof-chart-head">
-              <span class="prof-chart-title">${isAndroid ? "Memory Breakdown (Android Studio Categories)" : "Memory Footprint & RSS"}</span>
+              <span class="prof-chart-title">${isAndroid ? "Memory Breakdown" : "Memory Footprint"}</span>
               <div class="prof-legend" data-prof-el="memLegend"></div>
             </div>
             <div class="prof-chart-host" data-prof-chart="mem"></div>
@@ -395,7 +419,7 @@ export function createProfilerController({
 
           <div class="prof-chart-card">
             <div class="prof-chart-head">
-              <span class="prof-chart-title">${isAndroid ? "Frame Time & FPS (16.6ms Budget)" : "Energy Wakeups & Disk Throughput"}</span>
+              <span class="prof-chart-title">${isAndroid ? "Frame Time & FPS" : "Energy & Disk"}</span>
               <div class="prof-legend" data-prof-el="gfxLegend"></div>
             </div>
             <div class="prof-chart-host" data-prof-chart="gfx"></div>
@@ -404,10 +428,10 @@ export function createProfilerController({
 
           <div class="prof-chart-card">
             <div class="prof-chart-head">
-              <span class="prof-chart-title">Network Throughput (RX / TX)</span>
+              <span class="prof-chart-title">Network I/O</span>
               <div class="prof-legend">
-                <span class="prof-leg-item"><i class="prof-dot" style="background:#2dd4bf"></i>Download</span>
-                <span class="prof-leg-item"><i class="prof-dot" style="background:#a78bfa"></i>Upload</span>
+                <span class="prof-leg-item"><i class="prof-dot" style="background:#2dd4bf"></i>Down</span>
+                <span class="prof-leg-item"><i class="prof-dot" style="background:#a78bfa"></i>Up</span>
               </div>
             </div>
             <div class="prof-chart-host" data-prof-chart="net"></div>
@@ -417,7 +441,7 @@ export function createProfilerController({
         <div class="prof-section">
           <div class="prof-section-head">
             <span>Active Threads <span class="prof-muted" data-prof-el="threadMeta"></span></span>
-            <span class="prof-muted">Native &amp; React Native Spotlight</span>
+            <span class="prof-muted">Native &amp; RN</span>
           </div>
           <div class="prof-threads-list" data-prof-el="threadsList">
             <div class="prof-empty-sm">Start live monitoring with an active app to inspect live threads.</div>
@@ -426,7 +450,10 @@ export function createProfilerController({
 
         <div class="prof-section">
           <button type="button" class="prof-section-toggle" data-prof-act="toggle-hw" aria-expanded="false">
-            <span>Device Hardware Specs</span>
+            <span class="prof-toggle-left">
+              <svg class="prof-toggle-chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4.5L9.5 8 6 11.5"/></svg>
+              <span>Hardware Specs</span>
+            </span>
             <span class="prof-muted" data-prof-el="hwSummary">Detecting…</span>
           </button>
           <div class="prof-hw-grid hidden" data-prof-el="hwGrid"></div>
@@ -436,49 +463,57 @@ export function createProfilerController({
       <!-- SUBVIEW 2: CPU CALLSTACK & FLAME GRAPH -->
       <div class="prof-view hidden" data-prof-panel="cpu">
         <div class="prof-rec-bar">
-          <div class="prof-seg-group" data-prof-el="cpuEngineSeg">
+          <div class="prof-seg-track" data-prof-el="cpuEngineSeg">
             ${
               isAndroid
-                ? `<button type="button" class="prof-win-btn active" data-cpu-eng="simpleperf">Simpleperf</button>
-                   <button type="button" class="prof-win-btn" data-cpu-eng="art">ART Method</button>`
-                : `<button type="button" class="prof-win-btn active" data-cpu-eng="sample">Sample (1kHz)</button>
-                   <button type="button" class="prof-win-btn" data-cpu-eng="xctrace">Time Profiler</button>`
+                ? `<button type="button" class="prof-seg-opt tonal active" data-cpu-eng="simpleperf">Simpleperf</button>
+                   <button type="button" class="prof-seg-opt tonal" data-cpu-eng="art">ART Method</button>`
+                : `<button type="button" class="prof-seg-opt tonal active" data-cpu-eng="sample">Sample (1kHz)</button>
+                   <button type="button" class="prof-seg-opt tonal" data-cpu-eng="xctrace">Time Profiler</button>`
             }
           </div>
-          <div class="prof-seg-group" data-prof-el="cpuDurSeg">
-            <button type="button" class="prof-win-btn" data-cpu-dur="4">4s</button>
-            <button type="button" class="prof-win-btn active" data-cpu-dur="6">6s</button>
-            <button type="button" class="prof-win-btn" data-cpu-dur="12">12s</button>
+          <div class="prof-seg-track" data-prof-el="cpuDurSeg">
+            <button type="button" class="prof-seg-opt" data-cpu-dur="4">4s</button>
+            <button type="button" class="prof-seg-opt active" data-cpu-dur="6">6s</button>
+            <button type="button" class="prof-seg-opt" data-cpu-dur="12">12s</button>
           </div>
-          <button type="button" class="prof-rec-btn" data-prof-act="rec-cpu">
+          <button type="button" class="prof-primary-btn prof-ml-auto" data-prof-act="rec-cpu">
             <span class="prof-rec-dot"></span>
             <span data-prof-el="cpuRecLabel">Record CPU</span>
           </button>
         </div>
 
         <div class="prof-flame-bar">
-          <input type="text" class="prof-search-input" data-prof-el="flameSearch" placeholder="Highlight symbol (hermes, RCT, View…)" autocomplete="off" spellcheck="false" />
-          <button type="button" class="prof-mini-btn" data-prof-act="flame-reset">Reset Zoom</button>
-          <button type="button" class="prof-mini-btn accent" data-prof-act="attach-cpu">Attach</button>
-        </div>
-
-        <div class="prof-flame-legend">
-          <span class="prof-leg-item"><i class="fg-cat-dot cat-app"></i>App</span>
-          <span class="prof-leg-item"><i class="fg-cat-dot cat-react-native"></i>React Native</span>
-          <span class="prof-leg-item"><i class="fg-cat-dot cat-framework"></i>Framework</span>
-          <span class="prof-leg-item"><i class="fg-cat-dot cat-runtime"></i>Runtime</span>
-          <span class="prof-leg-item"><i class="fg-cat-dot cat-native"></i>Native</span>
-          <span class="prof-leg-item"><i class="fg-cat-dot cat-system"></i>System</span>
+          <div class="prof-search-wrap">
+            <svg class="prof-search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="7.2" cy="7.2" r="4.4"/><path d="M10.5 10.5L13.5 13.5"/></svg>
+            <input type="text" class="prof-search-input" data-prof-el="flameSearch" placeholder="Highlight symbol (hermes, RCT, View…)" autocomplete="off" spellcheck="false" />
+            <button type="button" class="prof-search-clear hidden" data-prof-act="flame-clear" aria-label="Clear search">×</button>
+          </div>
+          <button type="button" class="prof-mini-btn" data-prof-act="flame-reset">Reset</button>
+          <button type="button" class="prof-mini-btn" data-prof-act="attach-cpu">Attach</button>
         </div>
 
         <div class="prof-flame-wrap">
-          <canvas data-prof-el="flameCanvas"></canvas>
+          <div class="prof-flame-head">
+            <span class="prof-chart-title">Callstack Flame Graph</span>
+            <div class="prof-flame-legend">
+              <span class="prof-leg-item"><i class="fg-cat-dot cat-app"></i>App</span>
+              <span class="prof-leg-item"><i class="fg-cat-dot cat-react-native"></i>RN</span>
+              <span class="prof-leg-item"><i class="fg-cat-dot cat-framework"></i>Framework</span>
+              <span class="prof-leg-item"><i class="fg-cat-dot cat-runtime"></i>Runtime</span>
+              <span class="prof-leg-item"><i class="fg-cat-dot cat-native"></i>Native</span>
+              <span class="prof-leg-item"><i class="fg-cat-dot cat-system"></i>Sys</span>
+            </div>
+          </div>
+          <div class="prof-flame-canvas-scroll">
+            <canvas data-prof-el="flameCanvas"></canvas>
+          </div>
           <div class="prof-fg-tip hidden" data-prof-el="flameTip"></div>
         </div>
 
         <div class="prof-section">
           <div class="prof-section-head">
-            <span>Hot Functions (Bottom-Up)</span>
+            <span>Hot Functions</span>
             <span class="prof-muted" data-prof-el="cpuMeta">No capture selected</span>
           </div>
           <div class="prof-table-wrap" data-prof-el="hotTable">
@@ -487,7 +522,7 @@ export function createProfilerController({
         </div>
 
         <div class="prof-section">
-          <div class="prof-section-head"><span>Saved CPU Captures</span></div>
+          <div class="prof-section-head"><span>Saved Captures</span></div>
           <div class="prof-cap-list" data-prof-el="cpuCapList"></div>
         </div>
       </div>
@@ -495,17 +530,17 @@ export function createProfilerController({
       <!-- SUBVIEW 3: MEMORY SNAPSHOT & LEAK DIFF -->
       <div class="prof-view hidden" data-prof-panel="memory">
         <div class="prof-rec-bar">
-          <button type="button" class="prof-rec-btn primary" data-prof-act="mem-snap">Take Snapshot</button>
+          <button type="button" class="prof-primary-btn" data-prof-act="mem-snap">Take Snapshot</button>
           <button type="button" class="prof-mini-btn" data-prof-act="force-gc">${isAndroid ? "Force GC" : "Memory Warning"}</button>
-          <button type="button" class="prof-mini-btn accent" data-prof-act="attach-mem">Attach</button>
+          <button type="button" class="prof-mini-btn" data-prof-act="attach-mem">Attach</button>
           <span class="prof-muted prof-ml-auto" data-prof-el="memSnapStatus"></span>
         </div>
 
         <div class="prof-diff-bar hidden" data-prof-el="diffBar">
-          <span class="prof-muted">Compare:</span>
-          <select class="prof-select" data-prof-el="selMemA" aria-label="Snapshot A"></select>
-          <span class="prof-muted">→</span>
-          <select class="prof-select" data-prof-el="selMemB" aria-label="Snapshot B"></select>
+          <span class="prof-diff-lbl">Compare</span>
+          <div class="agy-select prof-select-sm grow" data-prof-el="selMemA" data-value=""></div>
+          <span class="prof-diff-arrow" aria-hidden="true">→</span>
+          <div class="agy-select prof-select-sm grow" data-prof-el="selMemB" data-value=""></div>
         </div>
 
         <div class="prof-mem-bar-card" data-prof-el="memBarCard">
@@ -526,41 +561,27 @@ export function createProfilerController({
       <!-- SUBVIEW 4: SYSTEM TRACE (PERFETTO / XCODE INSTRUMENTS) -->
       <div class="prof-view hidden" data-prof-panel="system">
         <div class="prof-rec-bar">
-          <select class="prof-select" data-prof-el="sysPresetSel" aria-label="Trace template">
-            ${
-              isAndroid
-                ? `<option value="ui_jank">Perfetto: UI &amp; Frame Jank</option>
-                   <option value="full">Perfetto: Full System + Power</option>
-                   <option value="memory">Perfetto: Memory &amp; ART</option>`
-                : `<option value="Animation Hitches">Instruments: Animation Hitches</option>
-                   <option value="SwiftUI">Instruments: SwiftUI</option>
-                   <option value="App Launch">Instruments: App Launch</option>
-                   <option value="Allocations">Instruments: Allocations</option>
-                   <option value="Leaks">Instruments: Leaks</option>
-                   <option value="Metal System Trace">Instruments: Metal System Trace</option>
-                   <option value="System Trace">Instruments: System Trace</option>`
-            }
-          </select>
-          <div class="prof-seg-group" data-prof-el="sysDurSeg">
-            <button type="button" class="prof-win-btn" data-sys-dur="5">5s</button>
-            <button type="button" class="prof-win-btn active" data-sys-dur="8">8s</button>
-            <button type="button" class="prof-win-btn" data-sys-dur="15">15s</button>
+          <div class="agy-select prof-select-sm grow" data-prof-el="sysPresetSel" data-value="${esc(st.sysPreset)}"></div>
+          <div class="prof-seg-track" data-prof-el="sysDurSeg">
+            <button type="button" class="prof-seg-opt" data-sys-dur="5">5s</button>
+            <button type="button" class="prof-seg-opt active" data-sys-dur="8">8s</button>
+            <button type="button" class="prof-seg-opt" data-sys-dur="15">15s</button>
           </div>
-          <button type="button" class="prof-rec-btn" data-prof-act="rec-sys">
+          <button type="button" class="prof-primary-btn" data-prof-act="rec-sys">
             <span class="prof-rec-dot"></span>
-            <span data-prof-el="sysRecLabel">Record Trace</span>
+            <span data-prof-el="sysRecLabel">Record</span>
           </button>
         </div>
 
         <div class="prof-sys-hint">
           ${
             isAndroid
-              ? "Records real <code>.perfetto-trace</code> (ftrace CPU scheduling, SurfaceFlinger FrameTimeline, Choreographer VSync, React Native Systrace). Open directly in <b>ui.perfetto.dev</b> or attach summary to Chat."
-              : "Records real Xcode Instruments <code>.trace</code> bundles via <code>xcrun xctrace</code>. Inspect schemas right here, open 1-click in <b>Xcode Instruments</b>, or attach summary to Chat."
+              ? "Records native <code>.perfetto-trace</code> (ftrace scheduling, SurfaceFlinger FrameTimeline, Choreographer VSync, RN Systrace). Open in <b>ui.perfetto.dev</b> or attach summary to Chat."
+              : "Records native Xcode Instruments <code>.trace</code> bundles via <code>xcrun xctrace</code>. Inspect schemas inline, open 1-click in <b>Xcode Instruments</b>, or attach summary to Chat."
           }
         </div>
 
-        <div class="prof-cap-list" data-prof-el="sysCapList">
+        <div class="prof-cap-list cards" data-prof-el="sysCapList">
           <div class="prof-empty-sm">No system traces recorded yet.</div>
         </div>
       </div>
@@ -571,10 +592,7 @@ export function createProfilerController({
   const el = {
     liveBtn: q('[data-prof-act="toggle-live"]'),
     liveLabel: q('[data-prof-el="liveLabel"]'),
-    procPicker: q('[data-prof-el="procPicker"]'),
-    procBtn: q('[data-prof-act="toggle-proc-menu"]'),
-    procLabel: q('[data-prof-el="procLabel"]'),
-    procMenu: q('[data-prof-el="procMenu"]'),
+    procSelectMount: q('[data-prof-el="procSelect"]'),
     hudBtn: q('[data-prof-act="toggle-hud"]'),
     alerts: q('[data-prof-el="alerts"]'),
     kpiRnBadge: q('[data-prof-el="kpiRnBadge"]'),
@@ -609,24 +627,120 @@ export function createProfilerController({
     flameCanvas: q('[data-prof-el="flameCanvas"]'),
     flameTip: q('[data-prof-el="flameTip"]'),
     flameSearch: q('[data-prof-el="flameSearch"]'),
+    flameClear: q('[data-prof-act="flame-clear"]'),
     cpuMeta: q('[data-prof-el="cpuMeta"]'),
     hotTable: q('[data-prof-el="hotTable"]'),
     cpuCapList: q('[data-prof-el="cpuCapList"]'),
     memSnapBtn: q('[data-prof-act="mem-snap"]'),
     memSnapStatus: q('[data-prof-el="memSnapStatus"]'),
     diffBar: q('[data-prof-el="diffBar"]'),
-    selMemA: q('[data-prof-el="selMemA"]'),
-    selMemB: q('[data-prof-el="selMemB"]'),
+    selMemAMount: q('[data-prof-el="selMemA"]'),
+    selMemBMount: q('[data-prof-el="selMemB"]'),
     memBarCard: q('[data-prof-el="memBarCard"]'),
     memSuspects: q('[data-prof-el="memSuspects"]'),
     memTableTitle: q('[data-prof-el="memTableTitle"]'),
     memTableMeta: q('[data-prof-el="memTableMeta"]'),
     memTable: q('[data-prof-el="memTable"]'),
-    sysPresetSel: q('[data-prof-el="sysPresetSel"]'),
+    sysPresetMount: q('[data-prof-el="sysPresetSel"]'),
     sysRecBtn: q('[data-prof-act="rec-sys"]'),
     sysRecLabel: q('[data-prof-el="sysRecLabel"]'),
     sysCapList: q('[data-prof-el="sysCapList"]'),
   };
+
+  // Mount standard AGY Minimal Custom Selects (zero native <select> elements)
+  const makeSelect = (opts) => {
+    if (typeof createAgySelect === "function") return createAgySelect(opts);
+    // Safe fallback if controller ever instantiated standalone
+    return {
+      getValue: () => opts.value,
+      setValue: () => {},
+      setOptions: () => {},
+    };
+  };
+
+  const buildProcessOptions = () => {
+    const fgProc = st.processes.find(
+      (p) => p.isForeground || (st.resolvedPackage && p.packageName === st.resolvedPackage) || (st.resolvedPid && String(p.pid) === String(st.resolvedPid))
+    );
+    const fgLabel = fgProc?.displayName || shortPkgName(st.resolvedPackage);
+    const opts = [
+      { group: "Target" },
+      {
+        value: "__foreground__",
+        label: "Auto (Foreground App)",
+        shortLabel: fgLabel ? `Auto · ${fgLabel}` : "Auto (Foreground)",
+        hint: st.resolvedPackage || "Active app",
+        dot: "#22c55e",
+      },
+      {
+        value: "__system__",
+        label: "System (All Processes)",
+        shortLabel: "System (All)",
+        hint: isAndroid ? "Device-wide" : "All Sim procs",
+        dot: "#8b909c",
+      },
+    ];
+    if (st.processes.length) {
+      opts.push({ group: "Running Processes" });
+      for (const p of st.processes.slice(0, 24)) {
+        const name = p.displayName || p.packageName;
+        opts.push({
+          value: String(p.packageName),
+          label: name,
+          shortLabel: shortPkgName(name),
+          hint: `PID ${p.pid} · ${fmtMB(p.rssMB)}`,
+          dot: p.isForeground ? "#22c55e" : p.isUserApp ? "#3b82f6" : "#6c707a",
+        });
+      }
+    }
+    return opts;
+  };
+
+  const procSelect = makeSelect({
+    mountEl: el.procSelectMount,
+    options: buildProcessOptions(),
+    value: st.targetPackage,
+    searchable: true,
+    searchPlaceholder: "Filter processes or PID…",
+    menuMaxWidth: 320,
+    onChange: async (val) => {
+      st.targetPackage = val;
+      if (st.live) await startLive();
+      else renderMonitor();
+    },
+  });
+
+  const memSelectA = makeSelect({
+    mountEl: el.selMemAMount,
+    options: [{ value: "", label: "Single Snapshot" }],
+    value: "",
+    menuMaxWidth: 260,
+    onChange: (val) => {
+      st.selectedMemA = val;
+      renderMemoryView();
+    },
+  });
+
+  const memSelectB = makeSelect({
+    mountEl: el.selMemBMount,
+    options: [{ value: "", label: "Latest" }],
+    value: "",
+    menuMaxWidth: 260,
+    onChange: (val) => {
+      st.selectedMemB = val;
+      renderMemoryView();
+    },
+  });
+
+  const sysPresetSelect = makeSelect({
+    mountEl: el.sysPresetMount,
+    options: isAndroid ? ANDROID_TRACE_PRESETS : IOS_TRACE_PRESETS,
+    value: st.sysPreset,
+    menuMaxWidth: 280,
+    onChange: (val) => {
+      st.sysPreset = val;
+    },
+  });
 
   // Setup static legends
   el.memLegend.innerHTML = isAndroid
@@ -635,12 +749,12 @@ export function createProfilerController({
        <span class="prof-leg-item"><i class="prof-dot" style="background:#fbbf24"></i>Gfx</span>
        <span class="prof-leg-item"><i class="prof-dot" style="background:#c084fc"></i>Code</span>`
     : `<span class="prof-leg-item"><i class="prof-dot" style="background:var(--accent)"></i>Footprint</span>
-       <span class="prof-leg-item"><i class="prof-dot" style="background:#94a3b8"></i>RSS</span>`;
+       <span class="prof-leg-item"><i class="prof-dot" style="background:#8b909c"></i>RSS</span>`;
 
   el.gfxLegend.innerHTML = isAndroid
     ? `<span class="prof-leg-item"><i class="prof-dot" style="background:#38bdf8"></i>FPS</span>
        <span class="prof-leg-item"><i class="prof-dot" style="background:#f87171"></i>P95 ms</span>`
-    : `<span class="prof-leg-item"><i class="prof-dot" style="background:#f59e0b"></i>Wakeups/s</span>
+    : `<span class="prof-leg-item"><i class="prof-dot" style="background:#f59e0b"></i>Wake/s</span>
        <span class="prof-leg-item"><i class="prof-dot" style="background:#38bdf8"></i>Disk KB/s</span>`;
 
   const flame = new FlameGraphView(el.flameCanvas, el.flameTip);
@@ -661,15 +775,15 @@ export function createProfilerController({
         const x = u.valToPos(ev.ts / 1000, "x", true);
         if (x < left || x > left + width) continue;
         ctx.strokeStyle = ev.kind === "error" ? c.eventErr : ev.kind === "warn" ? c.eventWarn : c.eventInfo;
-        ctx.lineWidth = 1.5;
-        ctx.globalAlpha = 0.72;
+        ctx.lineWidth = 1.25;
+        ctx.globalAlpha = 0.65;
         ctx.beginPath();
         ctx.moveTo(x, top);
         ctx.lineTo(x, top + height);
         ctx.stroke();
         ctx.fillStyle = ctx.strokeStyle;
         ctx.beginPath();
-        ctx.arc(x, top + 4, 3, 0, Math.PI * 2);
+        ctx.arc(x, top + 4, 2.5, 0, Math.PI * 2);
         ctx.fill();
       }
       ctx.restore();
@@ -679,7 +793,7 @@ export function createProfilerController({
   function buildCharts() {
     const c = themeColors(isAndroid);
     const w = Math.max(240, el.chartCpu.clientWidth || 380);
-    const h = 92;
+    const h = 88;
 
     const allEvents = () => {
       const extra = typeof getCorrelatedEvents === "function" ? getCorrelatedEvents() || [] : [];
@@ -730,9 +844,9 @@ export function createProfilerController({
       baseOpts(
         [
           {},
-          { label: "App %", stroke: c.cpuApp, fill: c.cpuAppFill, width: 1.75 },
-          { label: "System %", stroke: c.cpuSys, width: 1.25, dash: [4, 3] },
-          { label: "RN JS %", stroke: c.cpuRn, width: 1.5 },
+          { label: "App %", stroke: c.cpuApp, fill: c.cpuAppFill, width: 1.65 },
+          { label: "System %", stroke: c.cpuSys, width: 1.15, dash: [4, 3] },
+          { label: "RN JS %", stroke: c.cpuRn, width: 1.4 },
         ],
         "%",
         [0, 100]
@@ -747,15 +861,15 @@ export function createProfilerController({
         isAndroid
           ? [
               {},
-              { label: "Total PSS", stroke: c.memNative, fill: c.cpuAppFill, width: 1.75 },
-              { label: "Native", stroke: c.memJava, width: 1.25 },
-              { label: "Java", stroke: c.memCode, width: 1.25 },
-              { label: "Graphics", stroke: c.memGfx, width: 1.25 },
+              { label: "Total PSS", stroke: c.memNative, fill: c.cpuAppFill, width: 1.65 },
+              { label: "Native", stroke: c.memJava, width: 1.2 },
+              { label: "Java", stroke: c.memCode, width: 1.2 },
+              { label: "Graphics", stroke: c.memGfx, width: 1.2 },
             ]
           : [
               {},
-              { label: "Footprint", stroke: c.cpuApp, fill: c.cpuAppFill, width: 1.75 },
-              { label: "RSS", stroke: c.cpuSys, width: 1.2, dash: [4, 3] },
+              { label: "Footprint", stroke: c.cpuApp, fill: c.cpuAppFill, width: 1.65 },
+              { label: "RSS", stroke: c.cpuSys, width: 1.15, dash: [4, 3] },
             ],
         "M",
         null
@@ -770,24 +884,23 @@ export function createProfilerController({
         isAndroid
           ? [
               {},
-              { label: "FPS", stroke: c.fpsLine, fill: c.fpsFill, width: 1.6 },
-              { label: "P95 ms", stroke: c.p95Line, width: 1.4 },
+              { label: "FPS", stroke: c.fpsLine, fill: c.fpsFill, width: 1.5 },
+              { label: "P95 ms", stroke: c.p95Line, width: 1.3 },
             ]
           : [
               {},
-              { label: "Wakeups/s", stroke: c.cpuRn, fill: "rgba(245, 158, 11, 0.12)", width: 1.6 },
-              { label: "Disk KB/s", stroke: c.fpsLine, width: 1.4 },
+              { label: "Wakeups/s", stroke: c.cpuRn, fill: "rgba(245, 158, 11, 0.10)", width: 1.5 },
+              { label: "Disk KB/s", stroke: c.fpsLine, width: 1.3 },
             ],
         "",
         isAndroid ? [0, 120] : null,
         isAndroid
           ? (u) => {
-              // 16.6ms (60fps) frame budget reference line
               const y = u.valToPos(16.6, "y", true);
               if (y >= u.bbox.top && y <= u.bbox.top + u.bbox.height) {
                 const ctx = u.ctx;
                 ctx.save();
-                ctx.strokeStyle = "rgba(245, 158, 11, 0.45)";
+                ctx.strokeStyle = "rgba(245, 158, 11, 0.4)";
                 ctx.setLineDash([3, 3]);
                 ctx.lineWidth = 1;
                 ctx.beginPath();
@@ -808,8 +921,8 @@ export function createProfilerController({
       baseOpts(
         [
           {},
-          { label: "RX KB/s", stroke: c.netRx, fill: "rgba(45, 212, 191, 0.12)", width: 1.6 },
-          { label: "TX KB/s", stroke: c.netTx, width: 1.4 },
+          { label: "RX KB/s", stroke: c.netRx, fill: "rgba(45, 212, 191, 0.10)", width: 1.5 },
+          { label: "TX KB/s", stroke: c.netTx, width: 1.3 },
         ],
         "K",
         null
@@ -824,7 +937,7 @@ export function createProfilerController({
     if (st.subview === "monitor") {
       const w = Math.max(240, el.chartCpu.clientWidth || 380);
       for (const k of Object.keys(charts)) {
-        if (charts[k]) charts[k].setSize({ width: w, height: 92 });
+        if (charts[k]) charts[k].setSize({ width: w, height: 88 });
       }
     } else if (st.subview === "cpu") {
       flame.render();
@@ -903,34 +1016,37 @@ export function createProfilerController({
     hudEl.textContent = `CPU ${cpu} · ${mem} · ${third}`;
   }
 
+  function syncProcessSelect() {
+    const sig = `${st.targetPackage}|${st.resolvedPackage || ""}|${st.processes
+      .slice(0, 24)
+      .map((p) => `${p.packageName}:${p.pid}:${Math.round(p.rssMB || 0)}`)
+      .join(",")}`;
+    if (sig === st.lastProcSig) return;
+    st.lastProcSig = sig;
+    procSelect.setOptions(buildProcessOptions(), st.targetPackage);
+  }
+
   function renderMonitor() {
     const latest = st.samples[st.samples.length - 1];
     renderHud(latest);
+    syncProcessSelect();
 
-    // Process label
-    if (st.targetPackage === "__foreground__") {
-      el.procLabel.textContent = st.resolvedPackage ? `Auto · ${st.resolvedPackage}` : "Auto (Foreground)";
-    } else if (st.targetPackage === "__system__") {
-      el.procLabel.textContent = "System (All Processes)";
-    } else {
-      const found = st.processes.find((p) => String(p.packageName) === String(st.targetPackage));
-      el.procLabel.textContent = found?.displayName || st.resolvedPackage || st.targetPackage;
-    }
-
-    // Alerts
+    // Calm AGY Minimal Anomaly Rows (thin left border + subtle tint, matching Logcat/Network rows)
     if (st.anomalies.length) {
       el.alerts.classList.remove("hidden");
       el.alerts.innerHTML = st.anomalies
-        .map(
-          (a) =>
-            `<div class="prof-alert ${esc(a.severity)}">
-              <div class="prof-alert-body">
-                <strong>${esc(a.title)}</strong>
-                <span>${esc(a.detail)}</span>
-              </div>
-              <button type="button" class="prof-mini-btn" data-prof-act="attach">Ask AI</button>
-            </div>`
-        )
+        .map((a) => {
+          const isErr = a.severity === "error";
+          const badge = isErr ? "CRIT" : a.severity === "warn" ? "WARN" : "INFO";
+          return `<div class="prof-alert ${esc(a.severity)}">
+            <span class="prof-alert-badge ${esc(a.severity)}">${badge}</span>
+            <div class="prof-alert-body">
+              <strong>${esc(a.title)}</strong>
+              <span title="${esc(a.detail)}">${esc(a.detail)}</span>
+            </div>
+            <button type="button" class="prof-mini-btn" data-prof-act="attach">Ask AI</button>
+          </div>`;
+        })
         .join("");
     } else {
       el.alerts.classList.add("hidden");
@@ -939,27 +1055,32 @@ export function createProfilerController({
 
     if (!latest) return;
 
-    // KPI Cards
+    // Concise, zero-ellipsis KPI Cards
     el.kpiCpu.textContent = `${(latest.cpu?.appPct ?? 0).toFixed(1)}%`;
-    el.kpiCpuSub.textContent = `Sys ${(latest.cpu?.totalPct ?? 0).toFixed(0)}% · ${latest.cpu?.threadCount || 0} threads · load ${latest.cpu?.load1m ?? 0}`;
+    el.kpiCpuSub.textContent = `Sys ${(latest.cpu?.totalPct ?? 0).toFixed(0)}% · ${latest.cpu?.threadCount || 0} thr`;
+    el.kpiCpuSub.title = `System ${(latest.cpu?.totalPct ?? 0).toFixed(1)}% · ${latest.cpu?.threadCount || 0} threads · load ${latest.cpu?.load1m ?? 0}`;
     if (latest.cpu?.rnDetected) {
       el.kpiRnBadge.classList.remove("hidden");
-      el.kpiRnBadge.textContent = `RN JS ${(latest.cpu.rnJsThreadPct || 0).toFixed(0)}%`;
+      el.kpiRnBadge.textContent = `RN ${(latest.cpu.rnJsThreadPct || 0).toFixed(0)}%`;
       el.kpiRnBadge.classList.toggle("hot", (latest.cpu.rnJsThreadPct || 0) >= 65);
     } else {
       el.kpiRnBadge.classList.add("hidden");
     }
 
     el.kpiMem.textContent = fmtMB(latest.memory?.appPssMB || latest.memory?.sysUsedMB || 0);
-    el.kpiMemSub.textContent = isAndroid
-      ? `Sys ${fmtMB(latest.memory?.sysUsedMB)} / ${fmtMB(latest.memory?.sysTotalMB)} · ${latest.memory?.views || 0} views · ${latest.memory?.activities || 0} act`
-      : `RSS ${fmtMB(latest.memory?.appRssMB)} · Host ${fmtMB(latest.memory?.sysUsedMB)} / ${fmtMB(latest.memory?.sysTotalMB)}`;
+    if (isAndroid) {
+      el.kpiMemSub.textContent = `Sys ${fmtMB(latest.memory?.sysUsedMB)} / ${fmtMB(latest.memory?.sysTotalMB)}`;
+      el.kpiMemSub.title = `System ${fmtMB(latest.memory?.sysUsedMB)} / ${fmtMB(latest.memory?.sysTotalMB)} · ${latest.memory?.views || 0} views · ${latest.memory?.activities || 0} activities`;
+    } else {
+      el.kpiMemSub.textContent = `RSS ${fmtMB(latest.memory?.appRssMB)}`;
+      el.kpiMemSub.title = `RSS ${fmtMB(latest.memory?.appRssMB)} · Host ${fmtMB(latest.memory?.sysUsedMB)} / ${fmtMB(latest.memory?.sysTotalMB)}`;
+    }
 
     if (isAndroid) {
       const g = latest.graphics || {};
       el.kpiFps.textContent = g.fps ? `${Math.round(g.fps)} fps` : "—";
-      const gpuTxt = g.gpuBusyPct !== null && g.gpuBusyPct !== undefined ? ` · GPU ${g.gpuBusyPct}%` : "";
-      el.kpiFpsSub.textContent = `Jank ${g.jankyPct ?? 0}% · P95 ${g.p95 ?? 0}ms${gpuTxt}`;
+      el.kpiFpsSub.textContent = `Jank ${g.jankyPct ?? 0}% · P95 ${g.p95 ?? 0}ms`;
+      el.kpiFpsSub.title = `Jank ${g.jankyPct ?? 0}% · P95 ${g.p95 ?? 0}ms${g.gpuBusyPct != null ? ` · GPU ${g.gpuBusyPct}%` : ""}`;
 
       if (g.causes && g.totalFrames > 0) {
         const c = g.causes;
@@ -968,8 +1089,8 @@ export function createProfilerController({
           <span>P50 <b>${g.p50}ms</b></span>
           <span>P90 <b>${g.p90}ms</b></span>
           <span>P99 <b>${g.p99}ms</b></span>
-          <span class="${c.slowUiThread > 0 ? "warn" : ""}">Slow UI <b>${c.slowUiThread}</b></span>
-          <span class="${c.slowIssueDraw > 0 ? "warn" : ""}">Slow Draw <b>${c.slowIssueDraw}</b></span>
+          <span class="${c.slowUiThread > 0 ? "warn" : ""}">UI <b>${c.slowUiThread}</b></span>
+          <span class="${c.slowIssueDraw > 0 ? "warn" : ""}">Draw <b>${c.slowIssueDraw}</b></span>
           <span class="${c.slowBitmapUploads > 0 ? "warn" : ""}">Bitmap <b>${c.slowBitmapUploads}</b></span>
           <span class="${c.missedVsync > 0 ? "warn" : ""}">VSync <b>${c.missedVsync}</b></span>
         `;
@@ -978,7 +1099,7 @@ export function createProfilerController({
       }
     } else {
       el.kpiFps.textContent = "Metal";
-      el.kpiFpsSub.textContent = "Use Instruments → Animation Hitches for hitch trace";
+      el.kpiFpsSub.textContent = "Instruments → Hitches";
     }
 
     el.kpiNet.textContent = `↓ ${fmtRate(latest.network?.rxKBps || 0)}`;
@@ -988,16 +1109,18 @@ export function createProfilerController({
       const b = latest.battery || {};
       const th = latest.thermal || {};
       el.kpiBat.textContent = b.level != null ? `${b.level}%${th.primaryTempC != null ? ` · ${th.primaryTempC}°C` : ""}` : "—";
-      const pwrTxt = b.currentMa ? `${b.currentMa}mA${b.powerMw ? ` (${(b.powerMw / 1000).toFixed(1)}W)` : ""} · ` : "";
-      el.kpiBatSub.textContent = `${pwrTxt}${b.powerSource || "Battery"} · ${th.statusLabel || "Nominal"}`;
+      const pwr = b.currentMa ? `${b.currentMa}mA · ` : "";
+      el.kpiBatSub.textContent = `${pwr}${th.statusLabel || "Nominal"}`;
+      el.kpiBatSub.title = `${b.currentMa ? `${b.currentMa}mA${b.powerMw ? ` (${(b.powerMw / 1000).toFixed(1)}W)` : ""} · ` : ""}${b.powerSource || "Battery"} · ${th.statusLabel || "Nominal"}`;
 
       const s = latest.storage || {};
       el.kpiDisk.textContent = s.totalGB ? `${s.usedGB} / ${s.totalGB} GB` : "—";
-      el.kpiDiskSub.textContent = s.writeKBps ? `Free ${s.availGB} GB · Write ${fmtRate(s.writeKBps)}` : `Free ${s.availGB || 0} GB`;
+      el.kpiDiskSub.textContent = `${s.availGB || 0} GB free`;
+      el.kpiDiskSub.title = `Free ${s.availGB || 0} GB${s.writeKBps ? ` · Write ${fmtRate(s.writeKBps)}` : ""}`;
     } else {
       const b = latest.battery || {};
       el.kpiBat.textContent = b.energyLabel || "Low";
-      el.kpiBatSub.textContent = `${Math.round(b.wakeupsPerSec || 0)} wakeups/s · Score ${b.energyScore ?? 0}/20 (Sim)`;
+      el.kpiBatSub.textContent = `${Math.round(b.wakeupsPerSec || 0)} wake/s · ${b.energyScore ?? 0}/20`;
 
       const s = latest.storage || {};
       el.kpiDisk.textContent = `R ${fmtRate(s.readKBps || 0)}`;
@@ -1024,7 +1147,7 @@ export function createProfilerController({
 
     // Live threads table
     const threads = latest.threads || [];
-    el.threadMeta.textContent = threads.length ? `(${threads.length} shown · ${latest.cpu?.threadCount || threads.length} total)` : "";
+    el.threadMeta.textContent = threads.length ? `· ${threads.length} / ${latest.cpu?.threadCount || threads.length}` : "";
     if (threads.length) {
       el.threadsList.innerHTML = threads
         .slice(0, 14)
@@ -1068,27 +1191,6 @@ export function createProfilerController({
     updateChartsData();
   }
 
-  function renderProcessMenu() {
-    const items = [
-      { value: "__foreground__", label: "Auto (Foreground App)", sub: st.resolvedPackage || "Follows active app" },
-      { value: "__system__", label: "System (All Processes)", sub: isAndroid ? "Device-wide counters" : "All Simulator processes" },
-      ...st.processes.slice(0, 20).map((p) => ({
-        value: String(p.packageName),
-        label: p.displayName || p.packageName,
-        sub: `PID ${p.pid} · ${fmtMB(p.rssMB)}${p.isForeground ? " · Foreground" : ""}${p.isUserApp ? " · User App" : ""}`,
-      })),
-    ];
-    el.procMenu.innerHTML = items
-      .map(
-        (it) =>
-          `<button type="button" class="prof-proc-opt ${String(st.targetPackage) === it.value ? "active" : ""}" data-proc-val="${esc(it.value)}" role="option">
-            <span class="prof-proc-opt-title">${esc(it.label)}</span>
-            <span class="prof-proc-opt-sub">${esc(it.sub)}</span>
-          </button>`
-      )
-      .join("");
-  }
-
   function renderCpuView() {
     const rec = st.recordings.cpu;
     el.cpuRecBtn.classList.toggle("recording", Boolean(rec));
@@ -1103,7 +1205,7 @@ export function createProfilerController({
     const cur = cpuCaps.find((c) => c.id === st.selectedCpuCaptureId) || cpuCaps[0] || null;
 
     if (cur) {
-      el.cpuMeta.textContent = `${cur.packageName} · ${cur.engine} · ${cur.durationSec}s${cur.sampleCount ? ` · ${cur.sampleCount} samples` : ""}`;
+      el.cpuMeta.textContent = `${shortPkgName(cur.packageName)} · ${cur.engine} · ${cur.durationSec}s${cur.sampleCount ? ` · ${cur.sampleCount} samples` : ""}`;
       flame.setData(cur.flameRoot);
       if (cur.hotFunctions?.length) {
         el.hotTable.innerHTML = `<table class="prof-table">
@@ -1138,7 +1240,7 @@ export function createProfilerController({
               <div class="prof-cap-actions">
                 ${c.filePath ? `<button type="button" class="prof-mini-btn" data-open-cap="${esc(c.filePath)}" data-reveal="1">Reveal</button>` : ""}
                 ${c.filePath && c.filePath.endsWith(".trace") ? `<button type="button" class="prof-mini-btn" data-open-cap="${esc(c.filePath)}">Instruments</button>` : ""}
-                <button type="button" class="prof-mini-btn danger" data-del-cap="${esc(c.id)}">×</button>
+                <button type="button" class="prof-mini-btn danger" data-del-cap="${esc(c.id)}" aria-label="Delete capture">×</button>
               </div>
             </div>`
           )
@@ -1161,13 +1263,17 @@ export function createProfilerController({
         st.selectedMemA = memCaps[1].id;
       }
       el.diffBar.classList.remove("hidden");
-      const optsHtml = memCaps
-        .map((c, idx) => `<option value="${esc(c.id)}">#${memCaps.length - idx} · ${fmtMB((c.meminfo?.totalPssKB || 0) / 1024)} (${fmtTime(c.ts)})</option>`)
-        .join("");
-      el.selMemA.innerHTML = `<option value="">Single Snapshot</option>${optsHtml}`;
-      el.selMemB.innerHTML = optsHtml;
-      el.selMemA.value = st.selectedMemA || "";
-      el.selMemB.value = st.selectedMemB || "";
+      const memSig = `${st.selectedMemA}|${st.selectedMemB}|${memCaps.map((c) => c.id).join(",")}`;
+      if (memSig !== st.lastMemSig) {
+        st.lastMemSig = memSig;
+        const capOpts = memCaps.map((c, idx) => ({
+          value: c.id,
+          label: `#${memCaps.length - idx} · ${fmtMB((c.meminfo?.totalPssKB || 0) / 1024)}`,
+          hint: fmtTime(c.ts),
+        }));
+        memSelectA.setOptions([{ value: "", label: "Single Snapshot", hint: "No diff" }, ...capOpts], st.selectedMemA || "");
+        memSelectB.setOptions(capOpts, st.selectedMemB || "");
+      }
     } else {
       el.diffBar.classList.add("hidden");
       st.selectedMemA = "";
@@ -1180,7 +1286,7 @@ export function createProfilerController({
 
     const segs = [
       { label: isAndroid ? "Java Heap" : "JS / JIT", kb: m.javaHeapKB || 0, color: "#60a5fa" },
-      { label: isAndroid ? "Native Heap" : "Malloc / Native", kb: m.nativeHeapKB || 0, color: "#3ddc84" },
+      { label: isAndroid ? "Native Heap" : "Malloc", kb: m.nativeHeapKB || 0, color: "#3ddc84" },
       { label: "Graphics", kb: m.graphicsKB || 0, color: "#fbbf24" },
       { label: "Code", kb: m.codeKB || 0, color: "#c084fc" },
       { label: "Stack", kb: m.stackKB || 0, color: "#f472b6" },
@@ -1225,7 +1331,7 @@ export function createProfilerController({
       ${snapB.note ? `<div class="prof-note">${esc(snapB.note)}</div>` : ""}
     `;
 
-    // Suspected leaks
+    // Suspected leaks (calm AGY Minimal rows)
     const suspects = snapB.hprof?.suspects || [];
     if (suspects.length) {
       el.memSuspects.classList.remove("hidden");
@@ -1233,8 +1339,9 @@ export function createProfilerController({
         .slice(0, 8)
         .map(
           (su) => `<div class="prof-alert warn">
+            <span class="prof-alert-badge warn">LEAK</span>
             <div class="prof-alert-body">
-              <strong>${esc(su.name)} (${su.count}× · ${fmtKB(su.shallowKB)})</strong>
+              <strong>${esc(su.name)} <span class="prof-muted">${su.count}× · ${fmtKB(su.shallowKB)}</span></strong>
               <span>${esc(su.reason)}</span>
             </div>
           </div>`
@@ -1261,7 +1368,7 @@ export function createProfilerController({
         })
         .sort((a, b) => b.dKB - a.dKB || b.kb - a.kb);
 
-      el.memTableTitle.textContent = "Heap Diff (A → B Growth)";
+      el.memTableTitle.textContent = "Heap Diff (A → B)";
       el.memTableMeta.textContent = `${rows.length} classes`;
       el.memTable.innerHTML = `<table class="prof-table">
         <thead><tr><th>Class</th><th class="num">Δ Count</th><th class="num">Δ Size</th><th class="num">Total</th></tr></thead>
@@ -1277,8 +1384,8 @@ export function createProfilerController({
           )
           .join("")}</tbody></table>`;
     } else if (classesB.length) {
-      el.memTableTitle.textContent = `Top Heap Classes (${snapB.hprof?.uniqueClasses || classesB.length} unique)`;
-      el.memTableMeta.textContent = snapB.hprof?.totalShallowMB ? `Total shallow ${snapB.hprof.totalShallowMB} MB` : "";
+      el.memTableTitle.textContent = `Top Heap Classes (${snapB.hprof?.uniqueClasses || classesB.length})`;
+      el.memTableMeta.textContent = snapB.hprof?.totalShallowMB ? `${snapB.hprof.totalShallowMB} MB shallow` : "";
       el.memTable.innerHTML = `<table class="prof-table">
         <thead><tr><th>Class</th><th class="num">Instances</th><th class="num">Size</th></tr></thead>
         <tbody>${classesB
@@ -1292,7 +1399,7 @@ export function createProfilerController({
           )
           .join("")}</tbody></table>`;
     } else if (snapB.regions?.length) {
-      el.memTableTitle.textContent = "VM Memory Regions (vmmap)";
+      el.memTableTitle.textContent = "VM Memory Regions";
       el.memTableMeta.textContent = `${snapB.regions.length} regions`;
       el.memTable.innerHTML = `<table class="prof-table">
         <thead><tr><th>Region</th><th class="num">Dirty</th><th class="num">Resident</th></tr></thead>
@@ -1315,7 +1422,7 @@ export function createProfilerController({
     el.sysRecBtn.classList.toggle("recording", Boolean(rec));
     el.sysRecLabel.textContent = rec
       ? `Stop (${Math.max(1, Math.round((Date.now() - rec.startedAt) / 1000))}s / ${rec.durationSec}s)`
-      : "Record Trace";
+      : "Record";
 
     const sysCaps = st.captures.filter((c) => c.kind === "system");
     el.sysCapList.innerHTML = sysCaps.length
@@ -1323,24 +1430,24 @@ export function createProfilerController({
           .map(
             (c) => `<div class="prof-cap-row">
               <div class="prof-cap-info">
-                <strong>${esc(c.preset || c.engine)} · ${esc(c.packageName)}</strong>
-                <span>${c.durationSec}s · ${fmtKB(c.sizeKB)} · Avg CPU ${c.summary?.avgCpuPct ?? 0}% · Peak RAM ${fmtMB(c.summary?.peakMemMB || 0)}${c.summary?.jankyPct != null ? ` · Jank ${c.summary.jankyPct}%` : ""} · ${fmtTime(c.ts)}</span>
+                <strong>${esc(c.preset || c.engine)} · ${esc(shortPkgName(c.packageName))}</strong>
+                <span>${c.durationSec}s · ${fmtKB(c.sizeKB)} · Avg CPU ${c.summary?.avgCpuPct ?? 0}% · Peak ${fmtMB(c.summary?.peakMemMB || 0)}${c.summary?.jankyPct != null ? ` · Jank ${c.summary.jankyPct}%` : ""} · ${fmtTime(c.ts)}</span>
                 ${c.schemas?.length ? `<span class="prof-schemas">Tables: ${esc(c.schemas.slice(0, 5).join(", "))}</span>` : ""}
               </div>
               <div class="prof-cap-actions">
                 ${
                   isAndroid && c.filePath
-                    ? `<button type="button" class="prof-mini-btn accent" data-open-perfetto="${esc(c.filePath)}">Perfetto UI</button>`
+                    ? `<button type="button" class="prof-mini-btn tonal" data-open-perfetto="${esc(c.filePath)}">Perfetto UI</button>`
                     : ""
                 }
                 ${
                   !isAndroid && c.filePath
-                    ? `<button type="button" class="prof-mini-btn accent" data-open-cap="${esc(c.filePath)}">Instruments</button>`
+                    ? `<button type="button" class="prof-mini-btn tonal" data-open-cap="${esc(c.filePath)}">Instruments</button>`
                     : ""
                 }
                 ${c.filePath ? `<button type="button" class="prof-mini-btn" data-open-cap="${esc(c.filePath)}" data-reveal="1">Reveal</button>` : ""}
                 <button type="button" class="prof-mini-btn" data-attach-sys="${esc(c.id)}">Attach</button>
-                <button type="button" class="prof-mini-btn danger" data-del-cap="${esc(c.id)}">×</button>
+                <button type="button" class="prof-mini-btn danger" data-del-cap="${esc(c.id)}" aria-label="Delete trace">×</button>
               </div>
             </div>`
           )
@@ -1379,7 +1486,6 @@ export function createProfilerController({
     }
 
     renderMonitor();
-    if (st.procMenuOpen) renderProcessMenu();
     if (st.subview === "cpu") renderCpuView();
     if (st.subview === "memory") renderMemoryView();
     if (st.subview === "system") renderSystemView();
@@ -1563,17 +1669,6 @@ export function createProfilerController({
       return;
     }
 
-    const procOpt = e.target.closest("[data-proc-val]");
-    if (procOpt) {
-      st.targetPackage = procOpt.dataset.procVal;
-      st.procMenuOpen = false;
-      el.procMenu.classList.add("hidden");
-      el.procBtn.setAttribute("aria-expanded", "false");
-      if (st.live) await startLive();
-      else renderMonitor();
-      return;
-    }
-
     const selCpu = e.target.closest("[data-select-cpu]");
     if (selCpu && !e.target.closest("button")) {
       st.selectedCpuCaptureId = selCpu.dataset.selectCpu;
@@ -1620,11 +1715,6 @@ export function createProfilerController({
     if (act === "toggle-live") {
       if (st.live) await stopLive();
       else await startLive();
-    } else if (act === "toggle-proc-menu") {
-      st.procMenuOpen = !st.procMenuOpen;
-      el.procMenu.classList.toggle("hidden", !st.procMenuOpen);
-      el.procBtn.setAttribute("aria-expanded", String(st.procMenuOpen));
-      if (st.procMenuOpen) renderProcessMenu();
     } else if (act === "toggle-hud") {
       st.hudPinned = !st.hudPinned;
       el.hudBtn.classList.toggle("active", st.hudPinned);
@@ -1650,6 +1740,11 @@ export function createProfilerController({
       onAttachToChat?.(buildAttachSummary("memory"));
     } else if (act === "flame-reset") {
       flame.resetZoom();
+    } else if (act === "flame-clear") {
+      el.flameSearch.value = "";
+      el.flameClear.classList.add("hidden");
+      flame.setSearch("");
+      el.flameSearch.focus();
     } else if (act === "rec-cpu") {
       try {
         if (st.recordings.cpu) {
@@ -1676,6 +1771,7 @@ export function createProfilerController({
         if (res?.capture?.id) {
           st.selectedMemA = st.selectedMemB || "";
           st.selectedMemB = res.capture.id;
+          st.lastMemSig = "";
         }
         await pollOnce();
         el.memSnapStatus.textContent = "Captured";
@@ -1701,7 +1797,7 @@ export function createProfilerController({
         } else {
           await callProfiler("system_trace_start", {
             packageName: st.targetPackage,
-            preset: el.sysPresetSel.value || st.sysPreset,
+            preset: sysPresetSelect.getValue() || st.sysPreset,
             durationSec: st.sysDuration,
           });
           ensurePollLoop();
@@ -1713,22 +1809,10 @@ export function createProfilerController({
     }
   });
 
-  el.flameSearch.addEventListener("input", () => flame.setSearch(el.flameSearch.value));
-  el.selMemA.addEventListener("change", () => {
-    st.selectedMemA = el.selMemA.value;
-    renderMemoryView();
-  });
-  el.selMemB.addEventListener("change", () => {
-    st.selectedMemB = el.selMemB.value;
-    renderMemoryView();
-  });
-
-  document.addEventListener("pointerdown", (e) => {
-    if (st.procMenuOpen && !el.procPicker.contains(e.target)) {
-      st.procMenuOpen = false;
-      el.procMenu.classList.add("hidden");
-      el.procBtn.setAttribute("aria-expanded", "false");
-    }
+  el.flameSearch.addEventListener("input", () => {
+    const val = el.flameSearch.value;
+    el.flameClear.classList.toggle("hidden", !val);
+    flame.setSearch(val);
   });
 
   return {
@@ -1760,6 +1844,8 @@ export function createProfilerController({
       st.anomalies = [];
       st.latestSeq = 0;
       st.hardware = null;
+      st.lastProcSig = "";
+      st.lastMemSig = "";
       if (st.open || st.hudPinned) {
         startLive();
       }

@@ -6519,6 +6519,7 @@ if (els.profilerDrawer) {
     platform: "ios",
     container: els.profilerDrawer,
     hudEl: els.profHudPill,
+    createAgySelect,
     callProfiler: (action, payload = {}) =>
       callServer("app_profiler", {
         udid: state.activeDevice?.udid || undefined,
