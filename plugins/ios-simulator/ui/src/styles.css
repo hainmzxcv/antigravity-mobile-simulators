@@ -75,6 +75,8 @@ html, body {
 
 .app-shell {
   --rail-w: 44px;
+  --dock-w: 480px;
+  --dock-h: 350px;
   position: relative;
   display: flex;
   flex-direction: column;
@@ -87,6 +89,12 @@ html, body {
 .app-shell.resizing,
 .app-shell.resizing * {
   cursor: col-resize !important;
+  user-select: none !important;
+}
+
+.app-shell.resizing-dock-y,
+.app-shell.resizing-dock-y * {
+  cursor: row-resize !important;
   user-select: none !important;
 }
 
@@ -575,6 +583,20 @@ html, body {
   min-height: 0;
   display: flex;
   overflow: hidden;
+}
+
+.stage-split {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: row;
+  overflow: hidden;
+}
+
+.stage-split.dock-bottom {
+  flex-direction: column;
 }
 
 .stage-wrap {
@@ -1379,7 +1401,7 @@ html, body {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 2px;
+  gap: 4px;
 }
 
 .rail-group-title {
@@ -1615,42 +1637,226 @@ html, body {
 }
 
 /* ============================================================================
-   Floating Material 3 Apps & Deep Links Sheet
+   Unified Docked DevTools Split Panel (Side Split ↔ Bottom Split)
    ============================================================================ */
-.drawer {
+.dock-resizer {
+  position: relative;
+  width: 9px;
+  margin-left: -4px;
+  margin-right: -4px;
+  z-index: 15;
+  cursor: col-resize;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.dock-resizer::before {
+  content: "";
   position: absolute;
-  top: 8px;
-  right: calc(var(--rail-w, 44px) + 9px);
-  bottom: 8px;
-  width: min(296px, calc(100% - var(--rail-w, 44px) - 18px));
+  top: 0;
+  bottom: 0;
+  left: 4px;
+  width: 1px;
+  background: color-mix(in srgb, var(--border-1) 90%, transparent);
+}
+
+.dock-resizer-pill {
+  width: 3px;
+  height: 32px;
+  border-radius: 999px;
+  background: transparent;
+  transition: background-color 140ms ease, height 140ms ease, width 140ms ease;
+}
+
+.dock-resizer:hover .dock-resizer-pill,
+.app-shell.resizing .dock-resizer.active .dock-resizer-pill {
+  background: var(--accent);
+  height: 44px;
+}
+
+.stage-split.dock-bottom .dock-resizer {
+  width: 100%;
+  height: 9px;
+  margin: -4px 0;
+  cursor: row-resize;
+}
+
+.stage-split.dock-bottom .dock-resizer::before {
+  top: 4px;
+  bottom: auto;
+  left: 0;
+  right: 0;
+  width: auto;
+  height: 1px;
+}
+
+.stage-split.dock-bottom .dock-resizer-pill {
+  width: 34px;
+  height: 3px;
+}
+
+.stage-split.dock-bottom .dock-resizer:hover .dock-resizer-pill,
+.app-shell.resizing-dock-y .dock-resizer.active .dock-resizer-pill {
+  background: var(--accent);
+  width: 48px;
+  height: 3px;
+}
+
+.dock-panel {
+  position: relative;
+  width: var(--dock-w, 480px);
+  height: 100%;
+  flex-shrink: 0;
   display: flex;
   flex-direction: column;
   background: var(--bg-2);
-  border: 1px solid color-mix(in srgb, var(--text-1) 10%, var(--border-1));
-  border-radius: 14px;
-  box-shadow:
-    0 18px 42px rgba(0, 0, 0, 0.36),
-    0 2px 8px rgba(0, 0, 0, 0.16);
   overflow: hidden;
-  z-index: 20;
-  animation: sheetIn 160ms var(--ease-out) both;
+  z-index: 10;
+  container-type: inline-size;
+  container-name: dock;
 }
 
-[data-theme="light"] .drawer {
-  box-shadow:
-    0 16px 38px rgba(15, 23, 42, 0.14),
-    0 2px 8px rgba(15, 23, 42, 0.06);
+.stage-split.dock-bottom .dock-panel {
+  width: 100%;
+  height: var(--dock-h, 350px);
 }
 
-@keyframes sheetIn {
-  from {
-    opacity: 0;
-    transform: translate3d(8px, 0, 0) scale(0.985);
-  }
-  to {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
-  }
+.dock-bar {
+  height: 36px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 8px 0 10px;
+  background: var(--bg-1);
+  border-bottom: 1px solid var(--border-2);
+}
+
+.dock-tabs {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.dock-tabs::-webkit-scrollbar { display: none; }
+
+.dock-tab {
+  position: relative;
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-2);
+  font-family: var(--font);
+  font-size: 11.5px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background-color 110ms ease, color 110ms ease, border-color 110ms ease;
+}
+
+.dock-tab:hover {
+  background: var(--hover-fill);
+  color: var(--text-1);
+}
+
+.dock-tab.active {
+  background: var(--bg-2);
+  border-color: var(--border-1);
+  box-shadow: inset 0 -2px 0 var(--accent);
+  color: var(--text-1);
+  font-weight: 600;
+}
+
+.dock-tab-cnt {
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--bg-3);
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.dock-tab.active .dock-tab-cnt {
+  background: color-mix(in srgb, var(--accent) 16%, var(--bg-3));
+  color: var(--text-1);
+}
+
+.dock-tab-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--success);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--success) 24%, transparent);
+  flex-shrink: 0;
+}
+
+.dock-bar-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.dock-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--bg-2);
+}
+
+.drawer.dock-pane {
+  position: static;
+  width: 100%;
+  height: 100%;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-2);
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  overflow: hidden;
+  animation: none;
+}
+
+.apps-dock-layout {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.apps-dock-forms {
+  flex-shrink: 0;
+}
+
+.apps-dock-list-col {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
 }
 
 .drawer-header {
@@ -2111,15 +2317,43 @@ html, body {
 }
 
 /* ============================================================================
-   AGY Minimal Select & Structured Simulator Logs Drawer
+   AGY Minimal Select & Structured Simulator Logs Pane
    ============================================================================ */
-.drawer.logs-drawer {
-  width: min(448px, calc(100% - var(--rail-w, 44px) - 18px));
-  transition: width 160ms var(--ease-out);
+.log-action-bar,
+.net-control-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 7px 10px 0;
+  flex-shrink: 0;
 }
 
-.drawer.logs-drawer.expanded {
-  width: min(640px, calc(100% - var(--rail-w, 44px) - 18px));
+.net-control-bar {
+  padding: 7px 10px 6px;
+  border-bottom: 1px solid var(--border-2);
+  background: var(--bg-2);
+}
+
+.log-action-left,
+.net-control-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+
+.net-control-left {
+  flex: 0 1 auto;
+}
+
+.log-action-right,
+.net-control-right {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
 }
 
 .log-drawer-head {
@@ -2229,6 +2463,13 @@ html, body {
 .log-mini-icon.active {
   background: var(--tonal-bg);
   border-color: var(--tonal-border);
+  color: var(--text-1);
+}
+
+.log-mini-icon.neutral-toggle.active,
+.log-mini-btn.neutral-toggle.active {
+  background: var(--bg-3);
+  border-color: color-mix(in srgb, var(--text-3) 34%, var(--border-1));
   color: var(--text-1);
 }
 
@@ -2516,6 +2757,26 @@ html, body {
   border-color: color-mix(in srgb, var(--accent) 48%, transparent);
 }
 
+.log-secondary-btn {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-1);
+  background: var(--bg-3);
+  color: var(--text-1);
+  font-family: var(--font);
+  font-size: 11.2px;
+  font-weight: 500;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 110ms ease, border-color 110ms ease;
+}
+
+.log-secondary-btn:hover {
+  background: var(--hover-strong);
+  border-color: color-mix(in srgb, var(--text-3) 40%, var(--border-1));
+}
+
 .log-meta-bar {
   display: flex;
   align-items: center;
@@ -2728,18 +2989,9 @@ html, body {
 }
 
 /* ============================================================================
-   Network Inspector Drawer — AGY Minimal Master-Detail
+   Network Inspector Pane — AGY Minimal Master-Detail
    ============================================================================ */
-.drawer.network-drawer {
-  width: min(464px, calc(100% - var(--rail-w, 44px) - 18px));
-  transition: width 160ms var(--ease-out);
-}
-
-.drawer.network-drawer.expanded {
-  width: min(760px, calc(100% - var(--rail-w, 44px) - 18px));
-}
-
-.log-mini-btn.active:not(.live-btn) {
+.log-mini-btn.active:not(.live-btn):not(.neutral-toggle) {
   background: var(--tonal-bg);
   border-color: var(--tonal-border);
   color: var(--text-1);
@@ -3039,21 +3291,12 @@ html, body {
   background: var(--bg-1);
 }
 
-.network-drawer.expanded .net-split.has-detail {
-  flex-direction: row;
-}
-
 .net-list {
   flex: 1;
   min-height: 120px;
   min-width: 0;
   overflow-y: auto;
   padding: 3px 0;
-}
-
-.network-drawer.expanded .net-split.has-detail .net-list {
-  flex: 0 0 44%;
-  border-right: 1px solid var(--border-2);
 }
 
 .net-list::-webkit-scrollbar,
@@ -3200,9 +3443,118 @@ html, body {
   background: var(--bg-2);
 }
 
-.network-drawer.expanded .net-split.has-detail .net-detail {
-  flex: 1;
-  border-top: 0;
+/* Adaptive Wide & Bottom Dock Layouts (Container Query on .dock-panel) */
+@container dock (min-width: 640px) {
+  .net-control-bar {
+    padding: 5px 10px;
+  }
+
+  .net-focus-bar {
+    flex-direction: row;
+    align-items: center;
+    padding: 5px 10px;
+    gap: 8px;
+  }
+
+  .net-focus-top {
+    flex: 0 1 auto;
+  }
+
+  .net-focus-input-wrap {
+    width: 215px;
+    flex: 0 0 215px;
+  }
+
+  .net-focus-chips {
+    flex: 1;
+    min-width: 0;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .net-focus-chips::-webkit-scrollbar { display: none; }
+
+  .network-drawer .log-toolbar {
+    padding: 5px 10px 4px;
+  }
+
+  .network-drawer .log-meta-bar {
+    padding: 0 10px 5px;
+  }
+
+  .net-split.has-detail {
+    flex-direction: row;
+  }
+
+  .net-split.has-detail .net-list {
+    flex: 0 0 44%;
+    min-height: 0;
+    border-right: 1px solid var(--border-2);
+  }
+
+  .net-split.has-detail .net-detail {
+    flex: 1;
+    min-height: 0;
+    border-top: 0;
+  }
+
+  .apps-dock-layout {
+    display: grid;
+    grid-template-columns: 260px minmax(0, 1fr);
+    align-items: stretch;
+  }
+
+  .apps-dock-forms {
+    border-right: 1px solid var(--border-2);
+    overflow-y: auto;
+  }
+
+  .apps-dock-forms .drawer-section {
+    border-bottom: 0;
+  }
+
+  .stage-split.dock-bottom .log-row {
+    flex-direction: row;
+    align-items: baseline;
+    gap: 8px;
+    padding: 3px 10px;
+  }
+
+  .stage-split.dock-bottom .log-row-head {
+    flex-shrink: 0;
+    gap: 6px;
+  }
+
+  .stage-split.dock-bottom .log-time {
+    order: -1;
+    margin-left: 0;
+    width: 78px;
+  }
+
+  .stage-split.dock-bottom .log-badge {
+    width: 24px;
+  }
+
+  .stage-split.dock-bottom .log-tag {
+    width: 96px;
+    max-width: 96px;
+  }
+
+  .stage-split.dock-bottom .log-subsys {
+    width: 164px;
+    max-width: 164px;
+  }
+
+  .stage-split.dock-bottom .log-pid {
+    display: none;
+  }
+
+  .stage-split.dock-bottom .log-msg {
+    padding-left: 0;
+    flex: 1;
+    min-width: 0;
+  }
 }
 
 .net-detail-head {

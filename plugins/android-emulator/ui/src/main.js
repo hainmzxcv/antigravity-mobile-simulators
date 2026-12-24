@@ -29,7 +29,16 @@ const els = {
   streamMetaPill: $("streamMetaPill"),
   btnRefresh: $("btnRefresh"),
 
+  stageSplit: $("stageSplit"),
   stage: $("stage"),
+  dockResizer: $("dockResizer"),
+  dockPanel: $("dockPanel"),
+  dockTabs: $("dockTabs"),
+  dockNetDot: $("dockNetDot"),
+  btnDockPosition: $("btnDockPosition"),
+  dockIconBottom: $("dockIconBottom"),
+  dockIconSide: $("dockIconSide"),
+  btnDockClose: $("btnDockClose"),
   emptyState: $("emptyState"),
   emptyTitle: $("emptyTitle"),
   emptySub: $("emptySub"),
@@ -93,7 +102,6 @@ const els = {
   attachBadge: $("attachBadge"),
 
   extendedDrawer: $("extendedDrawer"),
-  btnCloseExtended: $("btnCloseExtended"),
   gpsActiveCard: $("gpsActiveCard"),
   gpsActiveName: $("gpsActiveName"),
   gpsActiveCoords: $("gpsActiveCoords"),
@@ -142,7 +150,6 @@ const els = {
   btnDevStop: $("btnDevStop"),
 
   appsDrawer: $("appsDrawer"),
-  btnCloseApps: $("btnCloseApps"),
   urlInput: $("urlInput"),
   btnOpenUrl: $("btnOpenUrl"),
   apkInput: $("apkInput"),
@@ -152,11 +159,9 @@ const els = {
   appsList: $("appsList"),
 
   logcatDrawer: $("logcatDrawer"),
-  btnCloseLogcat: $("btnCloseLogcat"),
   logCountBadge: $("logCountBadge"),
   btnLogAuto: $("btnLogAuto"),
   btnLogWrap: $("btnLogWrap"),
-  btnLogExpand: $("btnLogExpand"),
   btnLogCopy: $("btnLogCopy"),
   btnLogAttach: $("btnLogAttach"),
   btnLogClear: $("btnLogClear"),
@@ -173,18 +178,17 @@ const els = {
   logOutput: $("logOutput"),
 
   networkDrawer: $("networkDrawer"),
-  btnCloseNetwork: $("btnCloseNetwork"),
   netCountBadge: $("netCountBadge"),
   netPortBadge: $("netPortBadge"),
   btnNetToggle: $("btnNetToggle"),
   netToggleLabel: $("netToggleLabel"),
   btnNetMitm: $("btnNetMitm"),
   btnNetCa: $("btnNetCa"),
-  btnNetExpand: $("btnNetExpand"),
   btnNetAttach: $("btnNetAttach"),
   btnNetClear: $("btnNetClear"),
   netSourceSeg: $("netSourceSeg"),
   netSourceHint: $("netSourceHint"),
+  netCdpHint: $("netCdpHint"),
   netFocusBar: $("netFocusBar"),
   netModeToggle: $("netModeToggle"),
   netFocusInput: $("netFocusInput"),
@@ -243,6 +247,27 @@ const BUILTIN_GPS_PRESETS = [
 const HAL_NOISE_TAG_RE = /^(mapper\.ranchu|gralloc4|qdgralloc|gralloc|android\.hardware\.graphics|hwc|hwcomposer|RanchuHwc|EGL_emulation|goldfish|VirtGpu|EmulatedCamera|audio_hw_generic|libEGL|RenderInspector|libsensor-displayalgo)/i;
 const ADBD_SELF_NOISE_RE = /^adbd service requested 'shell,v2/i;
 
+function readPref(key, fallback) {
+  try {
+    const v = localStorage.getItem(key);
+    return v !== null ? v : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function writePref(key, val) {
+  try {
+    localStorage.setItem(key, String(val));
+  } catch {
+    // ignore storage errors in restricted webviews
+  }
+}
+
+const DOCK_AUTO_BOTTOM_THRESHOLD = 740;
+const DOCK_DEFAULT_W = 480;
+const DOCK_DEFAULT_H = 350;
+
 const state = {
   devices: [],
   activeDevice: null,
@@ -264,9 +289,14 @@ const state = {
   hoveredElement: null,
   selectedElement: null,
   attachedComponents: [],
-  activeDrawer: null, // "extended" | "apps" | "logcat" | null
+  activeDrawer: null, // "extended" | "apps" | "logcat" | "network" | null
+  dockMode: readPref("agy_android_dock_mode", "side") === "bottom" ? "bottom" : "side",
+  effectiveDockMode: "side",
+  dockWidth: Math.min(960, Math.max(320, Number(readPref("agy_android_dock_w", DOCK_DEFAULT_W)) || DOCK_DEFAULT_W)),
+  dockHeight: Math.min(680, Math.max(190, Number(readPref("agy_android_dock_h", DOCK_DEFAULT_H)) || DOCK_DEFAULT_H)),
   railWidth: 44,
   lastExpandedRailWidth: 184,
+  railExpandedBeforeDock: null,
 };
 
 const logState = {
@@ -448,14 +478,16 @@ document.addEventListener("pointerdown", hideTip);
 // ============================================================================
 // Resizable Right Action Rail
 // ============================================================================
-function applyRailWidth(w) {
+function applyRailWidth(w, { fromAutoDock = false } = {}) {
   const expanded = w >= 100;
   const finalW = expanded ? clamp(Math.round(w), 132, 236) : 44;
   state.railWidth = finalW;
   if (expanded) state.lastExpandedRailWidth = finalW;
+  if (!fromAutoDock) state.railExpandedBeforeDock = null;
   els.appShell.style.setProperty("--rail-w", `${finalW}px`);
   els.actionRail.classList.toggle("expanded", expanded);
   els.actionRail.classList.toggle("show-kbd", finalW >= 178);
+  syncDockLayout();
   fitViewport();
 }
 
@@ -1601,6 +1633,19 @@ window.addEventListener("keydown", (e) => {
   // Forward typing directly when device stage is focused (and not inside an input/textarea)
   const tag = document.activeElement?.tagName;
   if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+
+  if (
+    e.key === "Escape" &&
+    state.activeDrawer &&
+    !activeSelectCtrl &&
+    !deviceMenuState.open &&
+    document.activeElement !== els.deviceShell
+  ) {
+    e.preventDefault();
+    setActiveDrawer(null);
+    return;
+  }
+
   if (!state.activeDevice?.isRunning) return;
 
   if (KEY_TO_ANDROID[e.key] !== undefined) {
@@ -1790,35 +1835,193 @@ document.addEventListener("click", (e) => {
 });
 
 // ============================================================================
-// Floating Drawers Management (Extended Controls, Apps, Logcat)
+// Unified Docked DevTools Split Panel (Side Split ↔ Bottom Split)
 // ============================================================================
-function setActiveDrawer(name) {
-  state.activeDrawer = state.activeDrawer === name ? null : name;
-  els.extendedDrawer.classList.toggle("hidden", state.activeDrawer !== "extended");
-  els.appsDrawer.classList.toggle("hidden", state.activeDrawer !== "apps");
-  els.logcatDrawer.classList.toggle("hidden", state.activeDrawer !== "logcat");
-  els.networkDrawer.classList.toggle("hidden", state.activeDrawer !== "network");
-  els.btnExtended.classList.toggle("active", state.activeDrawer === "extended");
-  els.btnApps.classList.toggle("active", state.activeDrawer === "apps");
-  els.btnLogcat.classList.toggle("active", state.activeDrawer === "logcat");
-  els.btnNetwork.classList.toggle("active", state.activeDrawer === "network");
+function syncDockLayout() {
+  if (!els.stageSplit || !els.dockPanel) return;
+  const rect = els.stageSplit.getBoundingClientRect();
+  const autoBottom = rect.width > 0 && rect.width < DOCK_AUTO_BOTTOM_THRESHOLD;
+  const effective = state.dockMode === "bottom" || autoBottom ? "bottom" : "side";
+  state.effectiveDockMode = effective;
+
+  els.stageSplit.classList.toggle("dock-bottom", effective === "bottom");
+
+  if (effective === "side") {
+    const maxW = rect.width > 0 ? Math.max(320, Math.round(rect.width - 240)) : 720;
+    const effW = clamp(Math.round(state.dockWidth), 320, maxW);
+    els.appShell.style.setProperty("--dock-w", `${effW}px`);
+    els.dockResizer?.setAttribute("aria-orientation", "vertical");
+  } else {
+    const maxH = rect.height > 0 ? Math.max(190, Math.round(rect.height - 220)) : 520;
+    const effH = clamp(Math.round(state.dockHeight), 190, maxH);
+    els.appShell.style.setProperty("--dock-h", `${effH}px`);
+    els.dockResizer?.setAttribute("aria-orientation", "horizontal");
+  }
+
+  if (els.btnDockPosition) {
+    const isBottom = effective === "bottom";
+    els.dockIconBottom?.classList.toggle("hidden", isBottom);
+    els.dockIconSide?.classList.toggle("hidden", !isBottom);
+    els.btnDockPosition.dataset.tip =
+      isBottom && autoBottom && state.dockMode === "side"
+        ? "Auto-docked bottom (widen pane >740px for Side Split)"
+        : isBottom
+        ? "Dock panel to side (Side Split)"
+        : "Dock panel to bottom (Bottom Split)";
+  }
+}
+
+function toggleDockMode() {
+  const rect = els.stageSplit?.getBoundingClientRect();
+  const autoBottom = rect && rect.width > 0 && rect.width < DOCK_AUTO_BOTTOM_THRESHOLD;
+  if (autoBottom && state.dockMode === "side") {
+    showToast("Pane is narrow (<740px) — widen pane to switch to Side Split", 2400);
+    return;
+  }
+  state.dockMode = state.dockMode === "side" ? "bottom" : "side";
+  writePref("agy_android_dock_mode", state.dockMode);
+  syncDockLayout();
+  requestAnimationFrame(() => fitViewport());
+  showToast(state.dockMode === "bottom" ? "Docked to Bottom Split" : "Docked to Side Split", 1400);
+}
+
+(() => {
+  if (!els.dockResizer || !els.stageSplit) return;
+  let dragging = false;
+  let mode = "side";
+  let startX = 0;
+  let startY = 0;
+  let startSize = DOCK_DEFAULT_W;
+
+  els.dockResizer.addEventListener("pointerdown", (e) => {
+    if (!state.activeDrawer) return;
+    dragging = true;
+    mode = state.effectiveDockMode;
+    startX = e.clientX;
+    startY = e.clientY;
+    const panelRect = els.dockPanel.getBoundingClientRect();
+    startSize = mode === "side" ? panelRect.width : panelRect.height;
+    els.dockResizer.classList.add("active");
+    els.appShell.classList.add(mode === "side" ? "resizing" : "resizing-dock-y");
+    els.dockResizer.setPointerCapture(e.pointerId);
+    e.preventDefault();
+  });
+
+  els.dockResizer.addEventListener("pointermove", (e) => {
+    if (!dragging) return;
+    const rect = els.stageSplit.getBoundingClientRect();
+    if (mode === "side") {
+      const maxW = Math.max(320, Math.round(rect.width - 240));
+      const nextW = clamp(Math.round(startSize + (startX - e.clientX)), 320, maxW);
+      state.dockWidth = nextW;
+      els.appShell.style.setProperty("--dock-w", `${nextW}px`);
+    } else {
+      const maxH = Math.max(190, Math.round(rect.height - 220));
+      const nextH = clamp(Math.round(startSize + (startY - e.clientY)), 190, maxH);
+      state.dockHeight = nextH;
+      els.appShell.style.setProperty("--dock-h", `${nextH}px`);
+    }
+    fitViewport();
+  });
+
+  const endDrag = () => {
+    if (!dragging) return;
+    dragging = false;
+    els.dockResizer.classList.remove("active");
+    els.appShell.classList.remove("resizing", "resizing-dock-y");
+    if (mode === "side") writePref("agy_android_dock_w", state.dockWidth);
+    else writePref("agy_android_dock_h", state.dockHeight);
+    fitViewport();
+  };
+  els.dockResizer.addEventListener("pointerup", endDrag);
+  els.dockResizer.addEventListener("pointercancel", endDrag);
+
+  els.dockResizer.addEventListener("dblclick", () => {
+    if (state.effectiveDockMode === "side") {
+      state.dockWidth = DOCK_DEFAULT_W;
+      writePref("agy_android_dock_w", DOCK_DEFAULT_W);
+    } else {
+      state.dockHeight = DOCK_DEFAULT_H;
+      writePref("agy_android_dock_h", DOCK_DEFAULT_H);
+    }
+    syncDockLayout();
+    fitViewport();
+  });
+
+  new ResizeObserver(() => {
+    syncDockLayout();
+  }).observe(els.stageSplit);
+})();
+
+els.dockTabs?.querySelectorAll(".dock-tab").forEach((tab) => {
+  tab.addEventListener("click", () => {
+    setActiveDrawer(tab.dataset.dockTab, { forceOpen: true });
+  });
+});
+els.btnDockPosition?.addEventListener("click", toggleDockMode);
+els.btnDockClose?.addEventListener("click", () => setActiveDrawer(null));
+
+function setActiveDrawer(name, { forceOpen = false } = {}) {
+  const prevDrawer = state.activeDrawer;
+  const nextDrawer = !name ? null : !forceOpen && prevDrawer === name ? null : name;
+  state.activeDrawer = nextDrawer;
+
+  // Auto-compact expanded Action Rail when opening DevTools, restore on close
+  if (!prevDrawer && nextDrawer) {
+    if (state.railWidth > 44) {
+      state.railExpandedBeforeDock = state.railWidth;
+      applyRailWidth(44, { fromAutoDock: true });
+    }
+  } else if (prevDrawer && !nextDrawer) {
+    if (state.railExpandedBeforeDock && state.railExpandedBeforeDock > 44) {
+      const restoreW = state.railExpandedBeforeDock;
+      state.railExpandedBeforeDock = null;
+      applyRailWidth(restoreW, { fromAutoDock: true });
+    }
+  }
+
+  const isOpen = Boolean(nextDrawer);
+  els.dockPanel?.classList.toggle("hidden", !isOpen);
+  els.dockResizer?.classList.toggle("hidden", !isOpen);
+
+  els.extendedDrawer.classList.toggle("hidden", nextDrawer !== "extended");
+  els.appsDrawer.classList.toggle("hidden", nextDrawer !== "apps");
+  els.logcatDrawer.classList.toggle("hidden", nextDrawer !== "logcat");
+  els.networkDrawer.classList.toggle("hidden", nextDrawer !== "network");
+
+  els.btnExtended.classList.toggle("active", nextDrawer === "extended");
+  els.btnApps.classList.toggle("active", nextDrawer === "apps");
+  els.btnLogcat.classList.toggle("active", nextDrawer === "logcat");
+  els.btnNetwork.classList.toggle("active", nextDrawer === "network");
+
+  els.dockTabs?.querySelectorAll(".dock-tab").forEach((tab) => {
+    const active = tab.dataset.dockTab === nextDrawer;
+    tab.classList.toggle("active", active);
+    tab.setAttribute("aria-selected", String(active));
+  });
+
+  syncDockLayout();
+  requestAnimationFrame(() => fitViewport());
+
   closeAgySelect();
-  if (state.activeDrawer) setDeviceMenuOpen(false);
-  if (state.activeDrawer === "apps") renderAppsList();
-  if (state.activeDrawer === "extended") renderExtendedUI();
-  if (state.activeDrawer === "logcat") {
+  if (nextDrawer) setDeviceMenuOpen(false);
+  if (nextDrawer === "apps") renderAppsList();
+  if (nextDrawer === "extended") renderExtendedUI();
+  if (nextDrawer === "logcat") {
     refreshLogApps({ silent: true });
     pullLogcat();
   } else if (logState.autoLive) {
     setLogAutoLive(false);
   }
-  if (state.activeDrawer === "network") {
+  if (nextDrawer === "network") {
     pullNetworkList({ silent: true });
     syncNetworkPoller();
   } else {
     stopNetworkPoller();
   }
 }
+
+syncDockLayout();
 
 // ============================================================================
 // AGY Minimal Reusable Components: Custom Select, Toggle Switch, Slider
@@ -3033,6 +3236,7 @@ function applyNetworkStatus(st) {
   const anyRunning = Boolean(netState.running || netState.proxyRunning || netState.cdp?.running);
 
   els.netRailDot.classList.toggle("hidden", !anyRunning);
+  els.dockNetDot?.classList.toggle("hidden", !anyRunning);
   els.btnNetToggle.classList.toggle("active", netState.running);
   els.netToggleLabel.textContent = netState.running ? "Stop" : "Start";
 
@@ -3075,16 +3279,19 @@ function applyNetworkStatus(st) {
     b.setAttribute("aria-selected", String(act));
   });
 
-  // Contextual hint right side of source bar
-  els.netSourceHint.classList.remove("is-live");
+  // Contextual hint (separate Proxy vs CDP hint elements inside their bars)
   if (isCdp) {
-    if (netState.running) {
-      const conn = netState.cdp?.connectionState;
-      const modeLbl = netState.cdp?.hookMode === "runtime-hook" ? "JS Hook" : "Native CDP";
-      els.netSourceHint.textContent = conn === "reconnecting" ? "Reconnecting to app…" : `Live · ${modeLbl} · No CA`;
-      if (conn === "connected") els.netSourceHint.classList.add("is-live");
-    } else {
-      els.netSourceHint.textContent = "Zero Proxy · Zero CA";
+    const hintEl = els.netCdpHint || els.netSourceHint;
+    if (hintEl) {
+      hintEl.classList.remove("is-live");
+      if (netState.running) {
+        const conn = netState.cdp?.connectionState;
+        const modeLbl = netState.cdp?.hookMode === "runtime-hook" ? "JS Hook" : "Native CDP";
+        hintEl.textContent = conn === "reconnecting" ? "Reconnecting…" : `Live · ${modeLbl}`;
+        if (conn === "connected") hintEl.classList.add("is-live");
+      } else {
+        hintEl.textContent = "Zero Proxy · Zero CA";
+      }
     }
     const desiredVal =
       netState.cdp?.target?.id ||
@@ -3096,10 +3303,13 @@ function applyNetworkStatus(st) {
   } else {
     const focusOn = netState.captureMode === "focus" && netState.focusDomains.length > 0;
     const bypassed = netState.silencedCount > 0 ? ` · ${netState.silencedCount} bypassed` : "";
-    els.netSourceHint.textContent = focusOn
-      ? `Focus (${netState.focusDomains.length})${bypassed}`
-      : `All apps${bypassed}`;
-    if (netState.running && focusOn) els.netSourceHint.classList.add("is-live");
+    if (els.netSourceHint) {
+      els.netSourceHint.classList.remove("is-live");
+      els.netSourceHint.textContent = focusOn
+        ? `Focus (${netState.focusDomains.length})${bypassed}`
+        : `All apps${bypassed}`;
+      if (netState.running && focusOn) els.netSourceHint.classList.add("is-live");
+    }
 
     els.netModeToggle.querySelectorAll(".net-mode-btn").forEach((b) => {
       b.classList.toggle("active", b.dataset.mode === (focusOn ? "focus" : "all"));
@@ -4131,11 +4341,6 @@ els.btnRecord.addEventListener("click", async () => {
 });
 els.btnAttachChat.addEventListener("click", attachCurrentScreenToChat);
 
-els.btnCloseExtended.addEventListener("click", () => setActiveDrawer(null));
-els.btnCloseApps.addEventListener("click", () => setActiveDrawer(null));
-els.btnCloseLogcat.addEventListener("click", () => setActiveDrawer(null));
-els.btnCloseNetwork.addEventListener("click", () => setActiveDrawer(null));
-
 els.btnInspAttach.addEventListener("click", attachSelectedComponent);
 els.btnInspCopy.addEventListener("click", async () => {
   if (!state.selectedElement) return;
@@ -4404,11 +4609,6 @@ els.btnLogWrap.addEventListener("click", () => {
   els.btnLogWrap.classList.toggle("active", logState.wrap);
   els.logOutput.classList.toggle("wrap", logState.wrap);
 });
-els.btnLogExpand.addEventListener("click", () => {
-  logState.expanded = !logState.expanded;
-  els.btnLogExpand.classList.toggle("active", logState.expanded);
-  els.logcatDrawer.classList.toggle("expanded", logState.expanded);
-});
 els.btnLogCopy.addEventListener("click", () => {
   const txt = logState.visibleEntries.map((e) => e.raw).join("\n");
   if (!txt) return;
@@ -4494,11 +4694,6 @@ els.btnNetCopyXml.addEventListener("click", () => {
     `<network-security-config>\n  <debug-overrides>\n    <trust-anchors>\n      <certificates src="user" />\n    </trust-anchors>\n  </debug-overrides>\n</network-security-config>`;
   navigator.clipboard?.writeText(xml).catch(() => {});
   showToast("Copied network_security_config.xml snippet");
-});
-els.btnNetExpand.addEventListener("click", () => {
-  netState.expanded = !netState.expanded;
-  els.btnNetExpand.classList.toggle("active", netState.expanded);
-  els.networkDrawer.classList.toggle("expanded", netState.expanded);
 });
 els.btnNetClear.addEventListener("click", async () => {
   await callServer("app_network", { device: state.activeDevice?.serial, action: "clear" }).catch(() => {});

@@ -61,9 +61,10 @@
       </div>
     </header>
 
-    <!-- Workspace: Stage + Resizable Android Studio Toolbar -->
+    <!-- Workspace: Stage + Docked DevTools Split Panel + Resizable Android Studio Toolbar -->
     <div class="workspace">
-      <main id="stage" class="stage">
+      <div id="stageSplit" class="stage-split">
+        <main id="stage" class="stage">
         <!-- Empty / Stopped AVD State -->
         <div id="emptyState" class="empty-state hidden">
           <div class="empty-card">
@@ -140,6 +141,525 @@
         <!-- Toast -->
         <div id="toast" class="toast hidden"></div>
       </main>
+
+      <!-- Docked DevTools Splitter -->
+      <div id="dockResizer" class="dock-resizer hidden" role="separator" aria-orientation="vertical" data-tip="Drag to resize panel · Double-click to reset">
+        <span class="dock-resizer-pill"></span>
+      </div>
+
+      <!-- Unified Docked DevTools Panel (Side Split ↔ Bottom Split) -->
+      <section id="dockPanel" class="dock-panel hidden" aria-label="Developer Tools">
+        <header class="dock-bar">
+          <div id="dockTabs" class="dock-tabs" role="tablist" aria-label="Tool Panels">
+            <button type="button" class="dock-tab" data-dock-tab="logcat" role="tab" aria-selected="false">
+              <span>Logcat</span>
+              <span id="logCountBadge" class="dock-tab-cnt">0</span>
+            </button>
+            <button type="button" class="dock-tab" data-dock-tab="network" role="tab" aria-selected="false">
+              <span id="dockNetDot" class="dock-tab-dot hidden"></span>
+              <span>Network</span>
+              <span id="netCountBadge" class="dock-tab-cnt">0</span>
+            </button>
+            <button type="button" class="dock-tab" data-dock-tab="apps" role="tab" aria-selected="false">
+              <span>Apps</span>
+            </button>
+            <button type="button" class="dock-tab" data-dock-tab="extended" role="tab" aria-selected="false">
+              <span>Controls</span>
+            </button>
+          </div>
+          <div class="dock-bar-actions">
+            <button id="btnDockPosition" type="button" class="mini-icon-btn" data-tip="Dock panel to bottom" aria-label="Switch dock layout">
+              <svg id="dockIconBottom" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="2.2" y="2.5" width="11.6" height="11" rx="1.8"/>
+                <path d="M2.2 9.4h11.6"/>
+              </svg>
+              <svg id="dockIconSide" class="hidden" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="2.2" y="2.5" width="11.6" height="11" rx="1.8"/>
+                <path d="M9.4 2.5v11"/>
+              </svg>
+            </button>
+            <button id="btnDockClose" type="button" class="drawer-close" data-tip="Close panel (Esc)" aria-label="Close Developer Tools">
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg>
+            </button>
+          </div>
+        </header>
+
+        <div id="dockBody" class="dock-body">
+          <!-- Docked Pane 1: Android Studio Extended Controls -->
+          <section id="extendedDrawer" class="drawer dock-pane ext-drawer hidden" aria-label="Extended Controls">
+            <div class="ext-tabs-wrap">
+              <div class="ext-tabs" role="tablist">
+                <button type="button" class="ext-tab active" data-tab="location" role="tab" aria-selected="true">GPS</button>
+                <button type="button" class="ext-tab" data-tab="battery" role="tab" aria-selected="false">Battery</button>
+                <button type="button" class="ext-tab" data-tab="cellular" role="tab" aria-selected="false">Network</button>
+                <button type="button" class="ext-tab" data-tab="phone" role="tab" aria-selected="false">Phone</button>
+                <button type="button" class="ext-tab" data-tab="snapshots" role="tab" aria-selected="false">Snapshots</button>
+                <button type="button" class="ext-tab" data-tab="dev" role="tab" aria-selected="false">Dev</button>
+              </div>
+            </div>
+            <div class="drawer-body">
+              <!-- Tab: Location / GPS -->
+              <div class="ext-pane" data-pane="location">
+                <div id="gpsActiveCard" class="gps-active-card">
+                  <div class="gps-active-ico" aria-hidden="true">
+                    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M8 14s4.5-4.1 4.5-7.6a4.5 4.5 0 1 0-9 0C3.5 9.9 8 14 8 14z"/>
+                      <circle cx="8" cy="6.4" r="1.5"/>
+                    </svg>
+                  </div>
+                  <div class="gps-active-meta">
+                    <div id="gpsActiveName" class="gps-active-name">Hà Nội</div>
+                    <div id="gpsActiveCoords" class="gps-active-coords">21.0285, 105.8542 · 15m</div>
+                  </div>
+                  <span id="gpsActiveBadge" class="gps-status-badge">Ready</span>
+                </div>
+
+                <div class="ext-cols">
+                  <div class="ext-col">
+                    <div class="field-group">
+                      <div class="section-head">
+                        <span class="field-label">Quick Presets</span>
+                        <span class="section-hint">Click to apply</span>
+                      </div>
+                      <div id="gpsPresetGrid" class="gps-preset-grid"></div>
+                    </div>
+
+                    <div class="field-group">
+                      <div class="section-head">
+                        <span class="field-label">Custom Locations</span>
+                        <button id="btnToggleCustomGps" type="button" class="ghost-action-btn">
+                          <svg viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M7 2.8v8.4M2.8 7h8.4"/></svg>
+                          <span>Save Current</span>
+                        </button>
+                      </div>
+
+                      <div id="customGpsForm" class="custom-gps-form hidden">
+                        <input id="customGpsName" class="text-input" type="text" placeholder="Preset name (e.g. Office, Home…)" autocomplete="off" />
+                        <div class="btn-row">
+                          <button id="btnSaveCustomGps" type="button" class="primary-btn">Save Preset</button>
+                          <button id="btnCancelCustomGps" type="button" class="secondary-btn">Cancel</button>
+                        </div>
+                      </div>
+
+                      <div id="customGpsList" class="gps-preset-grid"></div>
+                    </div>
+                  </div>
+
+                  <div class="ext-col">
+                    <div class="pane-divider ext-col-divider"></div>
+
+                    <div class="field-group">
+                      <div class="section-head">
+                        <span class="field-label">Custom Coordinates</span>
+                        <span class="section-hint">Paste "lat, lng"</span>
+                      </div>
+                      <div class="field-row">
+                        <div class="agy-input-wrap">
+                          <span class="input-prefix">Lat</span>
+                          <input id="gpsLat" class="agy-bare-input mono" type="text" inputmode="decimal" value="21.0285" placeholder="21.0285" autocomplete="off" />
+                        </div>
+                        <div class="agy-input-wrap">
+                          <span class="input-prefix">Lng</span>
+                          <input id="gpsLng" class="agy-bare-input mono" type="text" inputmode="decimal" value="105.8542" placeholder="105.8542" autocomplete="off" />
+                        </div>
+                      </div>
+                      <div class="agy-input-wrap">
+                        <span class="input-prefix">Alt</span>
+                        <input id="gpsAlt" class="agy-bare-input mono" type="text" inputmode="decimal" value="15" placeholder="15" autocomplete="off" />
+                        <span class="input-suffix">m</span>
+                      </div>
+                    </div>
+
+                    <div class="btn-row gps-cta-row">
+                      <button id="btnApplyGps" type="button" class="primary-btn grow">Set Location</button>
+                      <button id="btnQuickSaveGps" type="button" class="secondary-btn icon-label-btn" data-tip="Save coordinates as custom preset">
+                        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 3.5a1 1 0 0 1 1-1h5.6L12.5 5v7.5a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-9z"/><path d="M5.5 13.5V9h5v4.5M5.5 2.5V5h4"/></svg>
+                        <span>Save</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Tab: Battery -->
+              <div class="ext-pane hidden" data-pane="battery">
+                <div class="ext-cols">
+                  <div class="ext-col">
+                    <div class="control-card">
+                      <div class="field-label-row">
+                        <label class="field-label" for="batLevel">Charge Level</label>
+                        <span id="batLevelVal" class="val-pill">100%</span>
+                      </div>
+                      <input id="batLevel" type="range" min="0" max="100" value="100" class="agy-slider" style="--pct:100%" />
+                      <div id="batQuickPills" class="quick-pill-row">
+                        <button type="button" class="quick-pill" data-bat="10">10%</button>
+                        <button type="button" class="quick-pill" data-bat="25">25%</button>
+                        <button type="button" class="quick-pill" data-bat="50">50%</button>
+                        <button type="button" class="quick-pill" data-bat="80">80%</button>
+                        <button type="button" class="quick-pill active" data-bat="100">100%</button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="ext-col">
+                    <div class="field-group">
+                      <label class="field-label">Battery Status</label>
+                      <div id="batStatusSelect" class="agy-select" data-value="charging"></div>
+                    </div>
+
+                    <div id="batAcRow" class="agy-switch-row" data-switch="batAc">
+                      <div class="switch-copy">
+                        <span class="switch-title">AC Charger Connected</span>
+                        <span class="switch-desc">Simulate plugged-in USB / AC power</span>
+                      </div>
+                      <button id="batAc" type="button" class="agy-switch" role="switch" aria-checked="true" aria-label="AC Charger Connected">
+                        <span class="agy-switch-thumb"></span>
+                      </button>
+                    </div>
+
+                    <button id="btnApplyBattery" type="button" class="primary-btn full">Apply Battery State</button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Tab: Cellular / Network -->
+              <div class="ext-pane hidden" data-pane="cellular">
+                <div class="ext-cols">
+                  <div class="ext-col">
+                    <div class="field-group">
+                      <label class="field-label">Network Speed</label>
+                      <div id="netSpeedSelect" class="agy-select" data-value="full"></div>
+                    </div>
+                    <div class="field-row">
+                      <div class="field-group">
+                        <label class="field-label">Signal Strength</label>
+                        <div id="netSignalSelect" class="agy-select" data-value="4"></div>
+                      </div>
+                      <div class="field-group">
+                        <label class="field-label">Data State</label>
+                        <div id="netDataSelect" class="agy-select" data-value="home"></div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="ext-col">
+                    <div id="netAirplaneRow" class="agy-switch-row" data-switch="netAirplane">
+                      <div class="switch-copy">
+                        <span class="switch-title">Airplane Mode</span>
+                        <span class="switch-desc">Disable cellular and Wi-Fi radios</span>
+                      </div>
+                      <button id="netAirplane" type="button" class="agy-switch" role="switch" aria-checked="false" aria-label="Airplane Mode">
+                        <span class="agy-switch-thumb"></span>
+                      </button>
+                    </div>
+
+                    <button id="btnApplyNetwork" type="button" class="primary-btn full">Apply Network</button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Tab: Phone, SMS & Fingerprint -->
+              <div class="ext-pane hidden" data-pane="phone">
+                <div class="ext-cols">
+                  <div class="ext-col">
+                    <div class="field-group">
+                      <label class="field-label" for="phoneNum">Phone Number</label>
+                      <div class="agy-input-wrap">
+                        <svg class="input-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4.2 2.5h2.2l1 2.7-1.4 1.1a7.4 7.4 0 0 0 3.7 3.7l1.1-1.4 2.7 1v2.2a1 1 0 0 1-1.1 1A10.4 10.4 0 0 1 3.2 3.6a1 1 0 0 1 1-1.1z"/></svg>
+                        <input id="phoneNum" class="agy-bare-input mono" type="text" value="0901234567" placeholder="Phone number" />
+                      </div>
+                    </div>
+                    <div class="btn-row">
+                      <button id="btnPhoneCall" type="button" class="primary-btn">Call</button>
+                      <button id="btnPhoneAccept" type="button" class="secondary-btn">Accept</button>
+                      <button id="btnPhoneEnd" type="button" class="secondary-btn danger">End</button>
+                    </div>
+
+                    <div class="pane-divider"></div>
+
+                    <div class="field-group">
+                      <div class="section-head">
+                        <span class="field-label">Fingerprint Sensor</span>
+                        <span class="section-hint">Biometric touch</span>
+                      </div>
+                      <div class="btn-row">
+                        <button type="button" class="secondary-btn finger-btn" data-finger="1">Finger 1</button>
+                        <button type="button" class="secondary-btn finger-btn" data-finger="2">Finger 2</button>
+                        <button type="button" class="secondary-btn finger-btn" data-finger="3">Finger 3</button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="ext-col">
+                    <div class="pane-divider ext-col-divider"></div>
+                    <div class="field-group">
+                      <label class="field-label" for="smsBody">Simulated SMS Message</label>
+                      <textarea id="smsBody" class="textarea-input" rows="3" placeholder="OTP code: 482910"></textarea>
+                    </div>
+                    <button id="btnSendSms" type="button" class="secondary-btn full">Send SMS</button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Tab: Snapshots -->
+              <div class="ext-pane hidden" data-pane="snapshots">
+                <div class="inline-form">
+                  <input id="snapNameInput" class="text-input" type="text" placeholder="Snapshot name (e.g. logged_in)" />
+                  <button id="btnSaveSnap" type="button" class="primary-btn">Save</button>
+                </div>
+                <div id="snapList" class="snap-list"></div>
+              </div>
+
+              <!-- Tab: Developer -->
+              <div class="ext-pane hidden" data-pane="dev">
+                <div class="ext-cols">
+                  <div class="ext-col">
+                    <div id="devLayoutBoundsRow" class="agy-switch-row" data-switch="devLayoutBounds">
+                      <div class="switch-copy">
+                        <span class="switch-title">Show Layout Bounds</span>
+                        <span class="switch-desc">Draw margins, padding &amp; clip rectangles</span>
+                      </div>
+                      <button id="devLayoutBounds" type="button" class="agy-switch" role="switch" aria-checked="false" aria-label="Show Layout Bounds">
+                        <span class="agy-switch-thumb"></span>
+                      </button>
+                    </div>
+
+                    <div id="devDemoBarRow" class="agy-switch-row" data-switch="devDemoBar">
+                      <div class="switch-copy">
+                        <span class="switch-title">Demo Status Bar</span>
+                        <span class="switch-desc">Clean 12:00 clock, 100% battery &amp; full Wi-Fi</span>
+                      </div>
+                      <button id="devDemoBar" type="button" class="agy-switch" role="switch" aria-checked="false" aria-label="Demo Status Bar">
+                        <span class="agy-switch-thumb"></span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div class="ext-col">
+                    <div class="field-group">
+                      <label class="field-label">System Animation Scale</label>
+                      <div class="seg-track" id="animScaleGroup">
+                        <button type="button" class="seg-btn" data-scale="0">Off</button>
+                        <button type="button" class="seg-btn" data-scale="0.5">0.5×</button>
+                        <button type="button" class="seg-btn active" data-scale="1">1×</button>
+                        <button type="button" class="seg-btn" data-scale="2">2×</button>
+                      </div>
+                    </div>
+
+                    <div class="pane-divider"></div>
+
+                    <div class="field-group">
+                      <label class="field-label">AVD Power Controls</label>
+                      <div class="btn-row">
+                        <button id="btnDevColdBoot" type="button" class="secondary-btn">Cold Boot</button>
+                        <button id="btnDevWipeBoot" type="button" class="secondary-btn danger">Wipe Data</button>
+                        <button id="btnDevStop" type="button" class="secondary-btn danger">Stop</button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Docked Pane 2: Apps & Deep Links -->
+          <section id="appsDrawer" class="drawer dock-pane apps-drawer hidden" aria-label="Apps and Deep Links">
+            <div class="drawer-body apps-dock-layout">
+              <div class="apps-controls-col">
+                <div class="inline-form">
+                  <input id="urlInput" class="text-input" type="text" placeholder="https:// or myapp:// deep link…" />
+                  <button id="btnOpenUrl" type="button" class="primary-btn">Open</button>
+                </div>
+                <div class="inline-form">
+                  <input id="apkInput" class="text-input" type="text" placeholder="/path/to/app-debug.apk" />
+                  <button id="btnInstallApk" type="button" class="secondary-btn">Install</button>
+                </div>
+                <div class="inline-form">
+                  <div class="agy-input-wrap grow">
+                    <svg class="input-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="7.2" cy="7.2" r="4.4"/><path d="M10.5 10.5L13.5 13.5"/></svg>
+                    <input id="appsFilterInput" class="agy-bare-input" type="text" placeholder="Filter installed packages…" autocomplete="off" />
+                  </div>
+                  <button id="btnRefreshApps" type="button" class="secondary-btn">Reload</button>
+                </div>
+              </div>
+              <div id="appsList" class="apps-list"></div>
+            </div>
+          </section>
+
+          <!-- Docked Pane 3: Logcat Viewer (AGY Minimal — Compact 2-Row Filter + Single Accent Signal) -->
+          <section id="logcatDrawer" class="drawer dock-pane logcat-drawer hidden" aria-label="Logcat Viewer">
+            <div class="log-action-bar">
+              <div class="log-action-left">
+                <button id="btnLogAuto" type="button" class="mini-btn live-btn" data-tip="Toggle live auto-refresh (2.5s)">
+                  <span class="live-dot"></span>
+                  <span>Live</span>
+                </button>
+                <div id="logAppSelect" class="agy-select grow" data-value=""></div>
+                <button id="btnLogAppsRefresh" type="button" class="mini-icon-btn" data-tip="Refresh running &amp; installed apps" aria-label="Refresh apps">
+                  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13 8a5 5 0 1 1-1.4-3.5L13 6"/><path d="M13 3.2V6h-2.8"/></svg>
+                </button>
+              </div>
+              <div class="log-action-right">
+                <button id="btnLogWrap" type="button" class="mini-icon-btn neutral-toggle active" data-tip="Toggle line wrapping" aria-label="Toggle line wrap">
+                  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4h11M2.5 8h8a2 2 0 1 1 0 4H9"/><path d="M10.5 10.5L9 12l1.5 1.5M2.5 12h3.5"/></svg>
+                </button>
+                <button id="btnLogCopy" type="button" class="mini-icon-btn" data-tip="Copy visible log lines" aria-label="Copy logs">
+                  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="5.2" y="4.8" width="7.3" height="8.2" rx="1.4"/><path d="M3.5 10.6V3.8A1.3 1.3 0 0 1 4.8 2.5h5.4"/></svg>
+                </button>
+                <button id="btnLogAttach" type="button" class="mini-btn" data-tip="Attach filtered logs to chat">Attach</button>
+                <button id="btnLogClear" type="button" class="mini-btn" data-tip="Clear device logcat buffer">Clear</button>
+              </div>
+            </div>
+
+            <div id="logAppStatus" class="log-app-status hidden"></div>
+
+            <div class="log-toolbar">
+              <div id="logLevelSelect" class="agy-select compact" data-value="I+"></div>
+              <div class="agy-input-wrap grow">
+                <svg class="input-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="7.2" cy="7.2" r="4.4"/><path d="M10.5 10.5L13.5 13.5"/></svg>
+                <input id="logFilter" class="agy-bare-input" type="text" placeholder="Filter tag, PID, or message…" autocomplete="off" spellcheck="false" />
+                <button id="btnLogFilterClear" type="button" class="input-clear-btn hidden" aria-label="Clear filter">×</button>
+              </div>
+              <button id="btnLogRefresh" type="button" class="secondary-btn compact">Pull</button>
+            </div>
+
+            <div class="log-meta-bar">
+              <div id="logLevelPills" class="log-level-pills">
+                <button type="button" class="lvl-chip active" data-lvl="ALL">All</button>
+                <button type="button" class="lvl-chip lvl-E" data-lvl="E">E <span class="cnt">0</span></button>
+                <button type="button" class="lvl-chip lvl-W" data-lvl="W">W <span class="cnt">0</span></button>
+                <button type="button" class="lvl-chip lvl-I" data-lvl="I">I <span class="cnt">0</span></button>
+                <button type="button" class="lvl-chip lvl-D" data-lvl="D">D <span class="cnt">0</span></button>
+                <button type="button" class="lvl-chip lvl-V" data-lvl="V">V <span class="cnt">0</span></button>
+              </div>
+              <button id="btnLogNoise" type="button" class="noise-toggle active" data-tip="Hide noisy HAL/system logs (ranchu, gralloc, sensor, adbd)">
+                <span class="noise-dot"></span>
+                <span id="logNoiseLabel">Clean</span>
+              </button>
+            </div>
+
+            <div id="logOutput" class="log-list wrap" role="log" aria-live="polite">
+              <div class="log-empty">Click Pull to load recent logcat lines…</div>
+            </div>
+          </section>
+
+          <!-- Docked Pane 4: Network Inspector (AGY Minimal — Unified Source & Control Strip) -->
+          <section id="networkDrawer" class="drawer dock-pane network-drawer hidden" aria-label="Network Inspector">
+            <div class="net-control-bar">
+              <div class="net-control-left">
+                <div id="netSourceSeg" class="net-source-seg" role="tablist" aria-label="Capture source">
+                  <button type="button" class="net-src-btn active" data-src="proxy" role="tab" aria-selected="true" data-tip="MITM Proxy with Focus Domains — works for Native, Flutter, RN &amp; WebView">Proxy</button>
+                  <button type="button" class="net-src-btn" data-src="cdp" role="tab" aria-selected="false" data-tip="Direct App CDP via Metro / WebView — Zero Proxy, Zero Root CA">App CDP</button>
+                </div>
+                <span id="netPortBadge" class="drawer-sub-pill net-port-pill hidden"></span>
+              </div>
+              <div class="net-control-right">
+                <button id="btnNetToggle" type="button" class="mini-btn live-btn" data-tip="Start / Stop HTTP &amp; HTTPS capture">
+                  <span class="live-dot"></span>
+                  <span id="netToggleLabel">Start</span>
+                </button>
+                <button id="btnNetMitm" type="button" class="mini-btn neutral-toggle active" data-tip="Toggle HTTPS MITM decryption vs Tunnel-only">MITM</button>
+                <button id="btnNetCa" type="button" class="mini-btn neutral-toggle" data-tip="HTTPS Root CA certificate setup">CA</button>
+                <button id="btnNetAttach" type="button" class="mini-btn" data-tip="Attach selected request (or summary) to chat">Attach</button>
+                <button id="btnNetClear" type="button" class="mini-btn" data-tip="Clear captured requests">Clear</button>
+              </div>
+            </div>
+
+            <div id="netFocusBar" class="net-focus-bar">
+              <div class="net-focus-top">
+                <div id="netModeToggle" class="net-mode-seg" role="group" aria-label="Proxy capture scope">
+                  <button type="button" class="net-mode-btn" data-mode="focus" data-tip="Only capture listed app domains — all other apps bypass proxy silently">Focus</button>
+                  <button type="button" class="net-mode-btn active" data-mode="all" data-tip="Discover mode — capture requests (social/OEM apps silently bypassed) and click + Focus to lock on">All</button>
+                </div>
+                <div class="net-focus-input-wrap">
+                  <input id="netFocusInput" class="net-focus-input" type="text" placeholder="Add app domain (e.g. *.myapp.com)…" autocomplete="off" spellcheck="false" />
+                  <button id="btnNetFocusAdd" type="button" class="net-focus-add-btn" data-tip="Add domain to Focus allowlist" aria-label="Add focus domain">+</button>
+                </div>
+                <span id="netSourceHint" class="net-source-hint">All apps</span>
+              </div>
+              <div id="netFocusChips" class="net-focus-chips hidden"></div>
+            </div>
+
+            <div id="netCdpBar" class="net-cdp-bar hidden">
+              <div id="netCdpTargetSelect" class="agy-select grow" data-value=""></div>
+              <span id="netCdpHint" class="net-source-hint">Zero Proxy · Zero CA</span>
+              <button id="btnNetCdpRefresh" type="button" class="mini-icon-btn" data-tip="Scan Metro (:8081/:8082/:19000) &amp; Android WebView DevTools targets" aria-label="Scan targets">
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13 8a5 5 0 1 1-1.4-3.5L13 6"/><path d="M13 3.2V6h-2.8"/></svg>
+              </button>
+            </div>
+
+            <div id="netCaBanner" class="net-ca-banner hidden">
+              <div class="net-ca-head">
+                <span class="net-ca-title">Android HTTPS Decryption Setup</span>
+                <span id="netCaStatusPill" class="drawer-sub-pill">Local CA</span>
+              </div>
+              <p id="netCaDesc" class="net-ca-desc">
+                Traffic is routed via <code>adb reverse</code> and auto-restored on Stop. To decrypt HTTPS on Android 11+, push the CA then install it inside Settings (<code>Encryption &amp; credentials → Install a certificate → CA certificate → Download/Antigravity-Proxy-CA.crt</code>) and trust user CAs in debug <code>network_security_config.xml</code>.
+              </p>
+              <div class="net-ca-actions">
+                <button id="btnNetInstallCa" type="button" class="primary-btn compact">Push CA &amp; Open Settings</button>
+                <button id="btnNetCopyXml" type="button" class="secondary-btn compact">Copy debug XML</button>
+              </div>
+            </div>
+
+            <div class="log-toolbar">
+              <div id="netMethodSelect" class="agy-select compact" data-value=""></div>
+              <div class="agy-input-wrap grow">
+                <svg class="input-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="7.2" cy="7.2" r="4.4"/><path d="M10.5 10.5L13.5 13.5"/></svg>
+                <input id="netFilter" class="agy-bare-input" type="text" placeholder="Filter URL, host, status, error…" autocomplete="off" spellcheck="false" />
+                <button id="btnNetFilterClear" type="button" class="input-clear-btn hidden" aria-label="Clear filter">×</button>
+              </div>
+            </div>
+
+            <div class="log-meta-bar">
+              <div id="netStatusPills" class="log-level-pills">
+                <button type="button" class="lvl-chip active" data-status="ALL">All</button>
+                <button type="button" class="lvl-chip lvl-I" data-status="2xx">2xx</button>
+                <button type="button" class="lvl-chip lvl-W" data-status="4xx">4xx</button>
+                <button type="button" class="lvl-chip lvl-E" data-status="5xx">5xx</button>
+                <button type="button" class="lvl-chip lvl-E" data-status="ERR">Err</button>
+              </div>
+              <button id="btnNetNoise" type="button" class="noise-toggle active" data-tip="Hide Google / OEM telemetry domains">
+                <span class="noise-dot"></span>
+                <span id="netNoiseLabel">Clean</span>
+              </button>
+            </div>
+
+            <div id="netSplit" class="net-split">
+              <div id="netList" class="net-list" role="list">
+                <div class="log-empty">Click <strong>Start</strong> to route Android HTTP/HTTPS traffic through the local inspector.</div>
+              </div>
+
+              <div id="netDetail" class="net-detail hidden">
+                <div class="net-detail-head">
+                  <div class="net-detail-title">
+                    <span id="netDetailMethod" class="net-method">GET</span>
+                    <span id="netDetailStatus" class="net-status">200</span>
+                    <span id="netDetailUrl" class="net-detail-url"></span>
+                  </div>
+                  <div class="net-detail-actions">
+                    <button id="btnNetDetailFocus" type="button" class="mini-btn hidden" data-tip="Add this host's domain to Focus allowlist (app-only proxy)">+ Focus</button>
+                    <button id="btnNetDetailCurl" type="button" class="mini-btn" data-tip="Copy as cURL command">cURL</button>
+                    <button id="btnNetDetailBypass" type="button" class="mini-btn hidden" data-tip="Bypass HTTPS MITM for this SSL-pinned host">Bypass</button>
+                    <button id="btnNetDetailAttach" type="button" class="mini-btn" data-tip="Attach this request/response to chat">Attach</button>
+                    <button id="btnNetDetailClose" type="button" class="drawer-close" aria-label="Close detail">
+                      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg>
+                    </button>
+                  </div>
+                </div>
+                <div class="net-detail-tabs" role="tablist">
+                  <button type="button" class="net-tab active" data-ntab="response" role="tab">Response</button>
+                  <button type="button" class="net-tab" data-ntab="request" role="tab">Request</button>
+                  <button type="button" class="net-tab" data-ntab="headers" role="tab">Headers</button>
+                  <span id="netDetailMeta" class="net-detail-meta"></span>
+                </div>
+                <div id="netDetailBody" class="net-detail-body"></div>
+              </div>
+            </div>
+          </section>
+        </div>
+      </section>
+      </div>
 
       <!-- Resizer Handle -->
       <div id="railResizer" class="rail-resizer" role="separator" aria-orientation="vertical" title="Drag to resize toolbar (double-click to toggle)">
@@ -254,488 +774,6 @@
         </div>
       </aside>
     </div>
-
-    <!-- Floating Drawer 1: Android Studio Extended Controls (AGY Minimal) -->
-    <section id="extendedDrawer" class="drawer ext-drawer hidden" aria-label="Extended Controls">
-      <div class="drawer-head">
-        <div class="drawer-title-group">
-          <div class="drawer-title">Extended Controls</div>
-          <span class="drawer-sub-pill">AVD</span>
-        </div>
-        <button id="btnCloseExtended" type="button" class="drawer-close" aria-label="Close">
-          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg>
-        </button>
-      </div>
-      <div class="ext-tabs-wrap">
-        <div class="ext-tabs" role="tablist">
-          <button type="button" class="ext-tab active" data-tab="location" role="tab" aria-selected="true">GPS</button>
-          <button type="button" class="ext-tab" data-tab="battery" role="tab" aria-selected="false">Battery</button>
-          <button type="button" class="ext-tab" data-tab="cellular" role="tab" aria-selected="false">Network</button>
-          <button type="button" class="ext-tab" data-tab="phone" role="tab" aria-selected="false">Phone</button>
-          <button type="button" class="ext-tab" data-tab="snapshots" role="tab" aria-selected="false">Snapshots</button>
-          <button type="button" class="ext-tab" data-tab="dev" role="tab" aria-selected="false">Dev</button>
-        </div>
-      </div>
-      <div class="drawer-body">
-        <!-- Tab: Location / GPS -->
-        <div class="ext-pane" data-pane="location">
-          <!-- Active GPS Status Card -->
-          <div id="gpsActiveCard" class="gps-active-card">
-            <div class="gps-active-ico" aria-hidden="true">
-              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M8 14s4.5-4.1 4.5-7.6a4.5 4.5 0 1 0-9 0C3.5 9.9 8 14 8 14z"/>
-                <circle cx="8" cy="6.4" r="1.5"/>
-              </svg>
-            </div>
-            <div class="gps-active-meta">
-              <div id="gpsActiveName" class="gps-active-name">Hà Nội</div>
-              <div id="gpsActiveCoords" class="gps-active-coords">21.0285, 105.8542 · 15m</div>
-            </div>
-            <span id="gpsActiveBadge" class="gps-status-badge">Ready</span>
-          </div>
-
-          <!-- Quick Presets (Built-in Cards) -->
-          <div class="field-group">
-            <div class="section-head">
-              <span class="field-label">Quick Presets</span>
-              <span class="section-hint">Click to apply</span>
-            </div>
-            <div id="gpsPresetGrid" class="gps-preset-grid"></div>
-          </div>
-
-          <!-- Custom Saved GPS Locations -->
-          <div class="field-group">
-            <div class="section-head">
-              <span class="field-label">Custom Locations</span>
-              <button id="btnToggleCustomGps" type="button" class="ghost-action-btn">
-                <svg viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M7 2.8v8.4M2.8 7h8.4"/></svg>
-                <span>Save Current</span>
-              </button>
-            </div>
-
-            <div id="customGpsForm" class="custom-gps-form hidden">
-              <input id="customGpsName" class="text-input" type="text" placeholder="Preset name (e.g. Office, Home…)" autocomplete="off" />
-              <div class="btn-row">
-                <button id="btnSaveCustomGps" type="button" class="primary-btn">Save Preset</button>
-                <button id="btnCancelCustomGps" type="button" class="secondary-btn">Cancel</button>
-              </div>
-            </div>
-
-            <div id="customGpsList" class="gps-preset-grid"></div>
-          </div>
-
-          <div class="pane-divider"></div>
-
-          <!-- Custom Coordinates Inputs -->
-          <div class="field-group">
-            <div class="section-head">
-              <span class="field-label">Custom Coordinates</span>
-              <span class="section-hint">Paste "lat, lng"</span>
-            </div>
-            <div class="field-row">
-              <div class="agy-input-wrap">
-                <span class="input-prefix">Lat</span>
-                <input id="gpsLat" class="agy-bare-input mono" type="text" inputmode="decimal" value="21.0285" placeholder="21.0285" autocomplete="off" />
-              </div>
-              <div class="agy-input-wrap">
-                <span class="input-prefix">Lng</span>
-                <input id="gpsLng" class="agy-bare-input mono" type="text" inputmode="decimal" value="105.8542" placeholder="105.8542" autocomplete="off" />
-              </div>
-            </div>
-            <div class="agy-input-wrap">
-              <span class="input-prefix">Alt</span>
-              <input id="gpsAlt" class="agy-bare-input mono" type="text" inputmode="decimal" value="15" placeholder="15" autocomplete="off" />
-              <span class="input-suffix">m</span>
-            </div>
-          </div>
-
-          <div class="btn-row gps-cta-row">
-            <button id="btnApplyGps" type="button" class="primary-btn grow">Set Location</button>
-            <button id="btnQuickSaveGps" type="button" class="secondary-btn icon-label-btn" data-tip="Save coordinates as custom preset">
-              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 3.5a1 1 0 0 1 1-1h5.6L12.5 5v7.5a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-9z"/><path d="M5.5 13.5V9h5v4.5M5.5 2.5V5h4"/></svg>
-              <span>Save</span>
-            </button>
-          </div>
-        </div>
-
-        <!-- Tab: Battery -->
-        <div class="ext-pane hidden" data-pane="battery">
-          <div class="control-card">
-            <div class="field-label-row">
-              <label class="field-label" for="batLevel">Charge Level</label>
-              <span id="batLevelVal" class="val-pill">100%</span>
-            </div>
-            <input id="batLevel" type="range" min="0" max="100" value="100" class="agy-slider" style="--pct:100%" />
-            <div id="batQuickPills" class="quick-pill-row">
-              <button type="button" class="quick-pill" data-bat="10">10%</button>
-              <button type="button" class="quick-pill" data-bat="25">25%</button>
-              <button type="button" class="quick-pill" data-bat="50">50%</button>
-              <button type="button" class="quick-pill" data-bat="80">80%</button>
-              <button type="button" class="quick-pill active" data-bat="100">100%</button>
-            </div>
-          </div>
-
-          <div class="field-group">
-            <label class="field-label">Battery Status</label>
-            <div id="batStatusSelect" class="agy-select" data-value="charging"></div>
-          </div>
-
-          <div id="batAcRow" class="agy-switch-row" data-switch="batAc">
-            <div class="switch-copy">
-              <span class="switch-title">AC Charger Connected</span>
-              <span class="switch-desc">Simulate plugged-in USB / AC power</span>
-            </div>
-            <button id="batAc" type="button" class="agy-switch" role="switch" aria-checked="true" aria-label="AC Charger Connected">
-              <span class="agy-switch-thumb"></span>
-            </button>
-          </div>
-
-          <button id="btnApplyBattery" type="button" class="primary-btn full">Apply Battery State</button>
-        </div>
-
-        <!-- Tab: Cellular / Network -->
-        <div class="ext-pane hidden" data-pane="cellular">
-          <div class="field-group">
-            <label class="field-label">Network Speed</label>
-            <div id="netSpeedSelect" class="agy-select" data-value="full"></div>
-          </div>
-          <div class="field-row">
-            <div class="field-group">
-              <label class="field-label">Signal Strength</label>
-              <div id="netSignalSelect" class="agy-select" data-value="4"></div>
-            </div>
-            <div class="field-group">
-              <label class="field-label">Data State</label>
-              <div id="netDataSelect" class="agy-select" data-value="home"></div>
-            </div>
-          </div>
-
-          <div id="netAirplaneRow" class="agy-switch-row" data-switch="netAirplane">
-            <div class="switch-copy">
-              <span class="switch-title">Airplane Mode</span>
-              <span class="switch-desc">Disable cellular and Wi-Fi radios</span>
-            </div>
-            <button id="netAirplane" type="button" class="agy-switch" role="switch" aria-checked="false" aria-label="Airplane Mode">
-              <span class="agy-switch-thumb"></span>
-            </button>
-          </div>
-
-          <button id="btnApplyNetwork" type="button" class="primary-btn full">Apply Network</button>
-        </div>
-
-        <!-- Tab: Phone, SMS & Fingerprint -->
-        <div class="ext-pane hidden" data-pane="phone">
-          <div class="field-group">
-            <label class="field-label" for="phoneNum">Phone Number</label>
-            <div class="agy-input-wrap">
-              <svg class="input-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4.2 2.5h2.2l1 2.7-1.4 1.1a7.4 7.4 0 0 0 3.7 3.7l1.1-1.4 2.7 1v2.2a1 1 0 0 1-1.1 1A10.4 10.4 0 0 1 3.2 3.6a1 1 0 0 1 1-1.1z"/></svg>
-              <input id="phoneNum" class="agy-bare-input mono" type="text" value="0901234567" placeholder="Phone number" />
-            </div>
-          </div>
-          <div class="btn-row">
-            <button id="btnPhoneCall" type="button" class="primary-btn">Call</button>
-            <button id="btnPhoneAccept" type="button" class="secondary-btn">Accept</button>
-            <button id="btnPhoneEnd" type="button" class="secondary-btn danger">End</button>
-          </div>
-
-          <div class="pane-divider"></div>
-
-          <div class="field-group">
-            <label class="field-label" for="smsBody">Simulated SMS Message</label>
-            <textarea id="smsBody" class="textarea-input" rows="2" placeholder="OTP code: 482910"></textarea>
-          </div>
-          <button id="btnSendSms" type="button" class="secondary-btn full">Send SMS</button>
-
-          <div class="pane-divider"></div>
-
-          <div class="field-group">
-            <div class="section-head">
-              <span class="field-label">Fingerprint Sensor</span>
-              <span class="section-hint">Biometric touch</span>
-            </div>
-            <div class="btn-row">
-              <button type="button" class="secondary-btn finger-btn" data-finger="1">Finger 1</button>
-              <button type="button" class="secondary-btn finger-btn" data-finger="2">Finger 2</button>
-              <button type="button" class="secondary-btn finger-btn" data-finger="3">Finger 3</button>
-            </div>
-          </div>
-        </div>
-
-        <!-- Tab: Snapshots -->
-        <div class="ext-pane hidden" data-pane="snapshots">
-          <div class="inline-form">
-            <input id="snapNameInput" class="text-input" type="text" placeholder="Snapshot name (e.g. logged_in)" />
-            <button id="btnSaveSnap" type="button" class="primary-btn">Save</button>
-          </div>
-          <div id="snapList" class="snap-list"></div>
-        </div>
-
-        <!-- Tab: Developer -->
-        <div class="ext-pane hidden" data-pane="dev">
-          <div id="devLayoutBoundsRow" class="agy-switch-row" data-switch="devLayoutBounds">
-            <div class="switch-copy">
-              <span class="switch-title">Show Layout Bounds</span>
-              <span class="switch-desc">Draw margins, padding &amp; clip rectangles</span>
-            </div>
-            <button id="devLayoutBounds" type="button" class="agy-switch" role="switch" aria-checked="false" aria-label="Show Layout Bounds">
-              <span class="agy-switch-thumb"></span>
-            </button>
-          </div>
-
-          <div id="devDemoBarRow" class="agy-switch-row" data-switch="devDemoBar">
-            <div class="switch-copy">
-              <span class="switch-title">Demo Status Bar</span>
-              <span class="switch-desc">Clean 12:00 clock, 100% battery &amp; full Wi-Fi</span>
-            </div>
-            <button id="devDemoBar" type="button" class="agy-switch" role="switch" aria-checked="false" aria-label="Demo Status Bar">
-              <span class="agy-switch-thumb"></span>
-            </button>
-          </div>
-
-          <div class="field-group">
-            <label class="field-label">System Animation Scale</label>
-            <div class="seg-track" id="animScaleGroup">
-              <button type="button" class="seg-btn" data-scale="0">Off</button>
-              <button type="button" class="seg-btn" data-scale="0.5">0.5×</button>
-              <button type="button" class="seg-btn active" data-scale="1">1×</button>
-              <button type="button" class="seg-btn" data-scale="2">2×</button>
-            </div>
-          </div>
-
-          <div class="pane-divider"></div>
-
-          <div class="field-group">
-            <label class="field-label">AVD Power Controls</label>
-            <div class="btn-row">
-              <button id="btnDevColdBoot" type="button" class="secondary-btn">Cold Boot</button>
-              <button id="btnDevWipeBoot" type="button" class="secondary-btn danger">Wipe Data</button>
-              <button id="btnDevStop" type="button" class="secondary-btn danger">Stop</button>
-            </div>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- Floating Drawer 2: Apps & Deep Links -->
-    <section id="appsDrawer" class="drawer hidden" aria-label="Apps and Deep Links">
-      <div class="drawer-head">
-        <div class="drawer-title">Apps &amp; Deep Links</div>
-        <button id="btnCloseApps" type="button" class="drawer-close" aria-label="Close">
-          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg>
-        </button>
-      </div>
-      <div class="drawer-body">
-        <div class="inline-form">
-          <input id="urlInput" class="text-input" type="text" placeholder="https:// or myapp:// deep link…" />
-          <button id="btnOpenUrl" type="button" class="primary-btn">Open</button>
-        </div>
-        <div class="inline-form">
-          <input id="apkInput" class="text-input" type="text" placeholder="/path/to/app-debug.apk" />
-          <button id="btnInstallApk" type="button" class="secondary-btn">Install</button>
-        </div>
-        <div class="inline-form">
-          <div class="agy-input-wrap grow">
-            <svg class="input-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="7.2" cy="7.2" r="4.4"/><path d="M10.5 10.5L13.5 13.5"/></svg>
-            <input id="appsFilterInput" class="agy-bare-input" type="text" placeholder="Filter installed packages…" autocomplete="off" />
-          </div>
-          <button id="btnRefreshApps" type="button" class="secondary-btn">Reload</button>
-        </div>
-        <div id="appsList" class="apps-list"></div>
-      </div>
-    </section>
-
-    <!-- Floating Drawer 3: Logcat Viewer (AGY Minimal) -->
-    <section id="logcatDrawer" class="drawer logcat-drawer hidden" aria-label="Logcat Viewer">
-      <div class="drawer-head">
-        <div class="drawer-title-group">
-          <div class="drawer-title">Logcat</div>
-          <span id="logCountBadge" class="drawer-sub-pill">0</span>
-        </div>
-        <div class="drawer-head-actions">
-          <button id="btnLogAuto" type="button" class="mini-btn live-btn" data-tip="Toggle live auto-refresh (2.5s)">
-            <span class="live-dot"></span>
-            <span>Live</span>
-          </button>
-          <button id="btnLogWrap" type="button" class="mini-icon-btn active" data-tip="Toggle line wrapping" aria-label="Toggle line wrap">
-            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4h11M2.5 8h8a2 2 0 1 1 0 4H9"/><path d="M10.5 10.5L9 12l1.5 1.5M2.5 12h3.5"/></svg>
-          </button>
-          <button id="btnLogExpand" type="button" class="mini-icon-btn" data-tip="Expand / Compact drawer width" aria-label="Expand width">
-            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5H3.5V6M10 3.5h2.5V6M6 12.5H3.5V10M10 12.5h2.5V10"/></svg>
-          </button>
-          <button id="btnLogCopy" type="button" class="mini-icon-btn" data-tip="Copy visible log lines" aria-label="Copy logs">
-            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="5.2" y="4.8" width="7.3" height="8.2" rx="1.4"/><path d="M3.5 10.6V3.8A1.3 1.3 0 0 1 4.8 2.5h5.4"/></svg>
-          </button>
-          <button id="btnLogAttach" type="button" class="mini-btn" data-tip="Attach filtered logs to chat">Attach</button>
-          <button id="btnLogClear" type="button" class="mini-btn" data-tip="Clear device logcat buffer">Clear</button>
-          <button id="btnCloseLogcat" type="button" class="drawer-close" aria-label="Close">
-            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg>
-          </button>
-        </div>
-      </div>
-
-      <div class="log-app-bar">
-        <div id="logAppSelect" class="agy-select grow" data-value=""></div>
-        <button id="btnLogAppsRefresh" type="button" class="mini-icon-btn" data-tip="Refresh running &amp; installed apps" aria-label="Refresh apps">
-          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13 8a5 5 0 1 1-1.4-3.5L13 6"/><path d="M13 3.2V6h-2.8"/></svg>
-        </button>
-      </div>
-
-      <div id="logAppStatus" class="log-app-status hidden"></div>
-
-      <div class="log-toolbar">
-        <div id="logLevelSelect" class="agy-select compact" data-value="I+"></div>
-        <div class="agy-input-wrap grow">
-          <svg class="input-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="7.2" cy="7.2" r="4.4"/><path d="M10.5 10.5L13.5 13.5"/></svg>
-          <input id="logFilter" class="agy-bare-input" type="text" placeholder="Filter tag, PID, or message…" autocomplete="off" spellcheck="false" />
-          <button id="btnLogFilterClear" type="button" class="input-clear-btn hidden" aria-label="Clear filter">×</button>
-        </div>
-        <button id="btnLogRefresh" type="button" class="primary-btn compact">Pull</button>
-      </div>
-
-      <div class="log-meta-bar">
-        <div id="logLevelPills" class="log-level-pills">
-          <button type="button" class="lvl-chip active" data-lvl="ALL">All</button>
-          <button type="button" class="lvl-chip lvl-E" data-lvl="E">E <span class="cnt">0</span></button>
-          <button type="button" class="lvl-chip lvl-W" data-lvl="W">W <span class="cnt">0</span></button>
-          <button type="button" class="lvl-chip lvl-I" data-lvl="I">I <span class="cnt">0</span></button>
-          <button type="button" class="lvl-chip lvl-D" data-lvl="D">D <span class="cnt">0</span></button>
-          <button type="button" class="lvl-chip lvl-V" data-lvl="V">V <span class="cnt">0</span></button>
-        </div>
-        <button id="btnLogNoise" type="button" class="noise-toggle active" data-tip="Hide noisy HAL/system logs (ranchu, gralloc, sensor, adbd)">
-          <span class="noise-dot"></span>
-          <span id="logNoiseLabel">Clean</span>
-        </button>
-      </div>
-
-      <div id="logOutput" class="log-list wrap" role="log" aria-live="polite">
-        <div class="log-empty">Click Pull to load recent logcat lines…</div>
-      </div>
-    </section>
-
-    <!-- Floating Drawer 4: Network Inspector (AGY Minimal) -->
-    <section id="networkDrawer" class="drawer network-drawer hidden" aria-label="Network Inspector">
-      <div class="drawer-head">
-        <div class="drawer-title-group">
-          <div class="drawer-title">Network</div>
-          <span id="netCountBadge" class="drawer-sub-pill">0</span>
-          <span id="netPortBadge" class="drawer-sub-pill net-port-pill hidden"></span>
-        </div>
-        <div class="drawer-head-actions">
-          <button id="btnNetToggle" type="button" class="mini-btn live-btn" data-tip="Start / Stop HTTP &amp; HTTPS proxy capture">
-            <span class="live-dot"></span>
-            <span id="netToggleLabel">Start</span>
-          </button>
-          <button id="btnNetMitm" type="button" class="mini-btn active" data-tip="Toggle HTTPS MITM decryption vs Tunnel-only">MITM</button>
-          <button id="btnNetCa" type="button" class="mini-btn" data-tip="HTTPS Root CA certificate setup">CA</button>
-          <button id="btnNetExpand" type="button" class="mini-icon-btn" data-tip="Expand / Compact split view" aria-label="Expand width">
-            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5H3.5V6M10 3.5h2.5V6M6 12.5H3.5V10M10 12.5h2.5V10"/></svg>
-          </button>
-          <button id="btnNetAttach" type="button" class="mini-btn" data-tip="Attach selected request (or summary) to chat">Attach</button>
-          <button id="btnNetClear" type="button" class="mini-btn" data-tip="Clear captured requests">Clear</button>
-          <button id="btnCloseNetwork" type="button" class="drawer-close" aria-label="Close">
-            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg>
-          </button>
-        </div>
-      </div>
-
-      <div class="net-source-bar">
-        <div id="netSourceSeg" class="net-source-seg" role="tablist" aria-label="Capture source">
-          <button type="button" class="net-src-btn active" data-src="proxy" role="tab" aria-selected="true" data-tip="MITM Proxy with Focus Domains — works for Native, Flutter, RN &amp; WebView">Proxy</button>
-          <button type="button" class="net-src-btn" data-src="cdp" role="tab" aria-selected="false" data-tip="Direct App CDP via Metro / WebView — Zero Proxy, Zero Root CA">App CDP</button>
-        </div>
-        <span id="netSourceHint" class="net-source-hint">All apps</span>
-      </div>
-
-      <div id="netFocusBar" class="net-focus-bar">
-        <div class="net-focus-top">
-          <div id="netModeToggle" class="net-mode-seg" role="group" aria-label="Proxy capture scope">
-            <button type="button" class="net-mode-btn" data-mode="focus" data-tip="Only capture listed app domains — all other apps bypass proxy silently">Focus</button>
-            <button type="button" class="net-mode-btn active" data-mode="all" data-tip="Discover mode — capture requests (social/OEM apps silently bypassed) and click + Focus to lock on">All</button>
-          </div>
-          <div class="net-focus-input-wrap">
-            <input id="netFocusInput" class="net-focus-input" type="text" placeholder="Add app domain (e.g. *.myapp.com)…" autocomplete="off" spellcheck="false" />
-            <button id="btnNetFocusAdd" type="button" class="net-focus-add-btn" data-tip="Add domain to Focus allowlist" aria-label="Add focus domain">+</button>
-          </div>
-        </div>
-        <div id="netFocusChips" class="net-focus-chips hidden"></div>
-      </div>
-
-      <div id="netCdpBar" class="net-cdp-bar hidden">
-        <div id="netCdpTargetSelect" class="agy-select grow" data-value=""></div>
-        <button id="btnNetCdpRefresh" type="button" class="mini-icon-btn" data-tip="Scan Metro (:8081/:8082/:19000) &amp; Android WebView DevTools targets" aria-label="Scan targets">
-          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13 8a5 5 0 1 1-1.4-3.5L13 6"/><path d="M13 3.2V6h-2.8"/></svg>
-        </button>
-      </div>
-
-      <div id="netCaBanner" class="net-ca-banner hidden">
-        <div class="net-ca-head">
-          <span class="net-ca-title">Android HTTPS Decryption Setup</span>
-          <span id="netCaStatusPill" class="drawer-sub-pill">Local CA</span>
-        </div>
-        <p id="netCaDesc" class="net-ca-desc">
-          Traffic is routed via <code>adb reverse</code> and auto-restored on Stop. To decrypt HTTPS on Android 11+, push the CA then install it inside Settings (<code>Encryption &amp; credentials → Install a certificate → CA certificate → Download/Antigravity-Proxy-CA.crt</code>) and trust user CAs in debug <code>network_security_config.xml</code>.
-        </p>
-        <div class="net-ca-actions">
-          <button id="btnNetInstallCa" type="button" class="primary-btn compact">Push CA &amp; Open Settings</button>
-          <button id="btnNetCopyXml" type="button" class="secondary-btn compact">Copy debug XML</button>
-        </div>
-      </div>
-
-      <div class="log-toolbar">
-        <div id="netMethodSelect" class="agy-select compact" data-value=""></div>
-        <div class="agy-input-wrap grow">
-          <svg class="input-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="7.2" cy="7.2" r="4.4"/><path d="M10.5 10.5L13.5 13.5"/></svg>
-          <input id="netFilter" class="agy-bare-input" type="text" placeholder="Filter URL, host, status, error…" autocomplete="off" spellcheck="false" />
-          <button id="btnNetFilterClear" type="button" class="input-clear-btn hidden" aria-label="Clear filter">×</button>
-        </div>
-      </div>
-
-      <div class="log-meta-bar">
-        <div id="netStatusPills" class="log-level-pills">
-          <button type="button" class="lvl-chip active" data-status="ALL">All</button>
-          <button type="button" class="lvl-chip lvl-I" data-status="2xx">2xx</button>
-          <button type="button" class="lvl-chip lvl-W" data-status="4xx">4xx</button>
-          <button type="button" class="lvl-chip lvl-E" data-status="5xx">5xx</button>
-          <button type="button" class="lvl-chip lvl-E" data-status="ERR">Err</button>
-        </div>
-        <button id="btnNetNoise" type="button" class="noise-toggle active" data-tip="Hide Google / OEM telemetry domains">
-          <span class="noise-dot"></span>
-          <span id="netNoiseLabel">Clean</span>
-        </button>
-      </div>
-
-      <div id="netSplit" class="net-split">
-        <div id="netList" class="net-list" role="list">
-          <div class="log-empty">Click <strong>Start</strong> to route Android HTTP/HTTPS traffic through the local inspector.</div>
-        </div>
-
-        <div id="netDetail" class="net-detail hidden">
-          <div class="net-detail-head">
-            <div class="net-detail-title">
-              <span id="netDetailMethod" class="net-method">GET</span>
-              <span id="netDetailStatus" class="net-status">200</span>
-              <span id="netDetailUrl" class="net-detail-url"></span>
-            </div>
-            <div class="net-detail-actions">
-              <button id="btnNetDetailFocus" type="button" class="mini-btn hidden" data-tip="Add this host's domain to Focus allowlist (app-only proxy)">+ Focus</button>
-              <button id="btnNetDetailCurl" type="button" class="mini-btn" data-tip="Copy as cURL command">cURL</button>
-              <button id="btnNetDetailBypass" type="button" class="mini-btn hidden" data-tip="Bypass HTTPS MITM for this SSL-pinned host">Bypass</button>
-              <button id="btnNetDetailAttach" type="button" class="mini-btn" data-tip="Attach this request/response to chat">Attach</button>
-              <button id="btnNetDetailClose" type="button" class="drawer-close" aria-label="Close detail">
-                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg>
-              </button>
-            </div>
-          </div>
-          <div class="net-detail-tabs" role="tablist">
-            <button type="button" class="net-tab active" data-ntab="response" role="tab">Response</button>
-            <button type="button" class="net-tab" data-ntab="request" role="tab">Request</button>
-            <button type="button" class="net-tab" data-ntab="headers" role="tab">Headers</button>
-            <span id="netDetailMeta" class="net-detail-meta"></span>
-          </div>
-          <div id="netDetailBody" class="net-detail-body"></div>
-        </div>
-      </div>
-    </section>
 
     <!-- Bottom Composer Bar -->
     <footer class="composer-bar">

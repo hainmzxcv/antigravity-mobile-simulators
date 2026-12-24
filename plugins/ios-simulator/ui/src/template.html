@@ -78,9 +78,10 @@
       </div>
     </header>
 
-    <!-- Main Stage + Resizable Material 3 Action Rail -->
+    <!-- Main Stage + Docked DevTools Split Panel + Resizable Material 3 Action Rail -->
     <main class="workspace">
-      <section class="stage-wrap">
+      <div id="stageSplit" class="stage-split">
+        <section class="stage-wrap">
         <div id="stageCanvasArea" class="stage-canvas-area">
           <!-- Minimal Empty / Shutdown State Card -->
           <div id="emptyState" class="empty-state hidden">
@@ -157,6 +158,258 @@
           </div>
         </div>
       </section>
+
+      <!-- Docked DevTools Splitter -->
+      <div id="dockResizer" class="dock-resizer hidden" role="separator" aria-orientation="vertical" data-tip="Drag to resize panel · Double-click to reset">
+        <span class="dock-resizer-pill"></span>
+      </div>
+
+      <!-- Unified Docked DevTools Panel (Side Split ↔ Bottom Split) -->
+      <section id="dockPanel" class="dock-panel hidden" aria-label="Developer Tools">
+        <header class="dock-bar">
+          <div id="dockTabs" class="dock-tabs" role="tablist" aria-label="Tool Panels">
+            <button type="button" class="dock-tab" data-dock-tab="logs" role="tab" aria-selected="false">
+              <span>Logs</span>
+              <span id="logCountBadge" class="dock-tab-cnt">0</span>
+            </button>
+            <button type="button" class="dock-tab" data-dock-tab="network" role="tab" aria-selected="false">
+              <span id="dockNetDot" class="dock-tab-dot hidden"></span>
+              <span>Network</span>
+              <span id="netCountBadge" class="dock-tab-cnt">0</span>
+            </button>
+            <button type="button" class="dock-tab" data-dock-tab="apps" role="tab" aria-selected="false">
+              <span>Apps</span>
+            </button>
+          </div>
+          <div class="dock-bar-actions">
+            <button id="btnDockPosition" type="button" class="log-mini-icon" data-tip="Dock panel to bottom" aria-label="Switch dock layout">
+              <svg id="dockIconBottom" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="2.2" y="2.5" width="11.6" height="11" rx="1.8"/>
+                <path d="M2.2 9.4h11.6"/>
+              </svg>
+              <svg id="dockIconSide" class="hidden" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="2.2" y="2.5" width="11.6" height="11" rx="1.8"/>
+                <path d="M9.4 2.5v11"/>
+              </svg>
+            </button>
+            <button id="btnDockClose" type="button" class="log-mini-icon" data-tip="Close panel (Esc)" aria-label="Close Developer Tools">
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+                <path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/>
+              </svg>
+            </button>
+          </div>
+        </header>
+
+        <div id="dockBody" class="dock-body">
+          <!-- Docked Pane 1: Apps & Deep Links -->
+          <section id="appsDrawer" class="drawer dock-pane apps-drawer hidden" aria-label="Apps and Deep Links">
+            <div class="apps-dock-layout">
+              <div class="apps-dock-forms">
+                <div class="drawer-section">
+                  <label class="drawer-label" for="deepLinkInput">Open URL / Deep Link</label>
+                  <div class="pill-field">
+                    <svg class="field-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M6.8 9.2a3 3 0 0 0 4.2 0l1.8-1.8a3 3 0 0 0-4.2-4.2L7.5 4.3"/>
+                      <path d="M9.2 6.8a3 3 0 0 0-4.2 0L3.2 8.6a3 3 0 0 0 4.2 4.2l1.1-1.1"/>
+                    </svg>
+                    <input id="deepLinkInput" type="text" class="pill-text-input" placeholder="https:// or myapp://path" autocomplete="off" />
+                    <button id="openUrlBtn" class="field-pill-btn">Open</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="apps-dock-list-col">
+                <div class="drawer-section grow">
+                  <div class="drawer-label-row">
+                    <span class="drawer-label">Installed Apps</span>
+                    <button id="reloadAppsBtn" class="ghost-link-btn">Reload</button>
+                  </div>
+                  <div class="pill-field search-field">
+                    <svg class="field-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <circle cx="7.2" cy="7.2" r="4.4"/>
+                      <path d="M10.5 10.5L13.5 13.5"/>
+                    </svg>
+                    <input id="appsFilterInput" type="search" class="pill-text-input" placeholder="Filter apps…" autocomplete="off" />
+                  </div>
+                  <div id="appsList" class="apps-list"></div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Docked Pane 2: iOS Simulator Logs -->
+          <section id="logsDrawer" class="drawer dock-pane logs-drawer hidden" aria-label="iOS Simulator Logs">
+            <div class="log-action-bar">
+              <div class="log-action-left">
+                <button id="btnLogAuto" type="button" class="log-mini-btn live-btn" data-tip="Toggle live auto-refresh (2.5s)">
+                  <span class="live-dot"></span>
+                  <span>Live</span>
+                </button>
+                <div id="logAppSelect" class="agy-select grow" data-value=""></div>
+                <button id="btnLogAppsRefresh" type="button" class="log-mini-icon" data-tip="Refresh running &amp; installed apps" aria-label="Refresh apps">
+                  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13 8a5 5 0 1 1-1.4-3.5L13 6"/><path d="M13 3.2V6h-2.8"/></svg>
+                </button>
+              </div>
+              <div class="log-action-right">
+                <button id="btnLogWrap" type="button" class="log-mini-icon neutral-toggle active" data-tip="Toggle line wrapping" aria-label="Toggle line wrap">
+                  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4h11M2.5 8h8a2 2 0 1 1 0 4H9"/><path d="M10.5 10.5L9 12l1.5 1.5M2.5 12h3.5"/></svg>
+                </button>
+                <button id="btnLogCopy" type="button" class="log-mini-icon" data-tip="Copy visible log lines" aria-label="Copy logs">
+                  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="5.2" y="4.8" width="7.3" height="8.2" rx="1.4"/><path d="M3.5 10.6V3.8A1.3 1.3 0 0 1 4.8 2.5h5.4"/></svg>
+                </button>
+                <button id="btnLogAttach" type="button" class="log-mini-btn" data-tip="Attach filtered logs to chat">Attach</button>
+                <button id="btnLogClear" type="button" class="log-mini-btn" data-tip="Clear view (only show new logs from now)">Clear</button>
+              </div>
+            </div>
+
+            <div class="log-toolbar">
+              <div id="logLevelSelect" class="agy-select compact" data-value="Df+"></div>
+              <div id="logWindowSelect" class="agy-select window-sel" data-value="30"></div>
+              <div class="log-input-wrap grow">
+                <svg class="input-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="7.2" cy="7.2" r="4.4"/><path d="M10.5 10.5L13.5 13.5"/></svg>
+                <input id="logFilter" class="log-bare-input" type="text" placeholder="Filter process, subsystem, or message…" autocomplete="off" spellcheck="false" />
+                <button id="btnLogFilterClear" type="button" class="input-clear-btn hidden" aria-label="Clear filter">×</button>
+              </div>
+              <button id="btnLogRefresh" type="button" class="log-secondary-btn">Pull</button>
+            </div>
+
+            <div class="log-meta-bar">
+              <div id="logLevelPills" class="log-level-pills">
+                <button type="button" class="lvl-chip active" data-lvl="ALL">All</button>
+                <button type="button" class="lvl-chip lvl-E" data-lvl="E">E <span class="cnt">0</span></button>
+                <button type="button" class="lvl-chip lvl-Df" data-lvl="Df">Df <span class="cnt">0</span></button>
+                <button type="button" class="lvl-chip lvl-I" data-lvl="I">I <span class="cnt">0</span></button>
+                <button type="button" class="lvl-chip lvl-D" data-lvl="D">D <span class="cnt">0</span></button>
+              </div>
+              <button id="btnLogNoise" type="button" class="noise-toggle active" data-tip="Hide noisy iOS simulator system daemons (runningboardd, backboardd, trustd, etc.)">
+                <span class="noise-dot"></span>
+                <span id="logNoiseLabel">Clean</span>
+              </button>
+            </div>
+
+            <div id="logOutput" class="log-list wrap" role="log" aria-live="polite">
+              <div class="log-empty">Click Pull to load recent simulator logs…</div>
+            </div>
+          </section>
+
+          <!-- Docked Pane 3: iOS Simulator Network Inspector -->
+          <section id="networkDrawer" class="drawer dock-pane network-drawer hidden" aria-label="iOS Simulator Network Inspector">
+            <div class="net-control-bar">
+              <div class="net-control-left">
+                <div id="netSourceSeg" class="net-source-seg" role="tablist" aria-label="Capture source">
+                  <button type="button" class="net-src-btn active" data-src="proxy" role="tab" aria-selected="true" data-tip="MITM Proxy with Focus Domains — works for Native Swift, Flutter, RN &amp; WebView">Proxy</button>
+                  <button type="button" class="net-src-btn" data-src="cdp" role="tab" aria-selected="false" data-tip="Direct App CDP via React Native / Expo Metro — Zero macOS Proxy, Zero Root CA">App CDP</button>
+                </div>
+                <span id="netPortBadge" class="log-sub-pill net-port-pill hidden"></span>
+              </div>
+              <div class="net-control-right">
+                <button id="btnNetToggle" type="button" class="log-mini-btn live-btn" data-tip="Start / Stop HTTP &amp; HTTPS capture">
+                  <span class="live-dot"></span>
+                  <span id="netToggleLabel">Start</span>
+                </button>
+                <button id="btnNetMitm" type="button" class="log-mini-btn neutral-toggle active" data-tip="Toggle HTTPS MITM decryption vs Tunnel-only">MITM</button>
+                <button id="btnNetCa" type="button" class="log-mini-btn neutral-toggle" data-tip="HTTPS Root CA &amp; macOS proxy status">CA</button>
+                <button id="btnNetAttach" type="button" class="log-mini-btn" data-tip="Attach selected request (or summary) to chat">Attach</button>
+                <button id="btnNetClear" type="button" class="log-mini-btn" data-tip="Clear captured requests">Clear</button>
+              </div>
+            </div>
+
+            <div id="netFocusBar" class="net-focus-bar">
+              <div class="net-focus-top">
+                <div id="netModeToggle" class="net-mode-seg" role="group" aria-label="Proxy capture scope">
+                  <button type="button" class="net-mode-btn" data-mode="focus" data-tip="Only capture listed app domains — all other apps bypass proxy silently">Focus</button>
+                  <button type="button" class="net-mode-btn active" data-mode="all" data-tip="Discover mode — capture requests (Apple/social apps silently bypassed) and click + Focus to lock on">All</button>
+                </div>
+                <div class="net-focus-input-wrap">
+                  <input id="netFocusInput" class="net-focus-input" type="text" placeholder="Add app domain (e.g. *.myapp.com)…" autocomplete="off" spellcheck="false" />
+                  <button id="btnNetFocusAdd" type="button" class="net-focus-add-btn" data-tip="Add domain to Focus allowlist" aria-label="Add focus domain">+</button>
+                </div>
+                <span id="netSourceHint" class="net-source-hint">All apps</span>
+              </div>
+              <div id="netFocusChips" class="net-focus-chips hidden"></div>
+            </div>
+
+            <div id="netCdpBar" class="net-cdp-bar hidden">
+              <div id="netCdpTargetSelect" class="agy-select grow" data-value=""></div>
+              <span id="netCdpHint" class="net-source-hint">Zero Proxy · Zero CA</span>
+              <button id="btnNetCdpRefresh" type="button" class="log-mini-icon" data-tip="Scan React Native / Expo Metro (:8081/:8082/:19000) targets" aria-label="Scan targets">
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13 8a5 5 0 1 1-1.4-3.5L13 6"/><path d="M13 3.2V6h-2.8"/></svg>
+              </button>
+            </div>
+
+            <div id="netCaBanner" class="net-ca-banner hidden">
+              <div class="net-ca-head">
+                <span class="net-ca-title">iOS Simulator HTTPS Decryption</span>
+                <span id="netCaStatusPill" class="log-sub-pill">Local CA</span>
+              </div>
+              <p class="net-ca-desc">
+                Start auto-installs the local Root CA into the booted Simulator keychain via <code>simctl keychain</code> and temporarily sets macOS Web/HTTPS proxy (bypassing <code>localhost</code>, Apple &amp; Antigravity hosts), restoring automatically on Stop or exit.
+              </p>
+              <div class="net-ca-actions">
+                <button id="btnNetInstallCa" type="button" class="log-primary-btn">Install CA in Simulator</button>
+              </div>
+            </div>
+
+            <div class="log-toolbar">
+              <div id="netMethodSelect" class="agy-select compact" data-value=""></div>
+              <div class="log-input-wrap grow">
+                <svg class="input-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="7.2" cy="7.2" r="4.4"/><path d="M10.5 10.5L13.5 13.5"/></svg>
+                <input id="netFilter" class="log-bare-input" type="text" placeholder="Filter URL, host, status, error…" autocomplete="off" spellcheck="false" />
+                <button id="btnNetFilterClear" type="button" class="input-clear-btn hidden" aria-label="Clear filter">×</button>
+              </div>
+            </div>
+
+            <div class="log-meta-bar">
+              <div id="netStatusPills" class="log-level-pills">
+                <button type="button" class="lvl-chip active" data-status="ALL">All</button>
+                <button type="button" class="lvl-chip lvl-Df" data-status="2xx">2xx</button>
+                <button type="button" class="lvl-chip lvl-I" data-status="4xx">4xx</button>
+                <button type="button" class="lvl-chip lvl-E" data-status="5xx">5xx</button>
+                <button type="button" class="lvl-chip lvl-E" data-status="ERR">Err</button>
+              </div>
+              <button id="btnNetNoise" type="button" class="noise-toggle active" data-tip="Hide Apple / macOS background system domains">
+                <span class="noise-dot"></span>
+                <span id="netNoiseLabel">Clean</span>
+              </button>
+            </div>
+
+            <div id="netSplit" class="net-split">
+              <div id="netList" class="net-list" role="list">
+                <div class="log-empty">Click <strong>Start</strong> to auto-trust the local CA and capture iOS Simulator HTTP/HTTPS traffic.</div>
+              </div>
+
+              <div id="netDetail" class="net-detail hidden">
+                <div class="net-detail-head">
+                  <div class="net-detail-title">
+                    <span id="netDetailMethod" class="net-method">GET</span>
+                    <span id="netDetailStatus" class="net-status">200</span>
+                    <span id="netDetailUrl" class="net-detail-url"></span>
+                  </div>
+                  <div class="net-detail-actions">
+                    <button id="btnNetDetailFocus" type="button" class="log-mini-btn hidden" data-tip="Add this host's domain to Focus allowlist (app-only proxy)">+ Focus</button>
+                    <button id="btnNetDetailCurl" type="button" class="log-mini-btn" data-tip="Copy as cURL command">cURL</button>
+                    <button id="btnNetDetailBypass" type="button" class="log-mini-btn hidden" data-tip="Bypass HTTPS MITM for this SSL-pinned host">Bypass</button>
+                    <button id="btnNetDetailAttach" type="button" class="log-mini-btn" data-tip="Attach this request/response to chat">Attach</button>
+                    <button id="btnNetDetailClose" type="button" class="icon-btn" aria-label="Close detail">
+                      <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round">
+                        <path d="M4.8 4.8l8.4 8.4M13.2 4.8l-8.4 8.4"/>
+                      </svg>
+                    </button>
+                  </div>
+                </div>
+                <div class="net-detail-tabs" role="tablist">
+                  <button type="button" class="net-tab active" data-ntab="response" role="tab">Response</button>
+                  <button type="button" class="net-tab" data-ntab="request" role="tab">Request</button>
+                  <button type="button" class="net-tab" data-ntab="headers" role="tab">Headers</button>
+                  <span id="netDetailMeta" class="net-detail-meta"></span>
+                </div>
+                <div id="netDetailBody" class="net-detail-body"></div>
+              </div>
+            </div>
+          </section>
+        </div>
+      </section>
+      </div>
 
       <!-- Draggable Resize Handle for Action Toolbar -->
       <div
@@ -323,241 +576,6 @@
           </button>
         </div>
       </aside>
-
-      <!-- Floating Material 3 Apps & Deep Links Sheet -->
-      <div id="appsDrawer" class="drawer hidden" role="dialog" aria-label="Apps and Deep Links">
-        <div class="drawer-header">
-          <span>Apps & Deep Links</span>
-          <button id="closeDrawerBtn" class="icon-btn" data-tip="Close" aria-label="Close">
-            <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round">
-              <path d="M4.8 4.8l8.4 8.4M13.2 4.8l-8.4 8.4"/>
-            </svg>
-          </button>
-        </div>
-
-        <div class="drawer-section">
-          <label class="drawer-label" for="deepLinkInput">Open URL / Deep Link</label>
-          <div class="pill-field">
-            <svg class="field-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M6.8 9.2a3 3 0 0 0 4.2 0l1.8-1.8a3 3 0 0 0-4.2-4.2L7.5 4.3"/>
-              <path d="M9.2 6.8a3 3 0 0 0-4.2 0L3.2 8.6a3 3 0 0 0 4.2 4.2l1.1-1.1"/>
-            </svg>
-            <input id="deepLinkInput" type="text" class="pill-text-input" placeholder="https:// or myapp://path" autocomplete="off" />
-            <button id="openUrlBtn" class="field-pill-btn">Open</button>
-          </div>
-        </div>
-
-        <div class="drawer-section grow">
-          <div class="drawer-label-row">
-            <span class="drawer-label">Installed Apps</span>
-            <button id="reloadAppsBtn" class="ghost-link-btn">Reload</button>
-          </div>
-          <div class="pill-field search-field">
-            <svg class="field-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <circle cx="7.2" cy="7.2" r="4.4"/>
-              <path d="M10.5 10.5L13.5 13.5"/>
-            </svg>
-            <input id="appsFilterInput" type="search" class="pill-text-input" placeholder="Filter apps…" autocomplete="off" />
-          </div>
-          <div id="appsList" class="apps-list"></div>
-        </div>
-      </div>
-
-      <!-- Floating AGY Minimal Simulator Logs Drawer -->
-      <section id="logsDrawer" class="drawer logs-drawer hidden" role="dialog" aria-label="iOS Simulator Logs">
-        <div class="log-drawer-head">
-          <div class="log-title-group">
-            <div class="log-drawer-title">Logs</div>
-            <span id="logCountBadge" class="log-sub-pill">0</span>
-          </div>
-          <div class="log-head-actions">
-            <button id="btnLogAuto" type="button" class="log-mini-btn live-btn" data-tip="Toggle live auto-refresh (2.5s)">
-              <span class="live-dot"></span>
-              <span>Live</span>
-            </button>
-            <button id="btnLogWrap" type="button" class="log-mini-icon active" data-tip="Toggle line wrapping" aria-label="Toggle line wrap">
-              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4h11M2.5 8h8a2 2 0 1 1 0 4H9"/><path d="M10.5 10.5L9 12l1.5 1.5M2.5 12h3.5"/></svg>
-            </button>
-            <button id="btnLogExpand" type="button" class="log-mini-icon" data-tip="Expand / Compact drawer width" aria-label="Expand width">
-              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5H3.5V6M10 3.5h2.5V6M6 12.5H3.5V10M10 12.5h2.5V10"/></svg>
-            </button>
-            <button id="btnLogCopy" type="button" class="log-mini-icon" data-tip="Copy visible log lines" aria-label="Copy logs">
-              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="5.2" y="4.8" width="7.3" height="8.2" rx="1.4"/><path d="M3.5 10.6V3.8A1.3 1.3 0 0 1 4.8 2.5h5.4"/></svg>
-            </button>
-            <button id="btnLogAttach" type="button" class="log-mini-btn" data-tip="Attach filtered logs to chat">Attach</button>
-            <button id="btnLogClear" type="button" class="log-mini-btn" data-tip="Clear view (only show new logs from now)">Clear</button>
-            <button id="btnCloseLogs" type="button" class="icon-btn" data-tip="Close" aria-label="Close">
-              <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round">
-                <path d="M4.8 4.8l8.4 8.4M13.2 4.8l-8.4 8.4"/>
-              </svg>
-            </button>
-          </div>
-        </div>
-
-        <div class="log-app-bar">
-          <div id="logAppSelect" class="agy-select grow" data-value=""></div>
-          <div id="logWindowSelect" class="agy-select window-sel" data-value="30"></div>
-          <button id="btnLogAppsRefresh" type="button" class="log-mini-icon" data-tip="Refresh running &amp; installed apps" aria-label="Refresh apps">
-            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13 8a5 5 0 1 1-1.4-3.5L13 6"/><path d="M13 3.2V6h-2.8"/></svg>
-          </button>
-        </div>
-
-        <div class="log-toolbar">
-          <div id="logLevelSelect" class="agy-select compact" data-value="Df+"></div>
-          <div class="log-input-wrap grow">
-            <svg class="input-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="7.2" cy="7.2" r="4.4"/><path d="M10.5 10.5L13.5 13.5"/></svg>
-            <input id="logFilter" class="log-bare-input" type="text" placeholder="Filter process, subsystem, or message…" autocomplete="off" spellcheck="false" />
-            <button id="btnLogFilterClear" type="button" class="input-clear-btn hidden" aria-label="Clear filter">×</button>
-          </div>
-          <button id="btnLogRefresh" type="button" class="log-primary-btn">Pull</button>
-        </div>
-
-        <div class="log-meta-bar">
-          <div id="logLevelPills" class="log-level-pills">
-            <button type="button" class="lvl-chip active" data-lvl="ALL">All</button>
-            <button type="button" class="lvl-chip lvl-E" data-lvl="E">E <span class="cnt">0</span></button>
-            <button type="button" class="lvl-chip lvl-Df" data-lvl="Df">Df <span class="cnt">0</span></button>
-            <button type="button" class="lvl-chip lvl-I" data-lvl="I">I <span class="cnt">0</span></button>
-            <button type="button" class="lvl-chip lvl-D" data-lvl="D">D <span class="cnt">0</span></button>
-          </div>
-          <button id="btnLogNoise" type="button" class="noise-toggle active" data-tip="Hide noisy iOS simulator system daemons (runningboardd, backboardd, trustd, etc.)">
-            <span class="noise-dot"></span>
-            <span id="logNoiseLabel">Clean</span>
-          </button>
-        </div>
-
-        <div id="logOutput" class="log-list wrap" role="log" aria-live="polite">
-          <div class="log-empty">Click Pull to load recent simulator logs…</div>
-        </div>
-      </section>
-
-      <!-- Floating AGY Minimal Network Inspector Drawer -->
-      <section id="networkDrawer" class="drawer network-drawer hidden" role="dialog" aria-label="iOS Simulator Network Inspector">
-        <div class="log-drawer-head">
-          <div class="log-title-group">
-            <div class="log-drawer-title">Network</div>
-            <span id="netCountBadge" class="log-sub-pill">0</span>
-            <span id="netPortBadge" class="log-sub-pill net-port-pill hidden"></span>
-          </div>
-          <div class="log-head-actions">
-            <button id="btnNetToggle" type="button" class="log-mini-btn live-btn" data-tip="Start / Stop HTTP &amp; HTTPS proxy capture">
-              <span class="live-dot"></span>
-              <span id="netToggleLabel">Start</span>
-            </button>
-            <button id="btnNetMitm" type="button" class="log-mini-btn active" data-tip="Toggle HTTPS MITM decryption vs Tunnel-only">MITM</button>
-            <button id="btnNetCa" type="button" class="log-mini-btn" data-tip="HTTPS Root CA &amp; macOS proxy status">CA</button>
-            <button id="btnNetExpand" type="button" class="log-mini-icon" data-tip="Expand / Compact split view" aria-label="Expand width">
-              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5H3.5V6M10 3.5h2.5V6M6 12.5H3.5V10M10 12.5h2.5V10"/></svg>
-            </button>
-            <button id="btnNetAttach" type="button" class="log-mini-btn" data-tip="Attach selected request (or summary) to chat">Attach</button>
-            <button id="btnNetClear" type="button" class="log-mini-btn" data-tip="Clear captured requests">Clear</button>
-            <button id="btnCloseNetwork" type="button" class="icon-btn" data-tip="Close" aria-label="Close">
-              <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round">
-                <path d="M4.8 4.8l8.4 8.4M13.2 4.8l-8.4 8.4"/>
-              </svg>
-            </button>
-          </div>
-        </div>
-
-        <div class="net-source-bar">
-          <div id="netSourceSeg" class="net-source-seg" role="tablist" aria-label="Capture source">
-            <button type="button" class="net-src-btn active" data-src="proxy" role="tab" aria-selected="true" data-tip="MITM Proxy with Focus Domains — works for Native Swift, Flutter, RN &amp; WebView">Proxy</button>
-            <button type="button" class="net-src-btn" data-src="cdp" role="tab" aria-selected="false" data-tip="Direct App CDP via React Native / Expo Metro — Zero macOS Proxy, Zero Root CA">App CDP</button>
-          </div>
-          <span id="netSourceHint" class="net-source-hint">All apps</span>
-        </div>
-
-        <div id="netFocusBar" class="net-focus-bar">
-          <div class="net-focus-top">
-            <div id="netModeToggle" class="net-mode-seg" role="group" aria-label="Proxy capture scope">
-              <button type="button" class="net-mode-btn" data-mode="focus" data-tip="Only capture listed app domains — all other apps bypass proxy silently">Focus</button>
-              <button type="button" class="net-mode-btn active" data-mode="all" data-tip="Discover mode — capture requests (Apple/social apps silently bypassed) and click + Focus to lock on">All</button>
-            </div>
-            <div class="net-focus-input-wrap">
-              <input id="netFocusInput" class="net-focus-input" type="text" placeholder="Add app domain (e.g. *.myapp.com)…" autocomplete="off" spellcheck="false" />
-              <button id="btnNetFocusAdd" type="button" class="net-focus-add-btn" data-tip="Add domain to Focus allowlist" aria-label="Add focus domain">+</button>
-            </div>
-          </div>
-          <div id="netFocusChips" class="net-focus-chips hidden"></div>
-        </div>
-
-        <div id="netCdpBar" class="net-cdp-bar hidden">
-          <div id="netCdpTargetSelect" class="agy-select grow" data-value=""></div>
-          <button id="btnNetCdpRefresh" type="button" class="log-mini-icon" data-tip="Scan React Native / Expo Metro (:8081/:8082/:19000) targets" aria-label="Scan targets">
-            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13 8a5 5 0 1 1-1.4-3.5L13 6"/><path d="M13 3.2V6h-2.8"/></svg>
-          </button>
-        </div>
-
-        <div id="netCaBanner" class="net-ca-banner hidden">
-          <div class="net-ca-head">
-            <span class="net-ca-title">iOS Simulator HTTPS Decryption</span>
-            <span id="netCaStatusPill" class="log-sub-pill">Local CA</span>
-          </div>
-          <p class="net-ca-desc">
-            Start auto-installs the local Root CA into the booted Simulator keychain via <code>simctl keychain</code> and temporarily sets macOS Web/HTTPS proxy (bypassing <code>localhost</code>, Apple &amp; Antigravity hosts), restoring automatically on Stop or exit.
-          </p>
-          <div class="net-ca-actions">
-            <button id="btnNetInstallCa" type="button" class="log-primary-btn">Install CA in Simulator</button>
-          </div>
-        </div>
-
-        <div class="log-toolbar">
-          <div id="netMethodSelect" class="agy-select compact" data-value=""></div>
-          <div class="log-input-wrap grow">
-            <svg class="input-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="7.2" cy="7.2" r="4.4"/><path d="M10.5 10.5L13.5 13.5"/></svg>
-            <input id="netFilter" class="log-bare-input" type="text" placeholder="Filter URL, host, status, error…" autocomplete="off" spellcheck="false" />
-            <button id="btnNetFilterClear" type="button" class="input-clear-btn hidden" aria-label="Clear filter">×</button>
-          </div>
-        </div>
-
-        <div class="log-meta-bar">
-          <div id="netStatusPills" class="log-level-pills">
-            <button type="button" class="lvl-chip active" data-status="ALL">All</button>
-            <button type="button" class="lvl-chip lvl-Df" data-status="2xx">2xx</button>
-            <button type="button" class="lvl-chip lvl-I" data-status="4xx">4xx</button>
-            <button type="button" class="lvl-chip lvl-E" data-status="5xx">5xx</button>
-            <button type="button" class="lvl-chip lvl-E" data-status="ERR">Err</button>
-          </div>
-          <button id="btnNetNoise" type="button" class="noise-toggle active" data-tip="Hide Apple / macOS background system domains">
-            <span class="noise-dot"></span>
-            <span id="netNoiseLabel">Clean</span>
-          </button>
-        </div>
-
-        <div id="netSplit" class="net-split">
-          <div id="netList" class="net-list" role="list">
-            <div class="log-empty">Click <strong>Start</strong> to auto-trust the local CA and capture iOS Simulator HTTP/HTTPS traffic.</div>
-          </div>
-
-          <div id="netDetail" class="net-detail hidden">
-            <div class="net-detail-head">
-              <div class="net-detail-title">
-                <span id="netDetailMethod" class="net-method">GET</span>
-                <span id="netDetailStatus" class="net-status">200</span>
-                <span id="netDetailUrl" class="net-detail-url"></span>
-              </div>
-              <div class="net-detail-actions">
-                <button id="btnNetDetailFocus" type="button" class="log-mini-btn hidden" data-tip="Add this host's domain to Focus allowlist (app-only proxy)">+ Focus</button>
-                <button id="btnNetDetailCurl" type="button" class="log-mini-btn" data-tip="Copy as cURL command">cURL</button>
-                <button id="btnNetDetailBypass" type="button" class="log-mini-btn hidden" data-tip="Bypass HTTPS MITM for this SSL-pinned host">Bypass</button>
-                <button id="btnNetDetailAttach" type="button" class="log-mini-btn" data-tip="Attach this request/response to chat">Attach</button>
-                <button id="btnNetDetailClose" type="button" class="icon-btn" aria-label="Close detail">
-                  <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round">
-                    <path d="M4.8 4.8l8.4 8.4M13.2 4.8l-8.4 8.4"/>
-                  </svg>
-                </button>
-              </div>
-            </div>
-            <div class="net-detail-tabs" role="tablist">
-              <button type="button" class="net-tab active" data-ntab="response" role="tab">Response</button>
-              <button type="button" class="net-tab" data-ntab="request" role="tab">Request</button>
-              <button type="button" class="net-tab" data-ntab="headers" role="tab">Headers</button>
-              <span id="netDetailMeta" class="net-detail-meta"></span>
-            </div>
-            <div id="netDetailBody" class="net-detail-body"></div>
-          </div>
-        </div>
-      </section>
     </main>
 
     <!-- Minimal Pill Composer Input Bar -->
