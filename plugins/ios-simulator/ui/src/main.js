@@ -63,7 +63,7 @@ const state = {
   statusBarClean: false,
   railWidth: 44,
   railExpanded: false,
-  lastExpandedRailWidth: 168,
+  lastExpandedRailWidth: 214,
   railExpandedBeforeDock: null,
   activeDrawer: null, // "logs" | "network" | "apps" | "settings" | null
   settings: null,
@@ -4029,10 +4029,34 @@ els.btnMute.addEventListener("click", () => {
 // =============================================================================
 // Resizable Action Toolbar (Drag Left Border or Toggle Compact <-> Expanded)
 // =============================================================================
+const KBD_SYM_RE = /^[⌘⇧⌥⌃↑↓←→⌫↵]$/;
+function renderKeycaps(container, kbdStr) {
+  if (!container) return;
+  const raw = String(kbdStr || "").trim();
+  container.textContent = "";
+  if (!raw) return;
+  for (const ch of Array.from(raw)) {
+    const cap = document.createElement("span");
+    cap.className = KBD_SYM_RE.test(ch) ? "kbd-cap kbd-sym" : "kbd-cap kbd-char";
+    cap.textContent = ch;
+    container.appendChild(cap);
+  }
+}
+
+function hydrateRailKeycaps() {
+  for (const el of document.querySelectorAll(".rail-kbd")) {
+    const raw = (el.dataset.kbdRaw || el.textContent || "").trim();
+    if (!raw) continue;
+    el.dataset.kbdRaw = raw;
+    renderKeycaps(el, raw);
+  }
+}
+hydrateRailKeycaps();
+
 const RAIL_COMPACT_W = 44;
 const RAIL_SNAP_THRESHOLD = 88;
 const RAIL_MIN_EXPANDED_W = 124;
-const RAIL_MAX_W = 224;
+const RAIL_MAX_W = 252;
 
 function applyRailWidth(widthPx, expanded, { fromAutoDock = false } = {}) {
   const isExpanded = Boolean(expanded);
@@ -4049,7 +4073,7 @@ function applyRailWidth(widthPx, expanded, { fromAutoDock = false } = {}) {
   }
   els.root.style.setProperty("--rail-w", `${finalW}px`);
   els.actionRail.classList.toggle("expanded", isExpanded);
-  els.actionRail.classList.toggle("show-kbd", isExpanded && finalW >= 160);
+  els.actionRail.classList.toggle("show-kbd", isExpanded && finalW >= 168);
   if (els.btnToggleRail) {
     els.btnToggleRail.dataset.tip = isExpanded ? "Collapse toolbar" : "Expand toolbar";
     els.btnToggleRail.setAttribute("aria-label", els.btnToggleRail.dataset.tip);
@@ -4061,7 +4085,7 @@ function toggleRailExpanded() {
   if (state.railExpanded) {
     applyRailWidth(RAIL_COMPACT_W, false);
   } else {
-    applyRailWidth(state.lastExpandedRailWidth || 168, true);
+    applyRailWidth(state.lastExpandedRailWidth || 214, true);
   }
 }
 
@@ -6707,7 +6731,7 @@ function renderShortcutsGrid() {
     lbl.textContent = item.label;
     const pill = document.createElement("kbd");
     pill.className = "kbd-pill";
-    pill.textContent = item.kbd;
+    renderKeycaps(pill, item.kbd);
     row.append(lbl, pill);
     els.shortcutsGrid.appendChild(row);
   }
@@ -6968,7 +6992,7 @@ if (typeof ResizeObserver !== "undefined" && els.stageCanvasArea) {
     if (kbd) {
       const kbdSpan = document.createElement("span");
       kbdSpan.className = "ui-tip-kbd";
-      kbdSpan.textContent = kbd;
+      renderKeycaps(kbdSpan, kbd);
       pop.appendChild(kbdSpan);
     }
 

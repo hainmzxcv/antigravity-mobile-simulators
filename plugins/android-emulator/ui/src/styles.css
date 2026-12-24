@@ -29,6 +29,13 @@
   --json-punc: #7a7f8c;
   --checker-a: #202227;
   --checker-b: #2b2e36;
+  --kbd-bg: color-mix(in srgb, var(--text-1) 10%, var(--bg-2));
+  --kbd-bg-hover: color-mix(in srgb, var(--text-1) 15%, var(--bg-2));
+  --kbd-border: color-mix(in srgb, var(--text-1) 22%, transparent);
+  --kbd-border-hover: color-mix(in srgb, var(--text-1) 34%, transparent);
+  --kbd-fg: color-mix(in srgb, var(--text-1) 94%, transparent);
+  --kbd-fg-muted: color-mix(in srgb, var(--text-1) 84%, transparent);
+  --kbd-shadow: inset 0 -1px 0 rgba(0, 0, 0, 0.48), 0 1px 0 rgba(0, 0, 0, 0.24);
 }
 
 [data-theme="light"] {
@@ -52,6 +59,13 @@
   --json-punc: #64748b;
   --checker-a: #f1f3f5;
   --checker-b: #dfe3e8;
+  --kbd-bg: #ffffff;
+  --kbd-bg-hover: #ffffff;
+  --kbd-border: rgba(15, 23, 42, 0.18);
+  --kbd-border-hover: rgba(15, 23, 42, 0.32);
+  --kbd-fg: #18181b;
+  --kbd-fg-muted: rgba(24, 24, 27, 0.84);
+  --kbd-shadow: inset 0 -1px 0 rgba(15, 23, 42, 0.14), 0 1px 1px rgba(15, 23, 42, 0.05);
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -914,6 +928,7 @@ html, body {
 .rail-label {
   display: none;
   flex: 1;
+  min-width: 0;
   text-align: left;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -921,18 +936,62 @@ html, body {
 
 .action-rail.expanded .rail-label { display: inline; }
 
-.rail-kbd {
-  display: none;
-  font-family: var(--font-mono);
-  font-size: 9.5px;
-  color: var(--text-3);
-  padding: 1px 4px;
-  border-radius: 4px;
-  background: var(--bg-2);
-  border: 1px solid var(--border-2);
+.kbd-cap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+  font-style: normal;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: 0;
+  color: var(--kbd-fg);
+  background: var(--kbd-bg);
+  border: 1px solid var(--kbd-border);
+  box-shadow: var(--kbd-shadow);
+  flex-shrink: 0;
+  vertical-align: middle;
+  transition: background-color 110ms ease, border-color 110ms ease, color 110ms ease;
 }
 
-.action-rail.expanded.show-kbd .rail-kbd { display: inline; }
+.kbd-cap.kbd-char {
+  font-weight: 600;
+}
+
+.rail-kbd {
+  display: none;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+  margin-left: 4px;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+}
+
+.action-rail.expanded.show-kbd .rail-kbd { display: inline-flex; }
+
+.rail-kbd .kbd-cap {
+  min-width: 17px;
+  height: 17px;
+  padding: 0 3.5px;
+  border-radius: 4.5px;
+  font-size: 10.5px;
+  color: var(--kbd-fg-muted);
+}
+
+.rail-kbd .kbd-cap.kbd-sym { font-size: 11px; }
+.rail-kbd .kbd-cap.kbd-char { font-size: 10px; }
+
+.rail-btn:hover .rail-kbd .kbd-cap {
+  color: var(--kbd-fg);
+  background: var(--kbd-bg-hover);
+  border-color: var(--kbd-border-hover);
+}
+
+.rail-btn.active .rail-kbd .kbd-cap {
+  color: var(--text-1);
+  background: color-mix(in srgb, var(--accent) 18%, var(--bg-2));
+  border-color: color-mix(in srgb, var(--accent) 44%, transparent);
+}
 
 .rail-badge {
   position: absolute;
@@ -1093,17 +1152,17 @@ html, body {
 .dock-tab {
   appearance: none;
   height: 26px;
-  padding: 0 9px;
+  padding: 0 7.5px;
   border-radius: 7px;
   border: 1px solid transparent;
   background: transparent;
   color: var(--text-2);
   font-family: var(--font);
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 500;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   white-space: nowrap;
   cursor: pointer;
   transition: background-color 110ms ease, color 110ms ease, border-color 110ms ease;
@@ -3997,13 +4056,24 @@ html, body {
 }
 
 .ui-tip-pop kbd {
-  font-family: var(--font-mono);
-  font-size: 10px;
-  color: var(--text-2);
-  padding: 1px 4px;
-  border-radius: 4px;
-  background: var(--bg-3);
+  display: inline-flex;
+  align-items: center;
+  gap: 2.5px;
+  padding: 0;
+  border: 0;
+  background: transparent;
 }
+
+.ui-tip-pop kbd .kbd-cap {
+  min-width: 19px;
+  height: 19px;
+  padding: 0 4.5px;
+  border-radius: 4.5px;
+  font-size: 11px;
+}
+
+.ui-tip-pop kbd .kbd-cap.kbd-sym { font-size: 12px; }
+.ui-tip-pop kbd .kbd-cap.kbd-char { font-size: 10.5px; }
 
 /* ============================================================================
    Settings & Keyboard Shortcuts Pane — AGY Minimal
@@ -4093,8 +4163,8 @@ html, body {
 
 .kbd-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(192px, 1fr));
-  gap: 6px;
+  grid-template-columns: repeat(auto-fill, minmax(212px, 1fr));
+  gap: 7px;
 }
 
 .kbd-group-title {
@@ -4116,12 +4186,12 @@ html, body {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 6px 9px;
+  padding: 7px 10px;
   border-radius: 8px;
   background: var(--bg-2);
   border: 1px solid var(--border-2);
-  font-size: 11px;
-  color: var(--text-2);
+  font-size: 11.5px;
+  color: var(--text-1);
 }
 
 .kbd-row-label {
@@ -4131,16 +4201,25 @@ html, body {
 }
 
 .kbd-pill {
-  font-family: var(--font-mono);
-  font-size: 10px;
-  font-weight: 600;
-  color: var(--text-1);
-  padding: 1px 6px;
-  border-radius: 5px;
-  background: var(--bg-3);
-  border: 1px solid var(--border-1);
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
   flex-shrink: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
 }
+
+.kbd-pill .kbd-cap {
+  min-width: 22px;
+  height: 22px;
+  padding: 0 5px;
+  border-radius: 5.5px;
+  font-size: 11.5px;
+}
+
+.kbd-pill .kbd-cap.kbd-sym { font-size: 12.5px; }
+.kbd-pill .kbd-cap.kbd-char { font-size: 11px; }
 
 /* ============================================================================
    Layout Inspector UI Hierarchy Tree & Properties (Option A — AGY Minimal)

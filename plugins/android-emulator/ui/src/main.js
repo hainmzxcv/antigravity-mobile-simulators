@@ -347,7 +347,7 @@ const state = {
   dockWidth: Math.min(960, Math.max(320, Number(readPref("agy_android_dock_w", DOCK_DEFAULT_W)) || DOCK_DEFAULT_W)),
   dockHeight: Math.min(680, Math.max(190, Number(readPref("agy_android_dock_h", DOCK_DEFAULT_H)) || DOCK_DEFAULT_H)),
   railWidth: 44,
-  lastExpandedRailWidth: 184,
+  lastExpandedRailWidth: 218,
   railExpandedBeforeDock: null,
 };
 
@@ -533,6 +533,33 @@ function wsSend(obj) {
 }
 
 // ============================================================================
+// Crisp Keycap Shortcut Renderer (AGY Minimal)
+// ============================================================================
+const KBD_SYM_RE = /^[⌘⇧⌥⌃↑↓←→⌫↵]$/;
+function renderKeycaps(container, kbdStr) {
+  if (!container) return;
+  const raw = String(kbdStr || "").trim();
+  container.textContent = "";
+  if (!raw) return;
+  for (const ch of Array.from(raw)) {
+    const cap = document.createElement("span");
+    cap.className = KBD_SYM_RE.test(ch) ? "kbd-cap kbd-sym" : "kbd-cap kbd-char";
+    cap.textContent = ch;
+    container.appendChild(cap);
+  }
+}
+
+function hydrateRailKeycaps() {
+  for (const el of document.querySelectorAll(".rail-kbd")) {
+    const raw = (el.dataset.kbdRaw || el.textContent || "").trim();
+    if (!raw) continue;
+    el.dataset.kbdRaw = raw;
+    renderKeycaps(el, raw);
+  }
+}
+hydrateRailKeycaps();
+
+// ============================================================================
 // Floating Tooltips
 // ============================================================================
 let tipTarget = null;
@@ -542,7 +569,7 @@ function showTipFor(el) {
   tipTarget = el;
   els.uiTipText.textContent = el.dataset.tip;
   if (el.dataset.kbd) {
-    els.uiTipKbd.textContent = el.dataset.kbd;
+    renderKeycaps(els.uiTipKbd, el.dataset.kbd);
     els.uiTipKbd.classList.remove("hidden");
   } else {
     els.uiTipKbd.classList.add("hidden");
@@ -579,13 +606,13 @@ document.addEventListener("pointerdown", hideTip);
 // ============================================================================
 function applyRailWidth(w, { fromAutoDock = false } = {}) {
   const expanded = w >= 100;
-  const finalW = expanded ? clamp(Math.round(w), 132, 236) : 44;
+  const finalW = expanded ? clamp(Math.round(w), 132, 252) : 44;
   state.railWidth = finalW;
   if (expanded) state.lastExpandedRailWidth = finalW;
   if (!fromAutoDock) state.railExpandedBeforeDock = null;
   els.appShell.style.setProperty("--rail-w", `${finalW}px`);
   els.actionRail.classList.toggle("expanded", expanded);
-  els.actionRail.classList.toggle("show-kbd", finalW >= 178);
+  els.actionRail.classList.toggle("show-kbd", finalW >= 176);
   syncDockLayout();
   fitViewport();
 }
@@ -610,7 +637,7 @@ function applyRailWidth(w, { fromAutoDock = false } = {}) {
     if (rawW < 88) {
       applyRailWidth(44);
     } else {
-      applyRailWidth(clamp(rawW, 132, 236));
+      applyRailWidth(clamp(rawW, 132, 252));
     }
   });
 
@@ -4836,8 +4863,8 @@ const ANDROID_SHORTCUTS = [
   { label: "Back", kbd: "⌘[" },
   { label: "Home", kbd: "⌘H" },
   { label: "Overview / Recents", kbd: "⌘⇧R" },
-  { label: "Toggle Notification Shade", kbd: "⌘⇧D" },
-  { label: "Toggle Quick Settings", kbd: "⌥⌘⇧D" },
+  { label: "Notification Shade", kbd: "⌘⇧D" },
+  { label: "Quick Settings", kbd: "⌥⌘⇧D" },
   { group: "Studio Tools" },
   { label: "Dark / Light Mode", kbd: "⌘⇧A" },
   { label: "Layout Inspector", kbd: "⌘I" },
@@ -4846,7 +4873,7 @@ const ANDROID_SHORTCUTS = [
   { label: "Network Inspector", kbd: "⌘⇧N" },
   { label: "Extended Controls", kbd: "⌘⇧E" },
   { label: "Take Screenshot", kbd: "⌘S" },
-  { label: "Record Screen (.mp4)", kbd: "⌘⇧V" },
+  { label: "Record Screen", kbd: "⌘⇧V" },
   { label: "Attach to Chat", kbd: "⌘⇧K" },
   { label: "Settings & Shortcuts", kbd: "⌘," },
   { label: "Expand / Collapse Rail", kbd: "⌘\\" },
@@ -4872,7 +4899,7 @@ function renderShortcutsGrid() {
     lbl.textContent = item.label;
     const pill = document.createElement("kbd");
     pill.className = "kbd-pill";
-    pill.textContent = item.kbd;
+    renderKeycaps(pill, item.kbd);
     row.append(lbl, pill);
     els.shortcutsGrid.appendChild(row);
   }
