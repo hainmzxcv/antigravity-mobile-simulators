@@ -644,10 +644,10 @@
           <span id="netCaStatusPill" class="drawer-sub-pill">Local CA</span>
         </div>
         <p id="netCaDesc" class="net-ca-desc">
-          Proxy traffic is isolated to this Android device via <code>adb reverse</code> and auto-restored on Stop. To decrypt HTTPS, install the local Root CA and allow user CAs in your debug <code>network_security_config.xml</code>.
+          Traffic is routed via <code>adb reverse</code> and auto-restored on Stop. To decrypt HTTPS on Android 11+, push the CA then install it inside Settings (<code>Encryption &amp; credentials → Install a certificate → CA certificate → Download/Antigravity-Proxy-CA.crt</code>) and trust user CAs in debug <code>network_security_config.xml</code>.
         </p>
         <div class="net-ca-actions">
-          <button id="btnNetInstallCa" type="button" class="primary-btn compact">Push CA &amp; Open Installer</button>
+          <button id="btnNetInstallCa" type="button" class="primary-btn compact">Push CA &amp; Open Settings</button>
           <button id="btnNetCopyXml" type="button" class="secondary-btn compact">Copy debug XML</button>
         </div>
       </div>

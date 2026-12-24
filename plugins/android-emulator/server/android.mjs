@@ -2115,26 +2115,48 @@ export class AndroidManager {
     const remotePath = "/sdcard/Download/Antigravity-Proxy-CA.crt";
     await this.adb(serial, ["push", paths.caCrtPath, remotePath], { timeout: 10_000 });
 
-    // Open Android CA certificate installer / Security Settings gracefully across AOSP 11-16 & OEMs
-    await this.adb(
-      serial,
-      [
-        "shell",
-        "am start -n com.android.settings/.security.InstallCaCertificateWarning >/dev/null 2>&1 || " +
-          "am start -a android.credentials.INSTALL >/dev/null 2>&1 || " +
-          "am start -a android.settings.SECURITY_SETTINGS >/dev/null 2>&1 || true",
-      ],
-      { timeout: 6000 }
-    ).catch(() => {});
+    const sdkRes = await this.adb(serial, ["shell", "getprop", "ro.build.version.sdk"], { timeout: 4000 }).catch(
+      () => ({ stdout: "30" })
+    );
+    const sdk = Number.parseInt(String(sdkRes?.stdout || "30").trim(), 10) || 30;
+
+    // Android 11+ (API 30+) blocks CA installation via android.credentials.INSTALL from Shell/Files
+    // ("Install CA certificates in Settings"). Open the deepest exported Security Settings screen instead.
+    const candidateActions =
+      sdk >= 30
+        ? [
+            "com.android.settings.security.SECURITY_ADVANCED_SETTINGS",
+            "com.android.settings.MORE_SECURITY_PRIVACY_SETTINGS",
+            "android.settings.SECURITY_SETTINGS",
+          ]
+        : ["android.credentials.INSTALL", "android.settings.SECURITY_SETTINGS"];
+
+    let openedSettingsAction = null;
+    for (const intentAction of candidateActions) {
+      try {
+        const res = await this.adb(serial, ["shell", "am", "start", "-a", intentAction], { timeout: 6000 });
+        const combined = `${res?.stdout || ""}\n${res?.stderr || ""}`;
+        if (!/Error:|Exception|unable to resolve/i.test(combined)) {
+          openedSettingsAction = intentAction;
+          break;
+        }
+      } catch {
+        // try next fallback action
+      }
+    }
 
     this.networkCaPushedSerials.add(serial);
     return {
       ok: true,
       remotePath,
+      sdk,
+      openedSettingsAction,
       caCrtPath: paths.caCrtPath,
       caPemPath: paths.caPemPath,
       instructions:
-        "Select 'Install anyway' → pick Download/Antigravity-Proxy-CA.crt. For Android 7+ apps, ensure your debug build trusts user CAs in res/xml/network_security_config.xml.",
+        sdk >= 30
+          ? "In Android Settings: Encryption & credentials → Install a certificate → CA certificate → Install anyway → select Download/Antigravity-Proxy-CA.crt. For Android 7+ apps, also trust user CAs in debug res/xml/network_security_config.xml."
+          : "Select 'CA certificate' and pick Download/Antigravity-Proxy-CA.crt. For Android 7+ apps, also trust user CAs in debug res/xml/network_security_config.xml.",
       ...this.getNetworkStatus(serial),
     };
   }

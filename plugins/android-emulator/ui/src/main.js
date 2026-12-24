@@ -3258,7 +3258,12 @@ async function triggerInstallAndroidCa() {
       action: "install_ca",
     });
     applyNetworkStatus(res);
-    showToast("Pushed Antigravity-Proxy-CA.crt & opened Android installer", 3600);
+    showToast(
+      res.sdk >= 30
+        ? "Pushed CA to Download/ — in Settings open Encryption & credentials → Install a certificate → CA certificate"
+        : "Pushed Antigravity-Proxy-CA.crt & opened Android certificate installer",
+      5000
+    );
   } catch (e) {
     showToast(e.message, 3400);
   }
