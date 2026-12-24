@@ -1,0 +1,1793 @@
+import { execFile, spawn } from "node:child_process";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { promisify } from "node:util";
+
+const execFileAsync = promisify(execFile);
+
+export const ANDROID_SDK =
+  process.env.ANDROID_HOME ||
+  process.env.ANDROID_SDK_ROOT ||
+  path.join(os.homedir(), "Library", "Android", "sdk");
+
+export const EXEC_ENV = {
+  ...process.env,
+  ANDROID_HOME: ANDROID_SDK,
+  ANDROID_SDK_ROOT: ANDROID_SDK,
+  PATH: `${path.join(ANDROID_SDK, "platform-tools")}:${path.join(ANDROID_SDK, "emulator")}:${path.join(
+    ANDROID_SDK,
+    "cmdline-tools",
+    "latest",
+    "bin"
+  )}:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:${process.env.PATH || ""}`,
+};
+
+export const ANDROID_KEYCODES = {
+  home: 3,
+  back: 4,
+  call: 5,
+  endcall: 6,
+  up: 19,
+  arrowup: 19,
+  down: 20,
+  arrowdown: 20,
+  left: 21,
+  arrowleft: 21,
+  right: 22,
+  arrowright: 22,
+  center: 23,
+  "volume-up": 24,
+  volup: 24,
+  "volume-down": 25,
+  voldown: 25,
+  power: 26,
+  lock: 26,
+  camera: 27,
+  clear: 28,
+  tab: 61,
+  space: 62,
+  enter: 66,
+  return: 66,
+  backspace: 67,
+  del: 67,
+  forward_del: 112,
+  delete: 112,
+  menu: 82,
+  search: 84,
+  media_play_pause: 85,
+  mute: 164,
+  volume_mute: 164,
+  escape: 111,
+  esc: 111,
+  move_home: 122,
+  move_end: 123,
+  screenshot: 120,
+  sysrq: 120,
+  recents: 187,
+  overview: 187,
+  "app-switch": 187,
+  app_switch: 187,
+  assist: 219,
+  wakeup: 224,
+  sleep: 223,
+  paste: 279,
+  copy: 278,
+  cut: 277,
+};
+
+export function runCmd(cmd, args, opts = {}) {
+  const { stdin, timeout = 30000, maxBuffer = 24 * 1024 * 1024, encoding = "utf8" } = opts;
+  if (stdin !== undefined) {
+    return new Promise((resolve, reject) => {
+      const child = spawn(cmd, args, { env: EXEC_ENV, stdio: ["pipe", "pipe", "pipe"] });
+      child.stdin.on("error", () => {});
+      const stdoutChunks = [];
+      const stderrChunks = [];
+      let timedOut = false;
+      const timer = setTimeout(() => {
+        timedOut = true;
+        try {
+          child.kill("SIGKILL");
+        } catch {
+          // ignore
+        }
+        reject(new Error(`Command timed out after ${timeout}ms: ${cmd} ${args.join(" ")}`));
+      }, timeout);
+      child.stdout.on("data", (d) => stdoutChunks.push(d));
+      child.stderr.on("data", (d) => stderrChunks.push(d));
+      child.on("error", (err) => {
+        clearTimeout(timer);
+        reject(err);
+      });
+      child.on("close", (code) => {
+        clearTimeout(timer);
+        if (timedOut) return;
+        const stdout =
+          encoding === "buffer"
+            ? Buffer.concat(stdoutChunks)
+            : Buffer.concat(stdoutChunks).toString("utf8");
+        const stderr = Buffer.concat(stderrChunks).toString("utf8");
+        if (code !== 0) {
+          reject(new Error(stderr.trim() || `Command failed (${code}): ${cmd} ${args.join(" ")}`));
+        } else {
+          resolve({ stdout, stderr });
+        }
+      });
+      child.stdin.end(stdin);
+    });
+  }
+  return execFileAsync(cmd, args, {
+    env: EXEC_ENV,
+    timeout,
+    maxBuffer,
+    encoding: encoding === "buffer" ? "buffer" : "utf8",
+  });
+}
+
+function parseIni(text) {
+  const out = {};
+  for (const rawLine of String(text || "").split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("#") || line.startsWith(";")) continue;
+    const eq = line.indexOf("=");
+    if (eq === -1) continue;
+    const k = line.slice(0, eq).trim();
+    const v = line.slice(eq + 1).trim();
+    out[k] = v;
+  }
+  return out;
+}
+
+function xmlUnescape(str) {
+  return String(str || "")
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&amp;/g, "&")
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => String.fromCodePoint(parseInt(hex, 16)))
+    .replace(/&#(\d+);/g, (_, dec) => String.fromCodePoint(parseInt(dec, 10)));
+}
+
+function parseXmlAttrs(attrStr) {
+  const attrs = {};
+  const re = /([a-zA-Z0-9_:-]+)="([^"]*)"/g;
+  let m;
+  while ((m = re.exec(attrStr)) !== null) {
+    attrs[m[1]] = xmlUnescape(m[2]);
+  }
+  return attrs;
+}
+
+function parseBounds(boundsStr) {
+  const m = String(boundsStr || "").match(/\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]/);
+  if (!m) return null;
+  const x1 = Number(m[1]);
+  const y1 = Number(m[2]);
+  const x2 = Number(m[3]);
+  const y2 = Number(m[4]);
+  return {
+    x: x1,
+    y: y1,
+    width: Math.max(0, x2 - x1),
+    height: Math.max(0, y2 - y1),
+  };
+}
+
+function shortClassName(cls) {
+  const s = String(cls || "");
+  if (!s) return "View";
+  const parts = s.split(".");
+  return parts[parts.length - 1] || s;
+}
+
+function androidVersionFromApi(api) {
+  const n = Number(api);
+  const map = {
+    36: "16",
+    35: "15",
+    34: "14",
+    33: "13",
+    32: "12L",
+    31: "12",
+    30: "11",
+    29: "10",
+    28: "9",
+    27: "8.1",
+    26: "8.0",
+  };
+  return map[n] || (Number.isFinite(n) && n > 0 ? `${n - 20}` : "");
+}
+
+function sleep(ms) {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+function escapeAdbInputText(str) {
+  // adb shell input text expects %s for spaces and shell-escaped specials
+  return String(str).replace(/ /g, "%s").replace(/([\\"'`$&|;<>()!*?[\]#~{}])/g, "\\$1");
+}
+
+function buildChromeProfile({ name = "", width = 1080, height = 2400, density = 420 } = {}) {
+  const lower = String(name).toLowerCase();
+  const minDim = Math.min(width, height);
+  const maxDim = Math.max(width, height);
+  const minDp = (minDim * 160) / (density || 420);
+  const isTablet = /tablet|pad|pixel_tablet/.test(lower) || minDp >= 600;
+  const isFoldable = /fold|flip/.test(lower);
+  const isSmallOrLegacy = /small_phone|nexus|medium_phone/.test(lower) || maxDim / Math.max(1, minDim) < 1.85;
+  const isPixel = /pixel/.test(lower);
+
+  return {
+    isTablet,
+    isFoldable,
+    isPixel,
+    nativeWidth: minDim,
+    nativeHeight: maxDim,
+    density: density || 420,
+    hasPunchHole: !isTablet && !isSmallOrLegacy,
+    cornerRadiusRatio: isTablet ? 0.036 : isSmallOrLegacy ? 0.055 : 0.112,
+    bezelThicknessRatio: isTablet ? 0.044 : 0.042,
+  };
+}
+
+export class AndroidManager {
+  constructor() {
+    this.activeId = null; // serial (when running) or "avd:<name>" (when stopped)
+    this.displayCache = new Map();
+    this.recordings = new Map(); // serial -> { proc, remotePath, localPath, startedAt }
+    this.stoppingSerials = new Set(); // serials actively shutting down via emu kill
+    this.bootingAvds = new Set(); // AVD names currently booting
+    this._scrcpyServerPath = undefined;
+    this._adbBin = null;
+    this._emuBin = null;
+
+    const cleanup = () => this.dispose();
+    process.once("SIGINT", cleanup);
+    process.once("SIGTERM", cleanup);
+    process.once("exit", cleanup);
+  }
+
+  dispose() {
+    for (const rec of this.recordings.values()) {
+      try {
+        rec.proc?.kill("SIGTERM");
+      } catch {
+        // ignore
+      }
+    }
+    this.recordings.clear();
+  }
+
+  async resolveAdb() {
+    if (this._adbBin) return this._adbBin;
+    const candidates = [
+      path.join(ANDROID_SDK, "platform-tools", "adb"),
+      "/opt/homebrew/bin/adb",
+      "/usr/local/bin/adb",
+      "adb",
+    ];
+    for (const c of candidates) {
+      if (c === "adb") {
+        this._adbBin = "adb";
+        return c;
+      }
+      try {
+        await fs.access(c);
+        this._adbBin = c;
+        return c;
+      } catch {
+        // try next
+      }
+    }
+    this._adbBin = "adb";
+    return "adb";
+  }
+
+  async resolveEmulator() {
+    if (this._emuBin) return this._emuBin;
+    const candidates = [
+      path.join(ANDROID_SDK, "emulator", "emulator"),
+      "emulator",
+    ];
+    for (const c of candidates) {
+      if (c === "emulator") {
+        this._emuBin = "emulator";
+        return c;
+      }
+      try {
+        await fs.access(c);
+        this._emuBin = c;
+        return c;
+      } catch {
+        // next
+      }
+    }
+    this._emuBin = "emulator";
+    return "emulator";
+  }
+
+  async findScrcpyServer() {
+    if (this._scrcpyServerPath !== undefined) return this._scrcpyServerPath;
+    const candidates = [
+      process.env.SCRCPY_SERVER_PATH,
+      "/opt/homebrew/share/scrcpy/scrcpy-server",
+      "/usr/local/share/scrcpy/scrcpy-server",
+    ].filter(Boolean);
+
+    for (const p of candidates) {
+      try {
+        await fs.access(p);
+        this._scrcpyServerPath = p;
+        return p;
+      } catch {
+        // next
+      }
+    }
+    try {
+      const { stdout } = await runCmd("which", ["scrcpy"], { timeout: 3000 });
+      const bin = stdout.trim();
+      if (bin) {
+        const real = await fs.realpath(bin);
+        const candidate = path.resolve(path.dirname(real), "../share/scrcpy/scrcpy-server");
+        await fs.access(candidate);
+        this._scrcpyServerPath = candidate;
+        return candidate;
+      }
+    } catch {
+      // ignore
+    }
+    this._scrcpyServerPath = null;
+    return null;
+  }
+
+  async adb(serial, args, opts = {}) {
+    const adbBin = await this.resolveAdb();
+    const fullArgs = serial ? ["-s", serial, ...args] : args;
+    return runCmd(adbBin, fullArgs, opts);
+  }
+
+  async emuCmd(serial, args, opts = {}) {
+    if (!serial || !/^emulator-\d+$/.test(serial)) {
+      throw new Error("This Extended Control command is only supported on Android Emulators.");
+    }
+    const { stdout } = await this.adb(serial, ["emu", ...args], { timeout: 10_000, ...opts });
+    if (/^KO:/m.test(stdout)) {
+      throw new Error(stdout.trim());
+    }
+    return stdout.replace(/\r?\nOK\s*$/, "").trim();
+  }
+
+  async listAvds() {
+    const avdRoot = path.join(os.homedir(), ".android", "avd");
+    const avds = [];
+    let entries = [];
+    try {
+      entries = await fs.readdir(avdRoot);
+    } catch {
+      return avds;
+    }
+
+    for (const entry of entries) {
+      if (!entry.endsWith(".ini")) continue;
+      const avdName = entry.slice(0, -4);
+      try {
+        const iniText = await fs.readFile(path.join(avdRoot, entry), "utf8");
+        const ini = parseIni(iniText);
+        const avdDir = ini.path || path.join(avdRoot, `${avdName}.avd`);
+        let cfg = {};
+        try {
+          cfg = parseIni(await fs.readFile(path.join(avdDir, "config.ini"), "utf8"));
+        } catch {
+          // ignore missing config.ini
+        }
+        const target = ini.target || "";
+        const sysdir = cfg["image.sysdir.1"] || "";
+        const apiMatch = target.match(/android-(\d+)/) || sysdir.match(/android-(\d+)/);
+        const apiLevel = apiMatch ? Number(apiMatch[1]) : null;
+        const androidVer = apiLevel ? androidVersionFromApi(apiLevel) : "";
+        const width = Number(cfg["hw.lcd.width"]) || 1080;
+        const height = Number(cfg["hw.lcd.height"]) || 2400;
+        const density = Number(cfg["hw.lcd.density"]) || 420;
+        const displayName = cfg["avd.ini.displayname"] || avdName.replace(/_/g, " ");
+        const playStore = String(cfg["PlayStore.enabled"] || "").toLowerCase() === "true";
+        const deviceName = cfg["hw.device.name"] || avdName;
+
+        avds.push({
+          avdName,
+          name: displayName,
+          deviceName,
+          manufacturer: cfg["hw.device.manufacturer"] || "Google",
+          apiLevel,
+          androidVersion: androidVer,
+          runtime: apiLevel
+            ? `Android ${androidVer || "?"} · API ${apiLevel}`
+            : "Android AVD",
+          width,
+          height,
+          density,
+          playStore,
+          avdDir,
+          chrome: buildChromeProfile({ name: `${deviceName} ${displayName}`, width, height, density }),
+        });
+      } catch {
+        // skip unreadable AVD ini
+      }
+    }
+
+    avds.sort((a, b) => a.name.localeCompare(b.name));
+    return avds;
+  }
+
+  async listAdbDevices() {
+    let stdout = "";
+    try {
+      const res = await this.adb(null, ["devices", "-l"], { timeout: 8000 });
+      stdout = res.stdout;
+    } catch {
+      return [];
+    }
+
+    const lines = stdout
+      .split(/\r?\n/)
+      .slice(1)
+      .map((l) => l.trim())
+      .filter(Boolean);
+
+    const parsed = [];
+    for (const line of lines) {
+      const parts = line.split(/\s+/);
+      if (parts.length < 2) continue;
+      const serial = parts[0];
+      const adbState = parts[1];
+      const kv = {};
+      for (const tok of parts.slice(2)) {
+        const idx = tok.indexOf(":");
+        if (idx > 0) kv[tok.slice(0, idx)] = tok.slice(idx + 1);
+      }
+      parsed.push({
+        serial,
+        adbState,
+        isEmulator: /^emulator-\d+$/.test(serial),
+        model: (kv.model || "").replace(/_/g, " "),
+        product: kv.product || "",
+        deviceProp: kv.device || "",
+      });
+    }
+
+    // Query live metadata in parallel for connected devices
+    return Promise.all(
+      parsed.map(async (d) => {
+        if (d.adbState !== "device") {
+          return {
+            ...d,
+            state: d.adbState === "offline" ? "Booting" : d.adbState,
+            bootCompleted: false,
+            avdName: null,
+            apiLevel: null,
+            androidVersion: "",
+          };
+        }
+        let avdName = null;
+        if (d.isEmulator) {
+          try {
+            const raw = await this.emuCmd(d.serial, ["avd", "name"], { timeout: 4000 });
+            avdName = raw.split(/\r?\n/)[0]?.trim() || null;
+          } catch {
+            avdName = null;
+          }
+        }
+        let props = {};
+        try {
+          const { stdout: propOut } = await this.adb(
+            d.serial,
+            [
+              "shell",
+              "echo model=$(getprop ro.product.model); echo rel=$(getprop ro.build.version.release); echo sdk=$(getprop ro.build.version.sdk); echo boot=$(getprop sys.boot_completed); echo mfg=$(getprop ro.product.manufacturer)",
+            ],
+            { timeout: 5000 }
+          );
+          props = parseIni(propOut);
+        } catch {
+          // ignore
+        }
+        const bootCompleted = props.boot === "1";
+        const apiLevel = props.sdk ? Number(props.sdk) : null;
+        const androidVersion = props.rel || (apiLevel ? androidVersionFromApi(apiLevel) : "");
+        return {
+          ...d,
+          avdName,
+          model: props.model || d.model || d.serial,
+          manufacturer: props.mfg || "",
+          apiLevel,
+          androidVersion,
+          bootCompleted,
+          state: bootCompleted ? "Running" : "Booting",
+        };
+      })
+    );
+  }
+
+  async listDevices({ onlyRunning = false } = {}) {
+    const [avds, running] = await Promise.all([this.listAvds(), this.listAdbDevices()]);
+    const avdByName = new Map(avds.map((a) => [a.avdName, a]));
+    const matchedAvds = new Set();
+    const stoppingAvds = new Set();
+    const devices = [];
+
+    for (const run of running) {
+      const matched = run.avdName ? avdByName.get(run.avdName) : null;
+      if (this.stoppingSerials.has(run.serial)) {
+        if (matched) stoppingAvds.add(matched.avdName);
+        continue;
+      }
+      if (matched) matchedAvds.add(matched.avdName);
+
+      const width = matched?.width || 1080;
+      const height = matched?.height || 2400;
+      const density = matched?.density || 420;
+      const name = matched?.name || run.model || run.avdName || run.serial;
+      const api = run.apiLevel || matched?.apiLevel || null;
+      const ver = run.androidVersion || matched?.androidVersion || "";
+
+      devices.push({
+        id: run.serial,
+        serial: run.serial,
+        avdName: run.avdName || matched?.avdName || null,
+        name,
+        runtime: api ? `Android ${ver || "?"} · API ${api}` : ver ? `Android ${ver}` : "Android",
+        apiLevel: api,
+        androidVersion: ver,
+        state: run.state,
+        isRunning: run.adbState === "device" && run.bootCompleted,
+        isBooting: run.adbState === "device" && !run.bootCompleted,
+        isStopping: false,
+        bootCompleted: run.bootCompleted,
+        isEmulator: run.isEmulator,
+        kind: run.isEmulator ? "emulator" : "device",
+        playStore: Boolean(matched?.playStore),
+        chrome:
+          matched?.chrome ||
+          buildChromeProfile({ name: `${run.model} ${run.deviceProp}`, width, height, density }),
+      });
+    }
+
+    if (!onlyRunning) {
+      for (const avd of avds) {
+        if (matchedAvds.has(avd.avdName)) continue;
+        const isStopping = stoppingAvds.has(avd.avdName);
+        const isBooting = !isStopping && this.bootingAvds.has(avd.avdName);
+        devices.push({
+          id: `avd:${avd.avdName}`,
+          serial: null,
+          avdName: avd.avdName,
+          name: avd.name,
+          runtime: avd.runtime,
+          apiLevel: avd.apiLevel,
+          androidVersion: avd.androidVersion,
+          state: isStopping ? "Stopping" : isBooting ? "Booting" : "Stopped",
+          isRunning: false,
+          isBooting,
+          isStopping,
+          bootCompleted: false,
+          isEmulator: true,
+          kind: "emulator",
+          playStore: avd.playStore,
+          chrome: avd.chrome,
+        });
+      }
+    }
+
+    // Keep activeId synced cleanly if an AVD just booted into a serial
+    if (this.activeId && this.activeId.startsWith("avd:")) {
+      const targetAvd = this.activeId.slice(4);
+      const booted = devices.find((d) => d.avdName === targetAvd && d.serial);
+      if (booted) this.activeId = booted.id;
+    }
+
+    if (!this.activeId || !devices.some((d) => d.id === this.activeId)) {
+      const preferred =
+        devices.find((d) => d.state === "Running") ||
+        devices.find((d) => d.isRunning) ||
+        devices.find((d) => d.isBooting) ||
+        devices[0] ||
+        null;
+      this.activeId = preferred ? preferred.id : null;
+    }
+
+    return devices;
+  }
+
+  async resolveDevice(deviceQuery, { requireRunning = true } = {}) {
+    const devices = await this.listDevices({ onlyRunning: false });
+    let match = null;
+
+    if (deviceQuery) {
+      const q = String(deviceQuery).trim();
+      const qLower = q.toLowerCase();
+      const cleanAvd = q.startsWith("avd:") ? q.slice(4) : q;
+      match =
+        devices.find((d) => d.id === q || d.serial === q || d.avdName === cleanAvd) ||
+        devices.find(
+          (d) =>
+            d.name.toLowerCase() === qLower ||
+            (d.avdName && d.avdName.toLowerCase() === qLower)
+        ) ||
+        devices.find(
+          (d) =>
+            d.name.toLowerCase().includes(qLower) ||
+            (d.avdName && d.avdName.toLowerCase().includes(qLower))
+        );
+      if (!match) {
+        throw new Error(`Android device or AVD "${deviceQuery}" not found.`);
+      }
+    } else if (this.activeId) {
+      match = devices.find((d) => d.id === this.activeId) || devices[0] || null;
+    } else {
+      match =
+        devices.find((d) => d.state === "Running") ||
+        devices.find((d) => d.isRunning) ||
+        devices[0] ||
+        null;
+    }
+
+    if (!match) {
+      throw new Error(
+        "No Android Emulators (AVDs) or connected Android devices found. Create an AVD in Android Studio or connect a device via ADB."
+      );
+    }
+
+    if (requireRunning && !match.serial) {
+      throw new Error(
+        `AVD "${match.name}" (${match.avdName}) is stopped. Call boot_emulator first (or click Boot in the side pane).`
+      );
+    }
+
+    this.activeId = match.id;
+    return match;
+  }
+
+  async bootEmulator({ avd, headless = true, coldBoot = false, wipeData = false, wait = true } = {}) {
+    const devices = await this.listDevices({ onlyRunning: false });
+    let target = null;
+
+    if (avd) {
+      const q = String(avd).replace(/^avd:/, "").trim().toLowerCase();
+      target =
+        devices.find((d) => d.avdName && d.avdName.toLowerCase() === q) ||
+        devices.find((d) => d.name.toLowerCase() === q) ||
+        devices.find((d) => d.avdName && d.avdName.toLowerCase().includes(q)) ||
+        devices.find((d) => d.name.toLowerCase().includes(q));
+    } else {
+      target =
+        devices.find((d) => d.isEmulator && d.state === "Running") ||
+        devices.find((d) => d.isEmulator && /pixel/i.test(d.name)) ||
+        devices.find((d) => d.isEmulator);
+    }
+
+    if (!target || !target.avdName) {
+      throw new Error(
+        avd
+          ? `AVD "${avd}" not found. Available AVDs: ${devices
+              .filter((d) => d.avdName)
+              .map((d) => d.avdName)
+              .join(", ") || "none"}`
+          : "No Android Virtual Devices (AVDs) found in ~/.android/avd."
+      );
+    }
+
+    // If already running and not requesting wipe/coldBoot, reuse it immediately
+    if (target.serial && target.bootCompleted && !coldBoot && !wipeData) {
+      this.activeId = target.serial;
+      return target;
+    }
+
+    // Wait briefly if a previous shutdown is still saving Quick Boot snapshot
+    if (this.stoppingSerials.size > 0) {
+      const stopWaitUntil = Date.now() + 7000;
+      while (this.stoppingSerials.size > 0 && Date.now() < stopWaitUntil) {
+        await sleep(300);
+      }
+    }
+
+    // If running and user asked for Cold Boot or Wipe Data, shut down first
+    if (target.serial && (coldBoot || wipeData)) {
+      await this.shutdownEmulator(target.serial).catch(() => {});
+      await sleep(800);
+    }
+
+    const alreadyBooting = Boolean(
+      (target.isBooting || this.bootingAvds.has(target.avdName)) && !coldBoot && !wipeData
+    );
+
+    this.bootingAvds.add(target.avdName);
+    try {
+      if (!alreadyBooting) {
+        const emuBin = await this.resolveEmulator();
+        const args = ["-avd", target.avdName, "-no-boot-anim", "-gpu", "host"];
+        if (headless) args.push("-no-window");
+        if (coldBoot) args.push("-no-snapshot-load");
+        if (wipeData) args.push("-wipe-data");
+
+        const child = spawn(emuBin, args, {
+          env: EXEC_ENV,
+          detached: true,
+          stdio: "ignore",
+        });
+        child.unref();
+      }
+
+      if (!wait) {
+        this.activeId = `avd:${target.avdName}`;
+        return { ...target, state: "Booting", isBooting: true };
+      }
+
+      const deadline = Date.now() + 95_000;
+      while (Date.now() < deadline) {
+        await sleep(1200);
+        const list = await this.listDevices({ onlyRunning: true });
+        const booted = list.find(
+          (d) => d.avdName === target.avdName && d.serial && d.bootCompleted
+        );
+        if (booted) {
+          this.activeId = booted.serial;
+          this.displayCache.delete(booted.serial);
+          // Wait briefly for SurfaceFlinger/DisplayManager to settle after boot_completed=1
+          // and wake the screen if Quick Boot snapshot resumed asleep/dozing.
+          await sleep(750);
+          await this.adb(
+            booted.serial,
+            [
+              "shell",
+              "dumpsys power 2>/dev/null | grep -q 'mWakefulness=Awake' || input keyevent 224; wm size >/dev/null 2>&1; true",
+            ],
+            { timeout: 5000 }
+          ).catch(() => {});
+          return booted;
+        }
+      }
+
+      // Return whatever serial came up if still booting
+      const finalList = await this.listDevices({ onlyRunning: true });
+      const partial = finalList.find((d) => d.avdName === target.avdName && d.serial);
+      if (partial) {
+        this.activeId = partial.serial;
+        return partial;
+      }
+      throw new Error(`Timed out waiting for AVD "${target.avdName}" to finish booting.`);
+    } finally {
+      this.bootingAvds.delete(target.avdName);
+    }
+  }
+
+  async _waitSerialGone(serial, timeoutMs = 9000) {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      try {
+        const { stdout } = await this.adb(null, ["devices"], { timeout: 2500 });
+        const stillThere = stdout
+          .split(/\r?\n/)
+          .some((line) => line.trim().startsWith(`${serial}\t`) || line.trim().startsWith(`${serial} `));
+        if (!stillThere) return true;
+      } catch {
+        return true;
+      }
+      await sleep(350);
+    }
+    return false;
+  }
+
+  async shutdownEmulator(deviceQuery) {
+    if (deviceQuery && String(deviceQuery).toLowerCase() === "all") {
+      const running = await this.listAdbDevices();
+      const emus = running.filter((d) => d.isEmulator && d.serial);
+      for (const e of emus) this.stoppingSerials.add(e.serial);
+      try {
+        for (const e of emus) {
+          await this.emuCmd(e.serial, ["kill"]).catch(() => {});
+          this.displayCache.delete(e.serial);
+        }
+        await Promise.all(emus.map((e) => this._waitSerialGone(e.serial, 8000)));
+      } finally {
+        for (const e of emus) this.stoppingSerials.delete(e.serial);
+      }
+      this.activeId = null;
+      return { ok: true, stopped: emus.map((e) => e.serial) };
+    }
+
+    // Look directly at live ADB devices first (so a pre-marked stoppingSerial still resolves!)
+    let targetSerial = null;
+    let targetAvd = null;
+    let targetName = null;
+    const liveAdb = await this.listAdbDevices();
+    if (deviceQuery) {
+      const q = String(deviceQuery).trim();
+      const qClean = q.replace(/^avd:/, "").toLowerCase();
+      const found = liveAdb.find(
+        (d) =>
+          d.serial === q ||
+          (d.avdName && d.avdName.toLowerCase() === qClean) ||
+          (d.model && d.model.toLowerCase() === qClean)
+      );
+      if (found) {
+        if (!found.isEmulator) {
+          throw new Error(`"${found.model || found.serial}" is a physical device and cannot be shut down via emu kill.`);
+        }
+        targetSerial = found.serial;
+        targetAvd = found.avdName;
+        targetName = found.model || found.avdName || found.serial;
+      }
+    } else {
+      const found =
+        liveAdb.find((d) => d.isEmulator && d.serial === this.activeId) ||
+        liveAdb.find((d) => d.isEmulator);
+      if (found) {
+        targetSerial = found.serial;
+        targetAvd = found.avdName;
+        targetName = found.model || found.avdName || found.serial;
+      }
+    }
+
+    if (!targetSerial) {
+      if (deviceQuery) this.stoppingSerials.delete(String(deviceQuery).trim());
+      return { ok: true, serial: null, alreadyStopped: true };
+    }
+
+    this.stoppingSerials.add(targetSerial);
+    try {
+      await this.emuCmd(targetSerial, ["kill"]).catch(async () => {
+        await this.adb(targetSerial, ["shell", "reboot", "-p"]).catch(() => {});
+      });
+      this.displayCache.delete(targetSerial);
+      if (this.activeId === targetSerial) {
+        this.activeId = targetAvd ? `avd:${targetAvd}` : null;
+      }
+      await this._waitSerialGone(targetSerial, 9000);
+      return { ok: true, serial: targetSerial, avdName: targetAvd, name: targetName };
+    } finally {
+      this.stoppingSerials.delete(targetSerial);
+    }
+  }
+
+  async getDisplayInfo(serial, { forceRefresh = false } = {}) {
+    if (!forceRefresh && this.displayCache.has(serial)) {
+      const cached = this.displayCache.get(serial);
+      if (Date.now() - cached.ts < 3500) return cached.info;
+    }
+
+    let physW = 1080;
+    let physH = 2400;
+    let density = 420;
+    let rotation = 0;
+
+    try {
+      const { stdout } = await this.adb(
+        serial,
+        [
+          "shell",
+          "wm size; wm density; dumpsys window displays 2>/dev/null | grep -m1 'mCurrentRotation='; dumpsys input 2>/dev/null | grep -m1 SurfaceOrientation; true",
+        ],
+        { timeout: 6000 }
+      );
+      const overrideSize = stdout.match(/Override size:\s*(\d+)x(\d+)/i);
+      const physSize = stdout.match(/Physical size:\s*(\d+)x(\d+)/i);
+      const sizeMatch = overrideSize || physSize;
+      if (sizeMatch) {
+        physW = Number(sizeMatch[1]);
+        physH = Number(sizeMatch[2]);
+      }
+      const overrideDens = stdout.match(/Override density:\s*(\d+)/i);
+      const physDens = stdout.match(/Physical density:\s*(\d+)/i);
+      const densMatch = overrideDens || physDens;
+      if (densMatch) density = Number(densMatch[1]);
+
+      const rotWord = stdout.match(/mCurrentRotation=ROTATION_(\d+)/);
+      const surfOrient = stdout.match(/SurfaceOrientation:\s*(\d)/);
+      if (rotWord) {
+        rotation = Number(rotWord[1]) % 360;
+      } else if (surfOrient) {
+        rotation = (Number(surfOrient[1]) % 4) * 90;
+      }
+    } catch {
+      // keep defaults
+    }
+
+    const isLandscape = rotation === 90 || rotation === 270;
+    const width = isLandscape ? Math.max(physW, physH) : Math.min(physW, physH);
+    const height = isLandscape ? Math.min(physW, physH) : Math.max(physW, physH);
+    const scale = Number((density / 160).toFixed(2));
+    const info = {
+      width,
+      height,
+      physicalWidth: physW,
+      physicalHeight: physH,
+      density,
+      scale,
+      dpWidth: Math.round((width * 160) / density),
+      dpHeight: Math.round((height * 160) / density),
+      rotation,
+      orientation: isLandscape ? "landscape" : "portrait",
+    };
+
+    this.displayCache.set(serial, { ts: Date.now(), info });
+    return info;
+  }
+
+  async captureScreenshot(serial, { format = "png", savePath, maxWidth = 820 } = {}) {
+    const display = await this.getDisplayInfo(serial, { forceRefresh: true });
+    const fmt = format === "jpeg" ? "jpeg" : "png";
+    const tmpPng = path.join(
+      os.tmpdir(),
+      `agy-android-shot-${Date.now()}-${Math.random().toString(36).slice(2)}.png`
+    );
+    const outTmp = `${tmpPng}.out.${fmt}`;
+
+    try {
+      const { stdout: pngBuf } = await this.adb(serial, ["exec-out", "screencap", "-p"], {
+        encoding: "buffer",
+        timeout: 15_000,
+      });
+      if (!Buffer.isBuffer(pngBuf) || pngBuf.length < 64) {
+        throw new Error("adb screencap returned empty image");
+      }
+      await fs.writeFile(tmpPng, pngBuf);
+
+      if (savePath) {
+        await fs.mkdir(path.dirname(savePath), { recursive: true });
+        if (savePath.toLowerCase().endsWith(".jpg") || savePath.toLowerCase().endsWith(".jpeg")) {
+          await runCmd("sips", ["-s", "format", "jpeg", tmpPng, "--out", savePath], { timeout: 10_000 });
+        } else {
+          await fs.copyFile(tmpPng, savePath);
+        }
+      }
+
+      let readPath = tmpPng;
+      if ((maxWidth && maxWidth > 0) || fmt === "jpeg") {
+        const sipsArgs = [];
+        if (fmt === "jpeg") sipsArgs.push("-s", "format", "jpeg", "-s", "formatOptions", "82");
+        if (maxWidth && maxWidth > 0) sipsArgs.push("-Z", String(maxWidth));
+        sipsArgs.push(tmpPng, "--out", outTmp);
+        try {
+          await runCmd("sips", sipsArgs, { timeout: 10_000 });
+          readPath = outTmp;
+        } catch {
+          readPath = tmpPng;
+        }
+      }
+
+      const data = await fs.readFile(readPath);
+      return {
+        base64: data.toString("base64"),
+        mimeType: readPath === outTmp && fmt === "jpeg" ? "image/jpeg" : "image/png",
+        byteLength: data.length,
+        display,
+        savedPath: savePath || null,
+      };
+    } finally {
+      await fs.rm(tmpPng, { force: true }).catch(() => {});
+      await fs.rm(outTmp, { force: true }).catch(() => {});
+    }
+  }
+
+  parseUiAutomatorXml(xmlText, display) {
+    const startIdx = xmlText.indexOf("<hierarchy");
+    const endIdx = xmlText.lastIndexOf("</hierarchy>");
+    if (startIdx === -1) {
+      throw new Error("uiautomator dump did not return a valid XML hierarchy.");
+    }
+    const xml = endIdx !== -1 ? xmlText.slice(startIdx, endIdx + "</hierarchy>".length) : xmlText.slice(startIdx);
+
+    const nodes = [];
+    const stack = [];
+    const tagRe = /<(\/?)node\b([^>]*?)(\/?)>/g;
+    let m;
+
+    while ((m = tagRe.exec(xml)) !== null) {
+      const isClose = m[1] === "/";
+      const attrStr = m[2];
+      const selfClose = m[3] === "/";
+
+      if (isClose) {
+        stack.pop();
+        continue;
+      }
+
+      const attrs = parseXmlAttrs(attrStr);
+      const rect = parseBounds(attrs.bounds);
+      const parentIndex = stack.length > 0 ? stack[stack.length - 1] : null;
+      const depth = stack.length;
+
+      let myIdx = parentIndex;
+      if (rect && rect.width > 0 && rect.height > 0) {
+        const resourceId = attrs["resource-id"] || "";
+        const shortId = resourceId.includes(":id/") ? resourceId.split(":id/")[1] : resourceId;
+        const text = attrs.text || "";
+        const contentDesc = attrs["content-desc"] || "";
+        const cls = attrs.class || "";
+        const role = shortClassName(cls);
+        const clickable = attrs.clickable === "true";
+        const enabled = attrs.enabled !== "false";
+        const scrollable = attrs.scrollable === "true";
+        const checkable = attrs.checkable === "true";
+        const checked = attrs.checked === "true";
+        const focused = attrs.focused === "true";
+        const selected = attrs.selected === "true";
+        const longClickable = attrs["long-clickable"] === "true";
+
+        const idx = nodes.length;
+        nodes.push({
+          index: idx,
+          parentIndex,
+          depth,
+          role,
+          className: cls,
+          id: resourceId || undefined,
+          shortId: shortId || undefined,
+          label: text || contentDesc || undefined,
+          text: text || undefined,
+          contentDesc: contentDesc || undefined,
+          packageName: attrs.package || undefined,
+          clickable,
+          longClickable,
+          enabled,
+          scrollable,
+          checkable,
+          checked,
+          focused,
+          selected,
+          x: rect.x,
+          y: rect.y,
+          width: rect.width,
+          height: rect.height,
+          cx: Math.round(rect.x + rect.width / 2),
+          cy: Math.round(rect.y + rect.height / 2),
+        });
+        myIdx = idx;
+      }
+
+      if (!selfClose) {
+        stack.push(myIdx);
+      }
+    }
+
+    // Detect foreground package name from non-systemui nodes
+    const appPkg =
+      nodes.find((n) => n.packageName && n.packageName !== "com.android.systemui")?.packageName ||
+      nodes[0]?.packageName ||
+      undefined;
+
+    // Compact filter: keep meaningful nodes (interactive, text/desc, resource-id, or non-trivial containers)
+    const compact = nodes.filter(
+      (n) =>
+        n.text ||
+        n.contentDesc ||
+        n.id ||
+        n.clickable ||
+        n.scrollable ||
+        n.checkable ||
+        n.focused ||
+        /EditText|Button|ImageButton|Switch|CheckBox|RadioButton|Tab|WebView/i.test(n.role)
+    );
+
+    const effectiveList = compact.length > 0 ? compact : nodes;
+    return {
+      appPackage: appPkg,
+      display,
+      elementCount: effectiveList.length,
+      elements: effectiveList,
+      allNodes: nodes,
+    };
+  }
+
+  async describeUI(serial, { mode = "compact", x, y } = {}) {
+    const display = await this.getDisplayInfo(serial, { forceRefresh: true });
+    let xml = "";
+
+    try {
+      const { stdout } = await this.adb(
+        serial,
+        ["shell", "uiautomator dump /sdcard/.agy_ui_dump.xml >/dev/null 2>&1 && cat /sdcard/.agy_ui_dump.xml && rm -f /sdcard/.agy_ui_dump.xml"],
+        { timeout: 15_000 }
+      );
+      xml = stdout;
+    } catch {
+      const { stdout } = await this.adb(serial, ["exec-out", "uiautomator", "dump", "/dev/tty"], {
+        timeout: 15_000,
+      });
+      xml = stdout;
+    }
+
+    if (mode === "raw") {
+      return { mode, display, xml };
+    }
+
+    const parsed = this.parseUiAutomatorXml(xml, display);
+
+    if (mode === "point" && x !== undefined && y !== undefined) {
+      const px = Number(x);
+      const py = Number(y);
+      const hits = parsed.elements
+        .filter((el) => px >= el.x && px <= el.x + el.width && py >= el.y && py <= el.y + el.height)
+        .sort((a, b) => a.width * a.height - b.width * b.height || b.depth - a.depth);
+      return {
+        mode: "point",
+        display,
+        point: { x: px, y: py },
+        element: hits[0] || null,
+        ancestors: hits.slice(1, 6),
+      };
+    }
+
+    if (mode === "full") {
+      return {
+        mode: "full",
+        appPackage: parsed.appPackage,
+        display,
+        elementCount: parsed.allNodes.length,
+        elements: parsed.allNodes,
+      };
+    }
+
+    return {
+      mode: "compact",
+      appPackage: parsed.appPackage,
+      display,
+      elementCount: parsed.elementCount,
+      elements: parsed.elements,
+    };
+  }
+
+  async tap(serial, { x, y, id, text, desc, count = 1, hold = 0 } = {}) {
+    let tx = x;
+    let ty = y;
+    let matched = null;
+
+    if (tx === undefined || ty === undefined) {
+      if (!id && !text && !desc) {
+        throw new Error("tap requires either (x, y) coordinates or one of id, text, desc");
+      }
+      const ui = await this.describeUI(serial, { mode: "compact" });
+      const qId = id ? String(id).toLowerCase() : null;
+      const qText = text ? String(text).toLowerCase() : null;
+      const qDesc = desc ? String(desc).toLowerCase() : null;
+
+      matched =
+        ui.elements.find((el) => {
+          if (qId && !(el.id?.toLowerCase() === qId || el.shortId?.toLowerCase() === qId || el.id?.toLowerCase().includes(qId))) {
+            return false;
+          }
+          if (qText && !(el.text?.toLowerCase() === qText || el.text?.toLowerCase().includes(qText))) {
+            return false;
+          }
+          if (qDesc && !(el.contentDesc?.toLowerCase() === qDesc || el.contentDesc?.toLowerCase().includes(qDesc))) {
+            return false;
+          }
+          return true;
+        }) || null;
+
+      if (!matched) {
+        throw new Error(
+          `No UI element found matching ${JSON.stringify({ id, text, desc })}`
+        );
+      }
+      tx = matched.cx;
+      ty = matched.cy;
+    }
+
+    const rx = Math.round(Number(tx));
+    const ry = Math.round(Number(ty));
+    if (hold && hold > 0) {
+      const holdMs = Math.max(150, Math.min(5000, Math.round(hold * 1000)));
+      await this.adb(serial, ["shell", "input", "swipe", String(rx), String(ry), String(rx), String(ry), String(holdMs)]);
+    } else {
+      const n = Math.max(1, Math.min(5, Math.round(count || 1)));
+      for (let i = 0; i < n; i++) {
+        await this.adb(serial, ["shell", "input", "tap", String(rx), String(ry)]);
+        if (i + 1 < n) await sleep(80);
+      }
+    }
+
+    return { ok: true, x: rx, y: ry, matched: matched ? { role: matched.role, id: matched.id, text: matched.text } : undefined };
+  }
+
+  async swipe(serial, opts = {}) {
+    const { gesture, startX, startY, endX, endY, duration = 0.25 } = opts;
+    const ms = Math.max(40, Math.min(4000, Math.round(Number(duration || 0.25) * 1000)));
+
+    let sx = startX;
+    let sy = startY;
+    let ex = endX;
+    let ey = endY;
+
+    if (gesture) {
+      const d = await this.getDisplayInfo(serial);
+      const w = d.width;
+      const h = d.height;
+      switch (gesture) {
+        case "up":
+          sx = w * 0.5; sy = h * 0.78; ex = w * 0.5; ey = h * 0.24;
+          break;
+        case "down":
+          sx = w * 0.5; sy = h * 0.26; ex = w * 0.5; ey = h * 0.78;
+          break;
+        case "left":
+          sx = w * 0.84; sy = h * 0.5; ex = w * 0.16; ey = h * 0.5;
+          break;
+        case "right":
+          sx = w * 0.16; sy = h * 0.5; ex = w * 0.84; ey = h * 0.5;
+          break;
+        case "back-edge":
+          sx = 8; sy = h * 0.5; ex = w * 0.45; ey = h * 0.5;
+          break;
+        case "home-bar":
+          sx = w * 0.5; sy = h - 12; ex = w * 0.5; ey = h * 0.55;
+          break;
+        case "notifications":
+          sx = w * 0.5; sy = 12; ex = w * 0.5; ey = h * 0.65;
+          break;
+        default:
+          throw new Error(`Unknown swipe gesture "${gesture}"`);
+      }
+    }
+
+    if (sx === undefined || sy === undefined || ex === undefined || ey === undefined) {
+      throw new Error("swipe requires either gesture preset or startX, startY, endX, endY");
+    }
+
+    await this.adb(serial, [
+      "shell",
+      "input",
+      "swipe",
+      String(Math.round(sx)),
+      String(Math.round(sy)),
+      String(Math.round(ex)),
+      String(Math.round(ey)),
+      String(ms),
+    ]);
+
+    return { ok: true, startX: Math.round(sx), startY: Math.round(sy), endX: Math.round(ex), endY: Math.round(ey), durationMs: ms };
+  }
+
+  async typeText(serial, { text, key, keycode, clearFirst = false, pressEnter = false } = {}) {
+    if (clearFirst) {
+      // Ctrl+A + Del (works across Android EditText / WebView)
+      await this.adb(serial, ["shell", "input", "keycombination", "113", "29"]).catch(() => {});
+      await this.adb(serial, ["shell", "input", "keyevent", "67"]).catch(() => {});
+    }
+
+    if (text !== undefined && text !== "") {
+      const s = String(text);
+      if (/^[\x20-\x7e]+$/.test(s)) {
+        await this.adb(serial, ["shell", "input", "text", escapeAdbInputText(s)]);
+      } else {
+        // Unicode / Vietnamese fallback via clipboard + KEYCODE_PASTE (279)
+        await this.setClipboard(serial, s);
+        await sleep(60);
+        await this.adb(serial, ["shell", "input", "keyevent", "279"]);
+      }
+    }
+
+    if (key !== undefined || keycode !== undefined) {
+      const code =
+        keycode !== undefined
+          ? Number(keycode)
+          : ANDROID_KEYCODES[String(key).toLowerCase()];
+      if (!Number.isFinite(code)) {
+        throw new Error(`Unknown Android key "${key}".`);
+      }
+      await this.adb(serial, ["shell", "input", "keyevent", String(code)]);
+    }
+
+    if (pressEnter) {
+      await this.adb(serial, ["shell", "input", "keyevent", "66"]);
+    }
+
+    return { ok: true };
+  }
+
+  async setClipboard(serial, text) {
+    const safe = String(text ?? "");
+    // Android 10+ supports `cmd clipboard set text ...` on API 33+ or via base64/shell
+    try {
+      await this.adb(serial, ["shell", "cmd", "clipboard", "set", "text", safe], { timeout: 5000 });
+      return { ok: true, method: "cmd-clipboard" };
+    } catch {
+      // Fallback: Android Emulator gRPC/console doesn't have CLI clipboard; try service call or broadcast
+      const escaped = safe.replace(/'/g, "'\\''");
+      await this.adb(
+        serial,
+        ["shell", `am broadcast -a clipper.set -e text '${escaped}' >/dev/null 2>&1 || true`],
+        { timeout: 5000 }
+      ).catch(() => {});
+      return { ok: true, method: "fallback" };
+    }
+  }
+
+  async pressButton(serial, { button, longPress = false } = {}) {
+    const b = String(button || "").toLowerCase();
+    if (b === "notifications" || b === "notification-shade") {
+      await this.adb(serial, ["shell", "cmd", "statusbar", "expand-notifications"]);
+      return { ok: true, button: b };
+    }
+    if (b === "quick-settings" || b === "settings-panel") {
+      await this.adb(serial, ["shell", "cmd", "statusbar", "expand-settings"]);
+      return { ok: true, button: b };
+    }
+    if (b === "collapse" || b === "collapse-panels") {
+      await this.adb(serial, ["shell", "cmd", "statusbar", "collapse"]);
+      return { ok: true, button: b };
+    }
+    const code = ANDROID_KEYCODES[b];
+    if (code === undefined) {
+      throw new Error(`Unknown hardware button "${button}".`);
+    }
+    const args = ["shell", "input", "keyevent"];
+    if (longPress) args.push("--longpress");
+    args.push(String(code));
+    await this.adb(serial, args);
+    return { ok: true, button: b, keycode: code, longPress };
+  }
+
+  async rotate(serial, direction) {
+    const dir = String(direction || "left").toLowerCase();
+    let cur = 0;
+    try {
+      const { stdout } = await this.adb(serial, ["shell", "settings get system user_rotation"], { timeout: 4000 });
+      const n = parseInt(stdout.trim(), 10);
+      if (Number.isFinite(n)) cur = ((n % 4) + 4) % 4;
+    } catch {
+      // fallback from displayCache
+      const info = await this.getDisplayInfo(serial);
+      cur = Math.round((info.rotation || 0) / 90) % 4;
+    }
+
+    let next = cur;
+    if (dir === "left") next = (cur + 1) % 4;
+    else if (dir === "right") next = (cur + 3) % 4;
+    else if (dir === "portrait") next = 0;
+    else if (dir === "landscape") next = 1;
+    else if (dir === "landscape-right") next = 3;
+    else if (dir === "portrait-upside-down") next = 2;
+
+    await this.adb(serial, [
+      "shell",
+      `(wm user-rotation lock ${next} 2>/dev/null || true); settings put system accelerometer_rotation 0; settings put system user_rotation ${next}`,
+    ]);
+    if (/^emulator-\d+$/.test(serial)) {
+      // Also update virtual accelerometer like Android Studio Running Devices
+      const accelVectors = ["0:9.81:0", "9.81:0:0", "0:-9.81:0", "-9.81:0:0"];
+      await this.emuCmd(serial, ["sensor", "set", "acceleration", accelVectors[next]], { timeout: 3000 }).catch(() => {});
+    }
+    await sleep(550);
+    this.displayCache.delete(serial);
+    const display = await this.getDisplayInfo(serial, { forceRefresh: true });
+    return { ok: true, direction: dir, userRotation: next, display };
+  }
+
+  async listApps(serial, { includeSystem = false } = {}) {
+    const args = ["shell", "pm", "list", "packages"];
+    if (!includeSystem) args.push("-3");
+    const { stdout } = await this.adb(serial, args, { timeout: 10_000 });
+    const userPkgs = stdout
+      .split(/\r?\n/)
+      .map((l) => l.replace(/^package:/, "").trim())
+      .filter(Boolean);
+
+    const pinned = [
+      { packageName: "com.android.chrome", name: "Chrome", type: "System" },
+      { packageName: "com.android.settings", name: "Settings", type: "System" },
+      { packageName: "com.google.android.apps.maps", name: "Maps", type: "System" },
+      { packageName: "com.android.vending", name: "Play Store", type: "System" },
+      { packageName: "com.google.android.apps.photos", name: "Photos", type: "System" },
+      { packageName: "com.google.android.dialer", name: "Phone", type: "System" },
+      { packageName: "com.google.android.apps.messaging", name: "Messages", type: "System" },
+      { packageName: "com.android.camera2", name: "Camera", type: "System" },
+      { packageName: "com.google.android.youtube", name: "YouTube", type: "System" },
+    ];
+
+    const seen = new Set();
+    const apps = [];
+
+    for (const pkg of userPkgs) {
+      seen.add(pkg);
+      const tail = pkg.split(".").pop() || pkg;
+      const pretty = tail
+        .replace(/[_-]+/g, " ")
+        .replace(/\b\w/g, (c) => c.toUpperCase());
+      apps.push({
+        packageName: pkg,
+        name: pretty,
+        type: includeSystem ? "Installed" : "User",
+      });
+    }
+
+    if (!includeSystem) {
+      // Check which pinned system apps actually exist on this device
+      let allSet = null;
+      try {
+        const { stdout: allOut } = await this.adb(serial, ["shell", "pm", "list", "packages"], { timeout: 8000 });
+        allSet = new Set(
+          allOut
+            .split(/\r?\n/)
+            .map((l) => l.replace(/^package:/, "").trim())
+            .filter(Boolean)
+        );
+      } catch {
+        allSet = null;
+      }
+      for (const p of pinned) {
+        if (seen.has(p.packageName)) continue;
+        if (allSet && !allSet.has(p.packageName)) continue;
+        apps.push(p);
+      }
+    }
+
+    apps.sort((a, b) => {
+      if (a.type !== b.type) return a.type === "User" ? -1 : 1;
+      return a.name.localeCompare(b.name);
+    });
+    return apps;
+  }
+
+  async appControl(serial, { action, packageName, activity, apkPath, url, permission, includeSystem } = {}) {
+    switch (action) {
+      case "list": {
+        const apps = await this.listApps(serial, { includeSystem: Boolean(includeSystem) });
+        return { ok: true, count: apps.length, apps };
+      }
+      case "install": {
+        if (!apkPath) throw new Error("apkPath is required for install");
+        const { stdout } = await this.adb(serial, ["install", "-r", "-g", apkPath], { timeout: 120_000 });
+        return { ok: true, action, apkPath, output: stdout.trim() };
+      }
+      case "uninstall": {
+        if (!packageName) throw new Error("packageName is required for uninstall");
+        const { stdout } = await this.adb(serial, ["uninstall", packageName], { timeout: 30_000 });
+        return { ok: true, action, packageName, output: stdout.trim() };
+      }
+      case "launch": {
+        if (!packageName) throw new Error("packageName is required for launch");
+        if (activity) {
+          const component = activity.includes("/") ? activity : `${packageName}/${activity}`;
+          const { stdout } = await this.adb(serial, ["shell", "am", "start", "-n", component], { timeout: 15_000 });
+          return { ok: true, action, packageName, component, output: stdout.trim() };
+        }
+        // Prefer deterministic launcher activity resolution (`cmd package resolve-activity --brief`)
+        try {
+          const { stdout: resOut } = await this.adb(
+            serial,
+            ["shell", "cmd", "package", "resolve-activity", "--brief", packageName],
+            { timeout: 6000 }
+          );
+          const compLine = resOut
+            .split(/\r?\n/)
+            .map((l) => l.trim())
+            .reverse()
+            .find((l) => l.includes("/") && !l.startsWith("No activity"));
+          if (compLine) {
+            const { stdout } = await this.adb(serial, ["shell", "am", "start", "-n", compLine], { timeout: 15_000 });
+            return { ok: true, action, packageName, component: compLine, output: stdout.trim() };
+          }
+        } catch {
+          // fallback to monkey
+        }
+        const { stdout } = await this.adb(
+          serial,
+          ["shell", "monkey", "-p", packageName, "-c", "android.intent.category.LAUNCHER", "1"],
+          { timeout: 15_000 }
+        );
+        return { ok: true, action, packageName, output: stdout.trim() };
+      }
+      case "force-stop":
+      case "terminate": {
+        if (!packageName) throw new Error("packageName is required for force-stop");
+        await this.adb(serial, ["shell", "am", "force-stop", packageName], { timeout: 10_000 });
+        return { ok: true, action: "force-stop", packageName };
+      }
+      case "clear-data": {
+        if (!packageName) throw new Error("packageName is required for clear-data");
+        const { stdout } = await this.adb(serial, ["shell", "pm", "clear", packageName], { timeout: 15_000 });
+        return { ok: true, action, packageName, output: stdout.trim() };
+      }
+      case "open_url": {
+        if (!url) throw new Error("url is required for open_url");
+        const { stdout } = await this.adb(
+          serial,
+          ["shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", url],
+          { timeout: 15_000 }
+        );
+        return { ok: true, action, url, output: stdout.trim() };
+      }
+      case "grant-permission": {
+        if (!packageName || !permission) throw new Error("packageName and permission are required");
+        await this.adb(serial, ["shell", "pm", "grant", packageName, permission]);
+        return { ok: true, action, packageName, permission };
+      }
+      case "revoke-permission": {
+        if (!packageName || !permission) throw new Error("packageName and permission are required");
+        await this.adb(serial, ["shell", "pm", "revoke", packageName, permission]);
+        return { ok: true, action, packageName, permission };
+      }
+      default:
+        throw new Error(`Unsupported app_control action: ${action}`);
+    }
+  }
+
+  async getExtendedState(serial) {
+    const isEmu = /^emulator-\d+$/.test(serial);
+    const result = {
+      isEmulator: isEmu,
+      appearance: "light",
+      layoutBounds: false,
+      animationScale: 1,
+      battery: { level: 100, status: "charging", ac: true },
+      snapshots: [],
+      recording: this.recordings.has(serial),
+    };
+
+    try {
+      const { stdout } = await this.adb(
+        serial,
+        [
+          "shell",
+          "echo night=$(cmd uimode night 2>/dev/null); echo layout=$(getprop debug.layout); echo anim=$(settings get global animator_duration_scale); dumpsys battery | grep -E 'level:|status:|AC powered:|USB powered:'; true",
+        ],
+        { timeout: 6000 }
+      );
+      if (/night=.*yes/i.test(stdout)) result.appearance = "dark";
+      if (/layout=true/i.test(stdout)) result.layoutBounds = true;
+      const animM = stdout.match(/anim=([0-9.]+)/);
+      if (animM) result.animationScale = Number(animM[1]);
+      const lvlM = stdout.match(/level:\s*(\d+)/);
+      if (lvlM) result.battery.level = Number(lvlM[1]);
+      const acM = stdout.match(/AC powered:\s*(true|false)/i);
+      const usbM = stdout.match(/USB powered:\s*(true|false)/i);
+      result.battery.ac = acM?.[1] === "true" || usbM?.[1] === "true";
+      const stM = stdout.match(/status:\s*(\d+)/);
+      if (stM) {
+        const map = { 2: "charging", 3: "discharging", 4: "not-charging", 5: "full" };
+        result.battery.status = map[Number(stM[1])] || "unknown";
+      }
+    } catch {
+      // ignore
+    }
+
+    if (isEmu) {
+      try {
+        const raw = await this.emuCmd(serial, ["avd", "snapshot", "list"], { timeout: 6000 });
+        const snaps = [];
+        for (const line of raw.split(/\r?\n/)) {
+          const t = line.trim();
+          if (!t || /^List of snapshots/i.test(t) || /^ID\s+TAG/i.test(t) || /^---/.test(t)) continue;
+          const cols = t.split(/\s+/);
+          if (cols.length >= 2) {
+            snaps.push({
+              id: cols[0],
+              tag: cols[1],
+              size: cols[2] || "",
+              date: cols.slice(3, 5).join(" "),
+            });
+          }
+        }
+        result.snapshots = snaps;
+      } catch {
+        result.snapshots = [];
+      }
+    }
+
+    return result;
+  }
+
+  async deviceSettings(serial, opts = {}) {
+    const results = {};
+
+    if (opts.appearance === "dark" || opts.appearance === "light") {
+      await this.adb(serial, ["shell", "cmd", "uimode", "night", opts.appearance === "dark" ? "yes" : "no"]);
+      results.appearance = opts.appearance;
+    }
+
+    if (opts.location && typeof opts.location.lat === "number" && typeof opts.location.lng === "number") {
+      const { lat, lng, altitude, speed } = opts.location;
+      const args = ["geo", "fix", String(lng), String(lat)];
+      if (typeof altitude === "number") args.push(String(altitude));
+      if (typeof speed === "number") args.push("1", String(speed));
+      await this.emuCmd(serial, args);
+      results.location = { lat, lng, altitude };
+    }
+
+    if (opts.battery && typeof opts.battery === "object") {
+      const { level, status, ac } = opts.battery;
+      if (typeof level === "number") {
+        const clamped = Math.max(0, Math.min(100, Math.round(level)));
+        await this.emuCmd(serial, ["power", "capacity", String(clamped)]);
+      }
+      if (typeof ac === "boolean") {
+        await this.emuCmd(serial, ["power", "ac", ac ? "on" : "off"]);
+      }
+      if (status) {
+        await this.emuCmd(serial, ["power", "status", String(status)]);
+      }
+      results.battery = opts.battery;
+    }
+
+    if (opts.network && typeof opts.network === "object") {
+      const { speed, delay, signal, data, voice, airplane } = opts.network;
+      if (speed) await this.emuCmd(serial, ["network", "speed", String(speed)]);
+      if (delay) await this.emuCmd(serial, ["network", "delay", String(delay)]);
+      if (signal !== undefined) {
+        const s = Math.max(0, Math.min(4, Math.round(Number(signal))));
+        await this.emuCmd(serial, ["gsm", "signal-profile", String(s)]);
+      }
+      if (data) await this.emuCmd(serial, ["gsm", "data", String(data)]);
+      if (voice) await this.emuCmd(serial, ["gsm", "voice", String(voice)]);
+      if (typeof airplane === "boolean") {
+        await this.adb(serial, ["shell", "cmd", "connectivity", "airplane-mode", airplane ? "enable" : "disable"]);
+      }
+      results.network = opts.network;
+    }
+
+    if (opts.phone && opts.phone.action) {
+      const num = String(opts.phone.number || "5551234567").replace(/[^\d+*#]/g, "");
+      const act = String(opts.phone.action).toLowerCase();
+      if (!["call", "accept", "cancel", "hold"].includes(act)) {
+        throw new Error(`Unsupported phone action: ${act}`);
+      }
+      await this.emuCmd(serial, ["gsm", act, num]);
+      results.phone = { action: act, number: num };
+    }
+
+    if (opts.sms && opts.sms.message) {
+      const num = String(opts.sms.number || "5551234567").replace(/[^\d+*#]/g, "");
+      await this.emuCmd(serial, ["sms", "send", num, String(opts.sms.message)]);
+      results.sms = { number: num, sent: true };
+    }
+
+    if (opts.fingerprint) {
+      const fingerId = Math.max(1, Math.min(10, Math.round(Number(opts.fingerprint.fingerId || 1))));
+      await this.emuCmd(serial, ["finger", "touch", String(fingerId)]);
+      await sleep(180);
+      await this.emuCmd(serial, ["finger", "remove"]).catch(() => {});
+      results.fingerprint = { fingerId, touched: true };
+    }
+
+    if (opts.snapshot && opts.snapshot.action) {
+      const act = String(opts.snapshot.action).toLowerCase();
+      const name = String(opts.snapshot.name || "quick_snap").replace(/[^a-zA-Z0-9._-]/g, "_");
+      if (act === "list") {
+        const ext = await this.getExtendedState(serial);
+        results.snapshot = { action: "list", snapshots: ext.snapshots };
+      } else if (act === "save") {
+        await this.emuCmd(serial, ["avd", "snapshot", "save", name], { timeout: 30_000 });
+        results.snapshot = { action: "save", name, ok: true };
+      } else if (act === "load") {
+        await this.emuCmd(serial, ["avd", "snapshot", "load", name], { timeout: 30_000 });
+        this.displayCache.delete(serial);
+        results.snapshot = { action: "load", name, ok: true };
+      } else if (act === "delete") {
+        await this.emuCmd(serial, ["avd", "snapshot", "delete", name], { timeout: 20_000 });
+        results.snapshot = { action: "delete", name, ok: true };
+      } else {
+        throw new Error(`Unsupported snapshot action: ${act}`);
+      }
+    }
+
+    if (typeof opts.layoutBounds === "boolean") {
+      await this.adb(serial, [
+        "shell",
+        `setprop debug.layout ${opts.layoutBounds ? "true" : "false"} && service call activity 1599295570 >/dev/null 2>&1 || true`,
+      ]);
+      results.layoutBounds = opts.layoutBounds;
+    }
+
+    if (opts.demoStatusBar === "demo") {
+      await this.adb(serial, [
+        "shell",
+        [
+          "settings put global sysui_demo_allowed 1",
+          "am broadcast -a com.android.systemui.demo -e command enter",
+          "am broadcast -a com.android.systemui.demo -e command clock -e hhmm 1200",
+          "am broadcast -a com.android.systemui.demo -e command battery -e level 100 -e plugged false",
+          "am broadcast -a com.android.systemui.demo -e command network -e wifi show -e level 4",
+          "am broadcast -a com.android.systemui.demo -e command notifications -e visible false",
+        ].join(" && "),
+      ]);
+      results.demoStatusBar = "demo";
+    } else if (opts.demoStatusBar === "clear") {
+      await this.adb(serial, ["shell", "am broadcast -a com.android.systemui.demo -e command exit"]);
+      results.demoStatusBar = "clear";
+    }
+
+    if (typeof opts.animationScale === "number") {
+      const sc = Math.max(0, Math.min(5, opts.animationScale));
+      await this.adb(serial, [
+        "shell",
+        `settings put global window_animation_scale ${sc} && settings put global transition_animation_scale ${sc} && settings put global animator_duration_scale ${sc}`,
+      ]);
+      results.animationScale = sc;
+    }
+
+    if (typeof opts.clipboardText === "string") {
+      await this.setClipboard(serial, opts.clipboardText);
+      results.clipboard = "updated";
+    }
+
+    return { ok: true, applied: results };
+  }
+
+  async toggleRecording(serial) {
+    if (this.recordings.has(serial)) {
+      const rec = this.recordings.get(serial);
+      this.recordings.delete(serial);
+      // Gracefully stop device-side screenrecord so MP4 moov atom finalizes cleanly
+      await this.adb(serial, ["shell", "pkill -INT screenrecord || true"], { timeout: 5000 }).catch(() => {});
+      await sleep(900);
+      try {
+        rec.proc.kill("SIGTERM");
+      } catch {
+        // ignore
+      }
+      await fs.mkdir(path.dirname(rec.localPath), { recursive: true });
+      await this.adb(serial, ["pull", rec.remotePath, rec.localPath], { timeout: 30_000 });
+      await this.adb(serial, ["shell", "rm", "-f", rec.remotePath]).catch(() => {});
+      return { ok: true, recording: false, savedPath: rec.localPath };
+    }
+
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+    const remotePath = `/sdcard/agy_rec_${Date.now()}.mp4`;
+    const localPath = path.join(os.homedir(), "Desktop", `Android-Recording-${stamp}.mp4`);
+    const adbBin = await this.resolveAdb();
+    const proc = spawn(adbBin, ["-s", serial, "shell", "screenrecord", "--time-limit", "180", remotePath], {
+      env: EXEC_ENV,
+      stdio: "ignore",
+    });
+    proc.on("close", () => {
+      if (this.recordings.get(serial)?.proc === proc) {
+        this.recordings.delete(serial);
+      }
+    });
+    this.recordings.set(serial, { proc, remotePath, localPath, startedAt: Date.now() });
+    return { ok: true, recording: true, localPath };
+  }
+
+  async readLogs(serial, { packageName, tag, level = "I", grep, lines = 120, clear = false } = {}) {
+    if (clear) {
+      await this.adb(serial, ["logcat", "-c"], { timeout: 5000 });
+      return { ok: true, cleared: true, lineCount: 0, logs: "" };
+    }
+    const maxLines = Math.max(10, Math.min(500, Math.round(Number(lines) || 120)));
+    const args = ["logcat", "-d", "-v", "time", "-t", String(maxLines)];
+
+    if (packageName) {
+      try {
+        const { stdout: pidOut } = await this.adb(serial, ["shell", "pidof", "-s", packageName], { timeout: 4000 });
+        const pid = pidOut.trim();
+        if (pid && /^\d+$/.test(pid)) {
+          args.push("--pid", pid);
+        }
+      } catch {
+        // fallback to unfiltered if app not currently running
+      }
+    }
+
+    const lvl = /^[VDIWEF]$/i.test(String(level || "")) ? String(level).toUpperCase() : "I";
+    if (tag) {
+      args.push("-s", `${tag}:${lvl}`);
+    } else {
+      args.push(`*:${lvl}`);
+    }
+
+    const { stdout } = await this.adb(serial, args, { timeout: 10_000 });
+    let rows = stdout.split(/\r?\n/);
+    if (grep) {
+      const needle = String(grep).toLowerCase();
+      rows = rows.filter((r) => r.toLowerCase().includes(needle));
+    }
+    const text = rows.slice(-maxLines).join("\n").trim();
+    return {
+      ok: true,
+      lineCount: text ? text.split("\n").length : 0,
+      logs: text,
+    };
+  }
+}

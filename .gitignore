@@ -1,0 +1,16 @@
+# Dependencies
+node_modules/
+
+# Compiled native macOS binary (built automatically per-architecture by scripts/install.sh)
+plugins/ios-simulator/bin/sim-streamer
+
+# User-specific runtime data
+plugins/android-emulator/data/
+
+# OS & Editor files
+.DS_Store
+Thumbs.db
+*.log
+*.tmp
+.vscode/
+.idea/

@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "sim": {
+      "command": "/bin/bash",
+      "args": ["${PLUGIN_ROOT}/bin/ios-simulator-mcp"]
+    }
+  }
+}

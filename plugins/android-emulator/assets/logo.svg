@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="16" y1="12" x2="112" y2="116" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#3DDC84"/>
+      <stop offset="100%" stop-color="#0F9D58"/>
+    </linearGradient>
+    <linearGradient id="screen" x1="40" y1="24" x2="88" y2="104" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#14191F"/>
+      <stop offset="100%" stop-color="#0B0F14"/>
+    </linearGradient>
+  </defs>
+  <rect x="12" y="12" width="104" height="104" rx="26" fill="url(#bg)"/>
+  <!-- Phone chassis -->
+  <rect x="37" y="21" width="54" height="86" rx="13" fill="url(#screen)" stroke="#E8FFF2" stroke-opacity="0.28" stroke-width="2"/>
+  <!-- Punch-hole camera -->
+  <circle cx="64" cy="29.5" r="2.6" fill="#2A333D"/>
+  <!-- Android robot head mark inside screen -->
+  <g transform="translate(64 62)">
+    <line x1="-11" y1="-15" x2="-16.5" y2="-23" stroke="#3DDC84" stroke-width="2.6" stroke-linecap="round"/>
+    <line x1="11" y1="-15" x2="16.5" y2="-23" stroke="#3DDC84" stroke-width="2.6" stroke-linecap="round"/>
+    <path d="M-19 2C-19 -9.5 -10.5 -18 0 -18C10.5 -18 19 -9.5 19 2V6C19 7.6 17.6 9 16 9H-16C-17.6 9 -19 7.6 -19 6V2Z" fill="#3DDC84"/>
+    <circle cx="-7.5" cy="-4.5" r="2.2" fill="#0B0F14"/>
+    <circle cx="7.5" cy="-4.5" r="2.2" fill="#0B0F14"/>
+  </g>
+  <!-- Bottom gesture bar -->
+  <rect x="52" y="97.5" width="24" height="3" rx="1.5" fill="#E8FFF2" fill-opacity="0.65"/>
+</svg>

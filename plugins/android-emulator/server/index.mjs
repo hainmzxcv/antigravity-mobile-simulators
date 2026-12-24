@@ -1,0 +1,1270 @@
+import crypto from "node:crypto";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import {
+  registerAppResource,
+  registerAppTool,
+  RESOURCE_MIME_TYPE,
+} from "@modelcontextprotocol/ext-apps/server";
+import { z } from "zod";
+import { AndroidManager } from "./android.mjs";
+import { AndroidStreamServer } from "./stream_ws.mjs";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const APP_URI = "ui://android-emulator/app.html";
+const APP_HTML_PATH =
+  process.env.ANDROID_EMULATOR_APP_HTML || path.resolve(__dirname, "../ui/app.html");
+const GPS_PRESETS_PATH = path.resolve(__dirname, "../data/gps-presets.json");
+
+async function loadGpsPresets() {
+  try {
+    const raw = await fs.readFile(GPS_PRESETS_PATH, "utf8");
+    const arr = JSON.parse(raw);
+    if (!Array.isArray(arr)) return [];
+    return arr
+      .filter((p) => p && typeof p.name === "string" && Number.isFinite(Number(p.lat)) && Number.isFinite(Number(p.lng)))
+      .map((p) => ({
+        id: String(p.id || crypto.randomBytes(4).toString("hex")),
+        name: String(p.name).trim().slice(0, 48),
+        lat: Number(p.lat),
+        lng: Number(p.lng),
+        altitude: Number.isFinite(Number(p.altitude)) ? Number(p.altitude) : 15,
+      }));
+  } catch {
+    return [];
+  }
+}
+
+async function writeGpsPresets(list) {
+  await fs.mkdir(path.dirname(GPS_PRESETS_PATH), { recursive: true });
+  await fs.writeFile(GPS_PRESETS_PATH, JSON.stringify(list, null, 2), "utf8");
+  return list;
+}
+
+async function saveGpsPreset(payload = {}) {
+  const name = String(payload.name || "").trim().slice(0, 48);
+  const lat = Number(payload.lat);
+  const lng = Number(payload.lng);
+  const altitude = Number.isFinite(Number(payload.altitude)) ? Number(payload.altitude) : 15;
+  if (!name) throw new Error("Preset name is required.");
+  if (!Number.isFinite(lat) || lat < -90 || lat > 90) throw new Error("Latitude must be between -90 and 90.");
+  if (!Number.isFinite(lng) || lng < -180 || lng > 180) throw new Error("Longitude must be between -180 and 180.");
+
+  const list = await loadGpsPresets();
+  const id = payload.id ? String(payload.id) : crypto.randomBytes(5).toString("hex");
+  const existingIdx = list.findIndex((p) => p.id === id || p.name.toLowerCase() === name.toLowerCase());
+  const item = {
+    id: existingIdx >= 0 ? list[existingIdx].id : id,
+    name,
+    lat: Number(lat.toFixed(6)),
+    lng: Number(lng.toFixed(6)),
+    altitude: Math.round(altitude),
+  };
+  if (existingIdx >= 0) list[existingIdx] = item;
+  else list.unshift(item);
+  await writeGpsPresets(list.slice(0, 32));
+  return { item, gpsPresets: list.slice(0, 32) };
+}
+
+async function deleteGpsPreset(id) {
+  const targetId = String(id || "");
+  const list = await loadGpsPresets();
+  const next = list.filter((p) => p.id !== targetId);
+  await writeGpsPresets(next);
+  return { gpsPresets: next };
+}
+
+const android = new AndroidManager();
+const streamServer = new AndroidStreamServer(android);
+const MAX_COMPONENT_SNAPSHOTS = 32;
+const componentSnapshots = new Map();
+
+function saveComponentSnapshot({ base64, mimeType = "image/png", label = "Android Component" }) {
+  const clean = String(base64 || "")
+    .replace(/^data:image\/[a-z+]+;base64,/i, "")
+    .trim();
+  if (!clean) throw new Error("Empty component snapshot image data");
+  const approxBytes = Math.floor((clean.length * 3) / 4);
+  if (approxBytes > 2_500_000) throw new Error("Component snapshot exceeds 2.5 MB limit");
+
+  const id = crypto.randomBytes(6).toString("hex");
+  const uri = `android-emulator://component/${id}.png`;
+  componentSnapshots.set(id, {
+    id,
+    uri,
+    base64: clean,
+    mimeType: mimeType === "image/jpeg" ? "image/jpeg" : "image/png",
+    label: String(label || "Android Component").slice(0, 120),
+    createdAt: Date.now(),
+  });
+  while (componentSnapshots.size > MAX_COMPONENT_SNAPSHOTS) {
+    const oldestKey = componentSnapshots.keys().next().value;
+    componentSnapshots.delete(oldestKey);
+  }
+  return componentSnapshots.get(id);
+}
+
+const server = new McpServer({
+  name: "android-emulator",
+  version: "1.0.0",
+});
+
+function getResourceMeta() {
+  const conn = streamServer.getConnectionInfo();
+  const uiMeta = { prefersBorder: false };
+  if (conn) {
+    uiMeta.csp = {
+      connectDomains: [conn.wsOrigin, conn.wsOrigin.replace(/^ws:/, "http:")],
+    };
+  }
+  return { ui: uiMeta };
+}
+
+function registerUiResource() {
+  const meta = getResourceMeta();
+  registerAppResource(
+    server,
+    "Android Emulator View",
+    APP_URI,
+    {
+      description:
+        "Live 60/120 FPS interactive Android Emulator & device viewer with Android Studio Extended Controls inside Antigravity",
+      mimeType: RESOURCE_MIME_TYPE,
+      _meta: meta,
+    },
+    async () => {
+      const html = await fs.readFile(APP_HTML_PATH, "utf8");
+      const currentMeta = getResourceMeta();
+      return {
+        contents: [
+          {
+            uri: APP_URI,
+            mimeType: RESOURCE_MIME_TYPE,
+            text: html,
+            _meta: currentMeta,
+          },
+        ],
+      };
+    }
+  );
+}
+
+function registerComponentSnapshotResource() {
+  const template = new ResourceTemplate("android-emulator://component/{id}.png", {
+    list: async () => ({
+      resources: Array.from(componentSnapshots.values()).map((entry) => ({
+        uri: entry.uri,
+        name: `component-${entry.id}.png`,
+        title: entry.label,
+        description: `Cropped Android UI component snapshot: ${entry.label}`,
+        mimeType: entry.mimeType,
+      })),
+    }),
+  });
+
+  server.registerResource(
+    "android-component-snapshot",
+    template,
+    {
+      title: "Android UI Component Snapshot",
+      description: "Cropped PNG screenshot of an inspected Android UI component attached to chat",
+      mimeType: "image/png",
+    },
+    async (uri, variables) => {
+      const id = String(variables?.id || "");
+      const entry = componentSnapshots.get(id);
+      if (!entry) {
+        throw new Error(`Component snapshot '${id}' not found or expired.`);
+      }
+      return {
+        contents: [
+          {
+            uri: uri.href,
+            mimeType: entry.mimeType,
+            blob: entry.base64,
+          },
+        ],
+      };
+    }
+  );
+}
+
+function jsonText(obj) {
+  return JSON.stringify(obj, null, 2);
+}
+
+function errorResult(err) {
+  return {
+    isError: true,
+    content: [{ type: "text", text: `Error: ${err?.message || String(err)}` }],
+  };
+}
+
+async function buildUiState(requestedDevice) {
+  const devices = await android.listDevices({ onlyRunning: false });
+  const scrcpyReady = Boolean(await android.findScrcpyServer());
+
+  let active = null;
+  if (requestedDevice) {
+    try {
+      active = await android.resolveDevice(requestedDevice, { requireRunning: false });
+    } catch {
+      active = null;
+    }
+  }
+  if (!active && android.activeId) {
+    active = devices.find((d) => d.id === android.activeId) || null;
+  }
+  if (!active) {
+    active =
+      devices.find((d) => d.state === "Running") ||
+      devices.find((d) => d.isRunning) ||
+      devices[0] ||
+      null;
+  }
+
+  let display = null;
+  let apps = [];
+  let extended = null;
+
+  if (active && active.serial && active.isRunning) {
+    android.activeId = active.id;
+    try {
+      display = await android.getDisplayInfo(active.serial);
+    } catch {
+      display = {
+        width: active.chrome?.nativeWidth || 1080,
+        height: active.chrome?.nativeHeight || 2400,
+        density: active.chrome?.density || 420,
+        scale: Number(((active.chrome?.density || 420) / 160).toFixed(2)),
+        rotation: 0,
+        orientation: "portrait",
+      };
+    }
+    try {
+      apps = await android.listApps(active.serial);
+    } catch {
+      apps = [];
+    }
+    try {
+      extended = await android.getExtendedState(active.serial);
+    } catch {
+      extended = null;
+    }
+  } else if (active) {
+    android.activeId = active.id;
+    display = {
+      width: active.chrome?.nativeWidth || 1080,
+      height: active.chrome?.nativeHeight || 2400,
+      density: active.chrome?.density || 420,
+      scale: Number(((active.chrome?.density || 420) / 160).toFixed(2)),
+      rotation: 0,
+      orientation: "portrait",
+    };
+  }
+
+  const conn = streamServer.getConnectionInfo();
+  const gpsPresets = await loadGpsPresets();
+  return {
+    scrcpyReady,
+    stream: conn
+      ? {
+          wsOrigin: conn.wsOrigin,
+          wsUrl:
+            active && active.serial && active.isRunning
+              ? `${conn.wsOrigin}/?serial=${encodeURIComponent(active.serial)}&fps=60&maxSize=1600`
+              : null,
+          mode: scrcpyReady ? "h264-ws" : "screencap",
+        }
+      : { wsOrigin: null, wsUrl: null, mode: "screencap" },
+    devices,
+    activeDevice: active,
+    display,
+    apps,
+    extended,
+    gpsPresets,
+  };
+}
+
+// =============================================================================
+// 1. Primary UI Entrypoint Tool: open_emulator (Side Pane + Global)
+// =============================================================================
+registerAppTool(
+  server,
+  "open_emulator",
+  {
+    title: "Android Emulator",
+    description:
+      "Open or focus the live interactive Android Emulator side pane inside Antigravity. Optionally boots an AVD (headless embedded by default) and launches a package or deep link URL. All arguments are optional.",
+    inputSchema: {
+      device: z
+        .string()
+        .optional()
+        .describe("Optional device serial (e.g. 'emulator-5554') or AVD name (e.g. 'Pixel_8'). Defaults to active running device."),
+      boot: z
+        .boolean()
+        .optional()
+        .describe("If true and the target AVD is stopped, boot it automatically."),
+      headless: z
+        .boolean()
+        .optional()
+        .describe("When booting an AVD, run embedded without a separate QEMU window (default true)."),
+      packageName: z
+        .string()
+        .optional()
+        .describe("Optional Android package name to launch after opening."),
+      url: z.string().optional().describe("Optional URL or deep link to open on the device."),
+    },
+    _meta: {
+      ui: { resourceUri: APP_URI },
+      "com.google.antigravity/ui": {
+        entrypoints: [
+          { type: "aux_pane", title: "Android Emulator", hideFloatingComposer: true },
+          { type: "global", title: "Android Emulator" },
+        ],
+      },
+    },
+  },
+  async ({ device, boot, headless = true, packageName, url } = {}) => {
+    try {
+      let target = device || undefined;
+      if (boot) {
+        streamServer.broadcastEvent({ type: "booting", avd: device || "Android AVD" });
+        try {
+          const booted = await android.bootEmulator({ avd: device, headless, wait: true });
+          if (booted?.serial) streamServer.stopForSerial(booted.serial, { notify: false, reason: "Fresh boot" });
+          target = booted.serial || booted.id;
+          streamServer.broadcastEvent({ type: "state_changed", reason: "booted", activeId: target });
+        } catch (bootErr) {
+          streamServer.broadcastEvent({ type: "state_changed", reason: "boot_failed" });
+          throw bootErr;
+        }
+      }
+
+      const uiState = await buildUiState(target);
+
+      if (uiState.activeDevice?.serial && uiState.activeDevice.isRunning) {
+        if (packageName) {
+          await android.appControl(uiState.activeDevice.serial, { action: "launch", packageName });
+        }
+        if (url) {
+          await android.appControl(uiState.activeDevice.serial, { action: "open_url", url });
+        }
+      }
+
+      const dev = uiState.activeDevice;
+      const summary = dev
+        ? `Opened Android Emulator pane for ${dev.name} (${dev.runtime}, ${dev.state}${
+            dev.serial ? `, ${dev.serial}` : ""
+          })${
+            uiState.display
+              ? ` — screen ${uiState.display.width}x${uiState.display.height}px (${uiState.display.orientation})`
+              : ""
+          }.`
+        : "Opened Android Emulator pane. No AVDs or connected Android devices were detected.";
+
+      return {
+        content: [{ type: "text", text: summary }],
+        structuredContent: uiState,
+      };
+    } catch (err) {
+      return errorResult(err);
+    }
+  }
+);
+
+// =============================================================================
+// 2. Agent-facing Tools (Device Lifecycle, Vision, Input, Extended Controls, Logs)
+// =============================================================================
+server.registerTool(
+  "list_emulators",
+  {
+    title: "List Android Emulators & Devices",
+    description:
+      "List all running Android Emulators, connected physical Android devices, and available AVDs with API levels, resolutions, and states.",
+    inputSchema: {
+      onlyRunning: z.boolean().optional().describe("If true, only return running/connected devices."),
+    },
+  },
+  async ({ onlyRunning = false } = {}) => {
+    try {
+      const devices = await android.listDevices({ onlyRunning });
+      return {
+        content: [
+          {
+            type: "text",
+            text: jsonText({ activeId: android.activeId, count: devices.length, devices }),
+          },
+        ],
+      };
+    } catch (err) {
+      return errorResult(err);
+    }
+  }
+);
+
+server.registerTool(
+  "boot_emulator",
+  {
+    title: "Boot Android Emulator AVD",
+    description:
+      "Boot an Android Virtual Device (AVD) embedded headless (default) or windowed, and wait until Android finishes booting.",
+    inputSchema: {
+      avd: z
+        .string()
+        .optional()
+        .describe("AVD name or display name (e.g. 'Pixel_8'). Defaults to first available Pixel/AVD."),
+      headless: z
+        .boolean()
+        .optional()
+        .describe("Run embedded with -no-window so it stays cleanly inside Antigravity (default true)."),
+      coldBoot: z.boolean().optional().describe("Perform a fresh cold boot (-no-snapshot-load)."),
+      wipeData: z.boolean().optional().describe("Wipe user data before booting (-wipe-data)."),
+    },
+  },
+  async ({ avd, headless = true, coldBoot = false, wipeData = false } = {}) => {
+    try {
+      streamServer.broadcastEvent({ type: "booting", avd: avd || "Android AVD" });
+      const booted = await android.bootEmulator({ avd, headless, coldBoot, wipeData, wait: true });
+      if (booted?.serial) streamServer.stopForSerial(booted.serial, { notify: false, reason: "Fresh boot" });
+      streamServer.broadcastEvent({ type: "state_changed", reason: "booted", activeId: booted?.serial || booted?.id });
+      return { content: [{ type: "text", text: jsonText(booted) }] };
+    } catch (err) {
+      streamServer.broadcastEvent({ type: "state_changed", reason: "boot_failed" });
+      return errorResult(err);
+    }
+  }
+);
+
+server.registerTool(
+  "shutdown_emulator",
+  {
+    title: "Shutdown Android Emulator",
+    description: "Stop a running Android Emulator by serial, AVD name, or 'all'.",
+    inputSchema: {
+      device: z.string().optional().describe("Emulator serial, AVD name, or 'all'. Defaults to active emulator."),
+    },
+  },
+  async ({ device } = {}) => {
+    try {
+      const markedStopping = [];
+      if (device && device.toLowerCase() === "all") {
+        for (const s of [...streamServer.streams.keys()]) {
+          android.stoppingSerials.add(s);
+          markedStopping.push(s);
+          streamServer.stopForSerial(s, { notify: true, reason: "Emulator stopped" });
+        }
+      } else {
+        const target = await android.resolveDevice(device, { requireRunning: false }).catch(() => null);
+        if (target?.serial) {
+          android.stoppingSerials.add(target.serial);
+          markedStopping.push(target.serial);
+          streamServer.stopForSerial(target.serial, { notify: true, reason: "Emulator stopped" });
+        }
+      }
+      let res;
+      try {
+        res = await android.shutdownEmulator(device);
+      } finally {
+        for (const s of markedStopping) android.stoppingSerials.delete(s);
+      }
+      streamServer.broadcastEvent({ type: "state_changed", reason: "shutdown", serial: res?.serial || null });
+      return { content: [{ type: "text", text: jsonText(res) }] };
+    } catch (err) {
+      return errorResult(err);
+    }
+  }
+);
+
+server.registerTool(
+  "screenshot",
+  {
+    title: "Android Screenshot",
+    description:
+      "Capture a live screenshot from the active Android Emulator or device and return it as an image with display dimensions.",
+    inputSchema: {
+      device: z.string().optional().describe("Device serial or AVD name."),
+      format: z.enum(["png", "jpeg"]).optional().describe("Image format (default 'jpeg' for smaller payloads)."),
+      savePath: z.string().optional().describe("Optional absolute file path to also save full-resolution capture."),
+    },
+  },
+  async ({ device, format = "jpeg", savePath } = {}) => {
+    try {
+      const target = await android.resolveDevice(device);
+      const shot = await android.captureScreenshot(target.serial, { format, savePath });
+      return {
+        content: [
+          { type: "image", data: shot.base64, mimeType: shot.mimeType },
+          {
+            type: "text",
+            text: jsonText({
+              device: target.name,
+              serial: target.serial,
+              width: shot.display.width,
+              height: shot.display.height,
+              density: shot.display.density,
+              orientation: shot.display.orientation,
+              rotation: shot.display.rotation,
+              savedPath: shot.savedPath,
+            }),
+          },
+        ],
+      };
+    } catch (err) {
+      return errorResult(err);
+    }
+  }
+);
+
+server.registerTool(
+  "describe_ui",
+  {
+    title: "Inspect Android UI Hierarchy",
+    description:
+      "Dump and parse the Android uiautomator view hierarchy to discover views, resource-ids, text, content-desc, states, and exact pixel coordinates (x, y, width, height, cx, cy).",
+    inputSchema: {
+      device: z.string().optional().describe("Device serial or AVD name."),
+      mode: z
+        .enum(["compact", "full", "point", "raw"])
+        .optional()
+        .describe("'compact' (default): meaningful views; 'full': all nodes; 'point': deepest view at (x,y); 'raw': XML."),
+      x: z.number().optional().describe("Pixel X coordinate (for mode='point')."),
+      y: z.number().optional().describe("Pixel Y coordinate (for mode='point')."),
+    },
+  },
+  async ({ device, mode = "compact", x, y } = {}) => {
+    try {
+      const target = await android.resolveDevice(device);
+      const res = await android.describeUI(target.serial, { mode, x, y });
+      return {
+        content: [{ type: "text", text: jsonText({ device: target.name, serial: target.serial, ...res }) }],
+      };
+    } catch (err) {
+      return errorResult(err);
+    }
+  }
+);
+
+server.registerTool(
+  "tap",
+  {
+    title: "Tap Android Screen",
+    description:
+      "Tap the Android screen by pixel coordinates (x, y) or by selector (resource-id, text, or content-desc). Supports multi-tap and long-press.",
+    inputSchema: {
+      device: z.string().optional().describe("Device serial or AVD name."),
+      x: z.number().optional().describe("Pixel X coordinate."),
+      y: z.number().optional().describe("Pixel Y coordinate."),
+      id: z.string().optional().describe("Android resource-id (full or short ID)."),
+      text: z.string().optional().describe("Visible text selector."),
+      desc: z.string().optional().describe("Accessibility content-desc selector."),
+      count: z.number().int().min(1).max(5).optional().describe("Tap count (e.g. 2 for double-tap)."),
+      hold: z.number().min(0).max(5).optional().describe("Long-press duration in seconds."),
+    },
+  },
+  async (args = {}) => {
+    try {
+      const target = await android.resolveDevice(args.device);
+      const res = await android.tap(target.serial, args);
+      return { content: [{ type: "text", text: jsonText({ device: target.name, ...res }) }] };
+    } catch (err) {
+      return errorResult(err);
+    }
+  }
+);
+
+server.registerTool(
+  "swipe",
+  {
+    title: "Swipe / Scroll Android Screen",
+    description:
+      "Perform a swipe or gesture between pixel coordinates (startX, startY) -> (endX, endY), or use a preset ('up', 'down', 'left', 'right', 'back-edge', 'home-bar', 'notifications').",
+    inputSchema: {
+      device: z.string().optional().describe("Device serial or AVD name."),
+      gesture: z
+        .enum(["up", "down", "left", "right", "back-edge", "home-bar", "notifications"])
+        .optional()
+        .describe("High-level gesture preset."),
+      startX: z.number().optional().describe("Start pixel X."),
+      startY: z.number().optional().describe("Start pixel Y."),
+      endX: z.number().optional().describe("End pixel X."),
+      endY: z.number().optional().describe("End pixel Y."),
+      duration: z.number().min(0.05).max(4).optional().describe("Duration in seconds (default 0.25)."),
+    },
+  },
+  async (args = {}) => {
+    try {
+      const target = await android.resolveDevice(args.device);
+      const res = await android.swipe(target.serial, args);
+      return { content: [{ type: "text", text: jsonText({ device: target.name, ...res }) }] };
+    } catch (err) {
+      return errorResult(err);
+    }
+  }
+);
+
+server.registerTool(
+  "type_text",
+  {
+    title: "Type Text / Android Key",
+    description:
+      "Type text into the focused Android input (supports ASCII and Unicode/Vietnamese via clipboard paste) and/or send an Android key name or keycode.",
+    inputSchema: {
+      device: z.string().optional().describe("Device serial or AVD name."),
+      text: z.string().optional().describe("Text to type."),
+      key: z
+        .string()
+        .optional()
+        .describe("Key name: enter, backspace, tab, escape, space, up, down, left, right, search, back, home."),
+      keycode: z.number().int().min(0).max(400).optional().describe("Raw Android KEYCODE_* integer."),
+      clearFirst: z.boolean().optional().describe("Select all and delete before typing."),
+      pressEnter: z.boolean().optional().describe("Press Enter after typing."),
+    },
+  },
+  async (args = {}) => {
+    try {
+      const target = await android.resolveDevice(args.device);
+      const activeStream = streamServer.streams.get(target.serial);
+      if (activeStream && args.text && !args.clearFirst && !args.key && args.keycode === undefined) {
+        if (activeStream.sendText(args.text)) {
+          if (args.pressEnter) activeStream.sendKeyPress(66);
+          return { content: [{ type: "text", text: jsonText({ ok: true, device: target.name, nativeScrcpy: true }) }] };
+        }
+      }
+      const res = await android.typeText(target.serial, args);
+      return { content: [{ type: "text", text: jsonText({ device: target.name, ...res }) }] };
+    } catch (err) {
+      return errorResult(err);
+    }
+  }
+);
+
+server.registerTool(
+  "press_button",
+  {
+    title: "Android Hardware Button / Rotate",
+    description:
+      "Press an Android hardware/navigation button (back, home, recents, power, volume-up, volume-down, mute, camera, menu, notifications, quick-settings, collapse) or rotate device orientation.",
+    inputSchema: {
+      device: z.string().optional().describe("Device serial or AVD name."),
+      button: z
+        .enum([
+          "back",
+          "home",
+          "recents",
+          "power",
+          "volume-up",
+          "volume-down",
+          "mute",
+          "camera",
+          "menu",
+          "notifications",
+          "quick-settings",
+          "collapse",
+        ])
+        .optional()
+        .describe("Hardware or navigation button to press."),
+      longPress: z.boolean().optional().describe("Long-press the button (e.g. power menu)."),
+      rotate: z
+        .enum(["left", "right", "portrait", "landscape"])
+        .optional()
+        .describe("Rotate screen orientation."),
+    },
+  },
+  async ({ device, button, longPress = false, rotate } = {}) => {
+    try {
+      const target = await android.resolveDevice(device);
+      const activeStream = streamServer.streams.get(target.serial);
+      if (rotate) {
+        const res = await android.rotate(target.serial, rotate);
+        if (activeStream && res?.display) {
+          activeStream.broadcastJson({
+            type: "meta",
+            serial: target.serial,
+            display: res.display,
+            videoWidth: activeStream.videoWidth,
+            videoHeight: activeStream.videoHeight,
+            fps: activeStream.fps,
+          });
+        }
+        return { content: [{ type: "text", text: jsonText({ device: target.name, ...res }) }] };
+      }
+      if (button) {
+        if (activeStream && !longPress && activeStream.sendHardwareButton(button)) {
+          return {
+            content: [{ type: "text", text: jsonText({ ok: true, device: target.name, button, nativeScrcpy: true }) }],
+          };
+        }
+        const res = await android.pressButton(target.serial, { button, longPress });
+        return { content: [{ type: "text", text: jsonText({ device: target.name, ...res }) }] };
+      }
+      throw new Error("Specify either button or rotate.");
+    } catch (err) {
+      return errorResult(err);
+    }
+  }
+);
+
+server.registerTool(
+  "app_control",
+  {
+    title: "Manage Android Apps",
+    description:
+      "List installed packages, install an APK, uninstall, launch an app/activity, force-stop, clear app data, open a deep link URL, or grant/revoke runtime permissions.",
+    inputSchema: {
+      device: z.string().optional().describe("Device serial or AVD name."),
+      action: z.enum([
+        "list",
+        "install",
+        "uninstall",
+        "launch",
+        "force-stop",
+        "clear-data",
+        "open_url",
+        "grant-permission",
+        "revoke-permission",
+      ]),
+      packageName: z.string().optional().describe("Android package name (e.g. 'com.android.chrome')."),
+      activity: z.string().optional().describe("Optional activity class for launch."),
+      apkPath: z.string().optional().describe("Path to .apk file for install."),
+      url: z.string().optional().describe("URL or deep link for open_url."),
+      permission: z.string().optional().describe("Android permission (e.g. 'android.permission.CAMERA')."),
+      includeSystem: z.boolean().optional().describe("Include all system packages when action='list'."),
+    },
+  },
+  async (args = {}) => {
+    try {
+      const target = await android.resolveDevice(args.device);
+      const res = await android.appControl(target.serial, args);
+      return { content: [{ type: "text", text: jsonText({ device: target.name, serial: target.serial, ...res }) }] };
+    } catch (err) {
+      return errorResult(err);
+    }
+  }
+);
+
+server.registerTool(
+  "device_settings",
+  {
+    title: "Android Studio Extended Controls",
+    description:
+      "Control Android Studio Extended Controls: dark/light theme, GPS location, battery level & charging, cellular/network speed & airplane mode, incoming phone call, simulated SMS, fingerprint touch, AVD snapshots, Show Layout Bounds, Demo status bar, clipboard, and animation scale.",
+    inputSchema: {
+      device: z.string().optional().describe("Device serial or AVD name."),
+      appearance: z.enum(["dark", "light"]).optional().describe("Set Android Dark/Light mode."),
+      location: z
+        .object({
+          lat: z.number(),
+          lng: z.number(),
+          altitude: z.number().optional(),
+          speed: z.number().optional(),
+        })
+        .optional()
+        .describe("Simulate GPS coordinates."),
+      battery: z
+        .object({
+          level: z.number().min(0).max(100).optional(),
+          status: z.enum(["charging", "discharging", "not-charging", "full", "unknown"]).optional(),
+          ac: z.boolean().optional(),
+        })
+        .optional()
+        .describe("Simulate battery charge level and AC/charging state."),
+      network: z
+        .object({
+          speed: z.enum(["full", "lte", "hsdpa", "umts", "edge", "gprs", "gsm"]).optional(),
+          delay: z.enum(["none", "umts", "edge", "gprs"]).optional(),
+          signal: z.number().int().min(0).max(4).optional(),
+          data: z.enum(["home", "roaming", "searching", "denied", "off", "unregistered"]).optional(),
+          voice: z.enum(["home", "roaming", "searching", "denied", "off", "unregistered"]).optional(),
+          airplane: z.boolean().optional(),
+        })
+        .optional()
+        .describe("Simulate cellular speed, latency, signal bars, or airplane mode."),
+      phone: z
+        .object({
+          action: z.enum(["call", "accept", "cancel", "hold"]),
+          number: z.string(),
+        })
+        .optional()
+        .describe("Simulate an incoming phone call or call state change."),
+      sms: z
+        .object({
+          number: z.string(),
+          message: z.string(),
+        })
+        .optional()
+        .describe("Send a simulated SMS message to the emulator."),
+      fingerprint: z
+        .object({
+          fingerId: z.number().int().min(1).max(10).optional(),
+        })
+        .optional()
+        .describe("Touch the simulated fingerprint sensor (fingerId 1-10)."),
+      snapshot: z
+        .object({
+          action: z.enum(["list", "save", "load", "delete"]),
+          name: z.string().optional(),
+        })
+        .optional()
+        .describe("List, save, load, or delete AVD snapshots."),
+      layoutBounds: z.boolean().optional().describe("Toggle Android 'Show Layout Bounds' developer overlay."),
+      demoStatusBar: z.enum(["demo", "clear"]).optional().describe("Clean 12:00 / 100% status bar for screenshots."),
+      animationScale: z.number().min(0).max(5).optional().describe("Set system animation scale (0 disables animations)."),
+      clipboardText: z.string().optional().describe("Set Android clipboard text."),
+    },
+  },
+  async (args = {}) => {
+    try {
+      const target = await android.resolveDevice(args.device);
+      const activeStream = streamServer.streams.get(target.serial);
+      if (typeof args.clipboardText === "string" && activeStream) {
+        activeStream.setClipboard(args.clipboardText, false);
+      }
+      const res = await android.deviceSettings(target.serial, args);
+      return { content: [{ type: "text", text: jsonText({ device: target.name, serial: target.serial, ...res }) }] };
+    } catch (err) {
+      return errorResult(err);
+    }
+  }
+);
+
+server.registerTool(
+  "read_logs",
+  {
+    title: "Read Android Logcat",
+    description:
+      "Read recent Android logcat output filtered by packageName, tag, log level (V/D/I/W/E/F), or grep substring; or clear logcat buffer.",
+    inputSchema: {
+      device: z.string().optional().describe("Device serial or AVD name."),
+      packageName: z.string().optional().describe("Filter by running app PID for this package."),
+      tag: z.string().optional().describe("Filter by specific Logcat tag."),
+      level: z.enum(["V", "D", "I", "W", "E", "F"]).optional().describe("Minimum log priority (default 'I')."),
+      grep: z.string().optional().describe("Case-insensitive text filter."),
+      lines: z.number().int().min(10).max(500).optional().describe("Max log lines (default 120)."),
+      clear: z.boolean().optional().describe("Clear logcat buffer instead of reading."),
+    },
+  },
+  async (args = {}) => {
+    try {
+      const target = await android.resolveDevice(args.device);
+      const res = await android.readLogs(target.serial, args);
+      return {
+        content: [
+          {
+            type: "text",
+            text: res.cleared
+              ? `Cleared logcat on ${target.name}.`
+              : `Logcat for ${target.name} (${res.lineCount} lines):\n\n${res.logs || "(no matching logs)"}`,
+          },
+        ],
+      };
+    } catch (err) {
+      return errorResult(err);
+    }
+  }
+);
+
+// =============================================================================
+// 3. App-Only Internal Tools (hidden from model, called by side pane UI)
+// =============================================================================
+registerAppTool(
+  server,
+  "app_state",
+  {
+    title: "Get Emulator UI State",
+    description: "App-only: fetch current Android devices/AVDs, active display, apps, extended state, and WS stream URL.",
+    inputSchema: {
+      device: z.string().optional(),
+    },
+    _meta: { ui: { visibility: ["app"] } },
+  },
+  async ({ device } = {}) => {
+    try {
+      const uiState = await buildUiState(device);
+      return { content: [{ type: "text", text: "ok" }], structuredContent: uiState };
+    } catch (err) {
+      return errorResult(err);
+    }
+  }
+);
+
+registerAppTool(
+  server,
+  "app_frame",
+  {
+    title: "Capture Fallback Frame",
+    description: "App-only: capture a single JPEG screenshot frame when WebSocket H.264 stream is unavailable.",
+    inputSchema: {
+      device: z.string().optional(),
+    },
+    _meta: { ui: { visibility: ["app"] } },
+  },
+  async ({ device } = {}) => {
+    try {
+      const target = await android.resolveDevice(device);
+      const shot = await android.captureScreenshot(target.serial, { format: "jpeg", maxWidth: 720 });
+      return {
+        content: [{ type: "text", text: "frame" }],
+        structuredContent: {
+          dataUrl: `data:${shot.mimeType};base64,${shot.base64}`,
+          display: shot.display,
+        },
+      };
+    } catch (err) {
+      return errorResult(err);
+    }
+  }
+);
+
+registerAppTool(
+  server,
+  "app_interact",
+  {
+    title: "Emulator UI Action",
+    description: "App-only: dispatch UI actions (boot, cold_boot, wipe_boot, shutdown, tap, swipe, type, key, button, rotate, apps, screenshot, record, extended controls).",
+    inputSchema: {
+      device: z.string().optional(),
+      action: z.enum([
+        "boot",
+        "cold_boot",
+        "wipe_boot",
+        "boot_windowed",
+        "shutdown",
+        "tap",
+        "swipe",
+        "type",
+        "key",
+        "button",
+        "rotate",
+        "appearance",
+        "demo_status_bar",
+        "layout_bounds",
+        "animation_scale",
+        "location",
+        "battery",
+        "network",
+        "phone",
+        "sms",
+        "fingerprint",
+        "snapshot",
+        "clipboard",
+        "launch_app",
+        "force_stop_app",
+        "clear_app_data",
+        "install_apk",
+        "open_url",
+        "list_apps",
+        "save_screenshot",
+        "toggle_record",
+        "save_gps_preset",
+        "delete_gps_preset",
+      ]),
+      x: z.number().optional(),
+      y: z.number().optional(),
+      startX: z.number().optional(),
+      startY: z.number().optional(),
+      endX: z.number().optional(),
+      endY: z.number().optional(),
+      duration: z.number().optional(),
+      count: z.number().optional(),
+      hold: z.number().optional(),
+      text: z.string().optional(),
+      key: z.string().optional(),
+      keycode: z.number().optional(),
+      button: z.string().optional(),
+      longPress: z.boolean().optional(),
+      direction: z.string().optional(),
+      mode: z.string().optional(),
+      packageName: z.string().optional(),
+      apkPath: z.string().optional(),
+      url: z.string().optional(),
+      payload: z.record(z.string(), z.any()).optional(),
+    },
+    _meta: { ui: { visibility: ["app"] } },
+  },
+  async (args = {}) => {
+    try {
+      const { action } = args;
+      if (action === "boot" || action === "cold_boot" || action === "wipe_boot" || action === "boot_windowed") {
+        // Clear any stale stream if cold-booting or wiping a running emulator
+        if (action === "cold_boot" || action === "wipe_boot") {
+          const prev = await android.resolveDevice(args.device, { requireRunning: false }).catch(() => null);
+          if (prev?.serial) streamServer.stopForSerial(prev.serial, { notify: false, reason: "Rebooting AVD" });
+        }
+        streamServer.broadcastEvent({ type: "booting", avd: args.device || "Android AVD" });
+        try {
+          const booted = await android.bootEmulator({
+            avd: args.device,
+            headless: action !== "boot_windowed",
+            coldBoot: action === "cold_boot",
+            wipeData: action === "wipe_boot",
+            wait: true,
+          });
+          // Ensure no stale ScrcpyH264Stream from a previous session blocks first keyframe
+          if (booted?.serial) streamServer.stopForSerial(booted.serial, { notify: false, reason: "Fresh boot" });
+          const uiState = await buildUiState(booted.serial || booted.id);
+          streamServer.broadcastEvent({
+            type: "state_changed",
+            reason: "booted",
+            activeId: booted.serial || booted.id,
+          });
+          return { content: [{ type: "text", text: "booted" }], structuredContent: { ok: true, state: uiState } };
+        } catch (err) {
+          streamServer.broadcastEvent({ type: "state_changed", reason: "boot_failed" });
+          throw err;
+        }
+      }
+
+      if (action === "shutdown") {
+        const target = await android.resolveDevice(args.device, { requireRunning: false }).catch(() => null);
+        if (target?.serial) {
+          android.stoppingSerials.add(target.serial);
+          streamServer.stopForSerial(target.serial, { notify: true, reason: "AVD stopped" });
+        }
+        try {
+          await android.shutdownEmulator(args.device);
+        } finally {
+          if (target?.serial) android.stoppingSerials.delete(target.serial);
+        }
+        const uiState = await buildUiState();
+        streamServer.broadcastEvent({
+          type: "state_changed",
+          reason: "shutdown",
+          activeId: uiState.activeDevice?.id || null,
+        });
+        return { content: [{ type: "text", text: "stopped" }], structuredContent: { ok: true, state: uiState } };
+      }
+
+      if (action === "save_gps_preset") {
+        const saved = await saveGpsPreset(args.payload || {});
+        streamServer.broadcastEvent({ type: "gps_presets_changed", gpsPresets: saved.gpsPresets });
+        return { content: [{ type: "text", text: "saved" }], structuredContent: { ok: true, ...saved } };
+      }
+
+      if (action === "delete_gps_preset") {
+        const res = await deleteGpsPreset(args.payload?.id);
+        streamServer.broadcastEvent({ type: "gps_presets_changed", gpsPresets: res.gpsPresets });
+        return { content: [{ type: "text", text: "deleted" }], structuredContent: { ok: true, ...res } };
+      }
+
+      const target = await android.resolveDevice(args.device);
+      const serial = target.serial;
+      const activeStream = streamServer.streams.get(serial);
+      let result = { ok: true };
+
+      switch (action) {
+        case "tap":
+          result = await android.tap(serial, args);
+          break;
+        case "swipe":
+          result = await android.swipe(serial, args);
+          break;
+        case "type":
+          if (activeStream && activeStream.sendText(args.text || "")) {
+            result = { ok: true, nativeScrcpy: true };
+          } else {
+            result = await android.typeText(serial, { text: args.text });
+          }
+          break;
+        case "key":
+          result = await android.typeText(serial, { key: args.key, keycode: args.keycode });
+          break;
+        case "button":
+          if (activeStream && !args.longPress && activeStream.sendHardwareButton(args.button)) {
+            result = { ok: true, button: args.button, nativeScrcpy: true };
+          } else {
+            result = await android.pressButton(serial, { button: args.button, longPress: Boolean(args.longPress) });
+          }
+          break;
+        case "rotate":
+          result = await android.rotate(serial, args.direction || "left");
+          if (activeStream && result?.display) {
+            activeStream.broadcastJson({
+              type: "meta",
+              serial,
+              display: result.display,
+              videoWidth: activeStream.videoWidth,
+              videoHeight: activeStream.videoHeight,
+              fps: activeStream.fps,
+            });
+          }
+          break;
+        case "appearance":
+          result = await android.deviceSettings(serial, { appearance: args.mode === "dark" ? "dark" : "light" });
+          streamServer.broadcastEvent({ type: "state_changed", reason: "appearance" });
+          break;
+        case "demo_status_bar":
+          result = await android.deviceSettings(serial, { demoStatusBar: args.mode === "clear" ? "clear" : "demo" });
+          break;
+        case "layout_bounds":
+          result = await android.deviceSettings(serial, { layoutBounds: Boolean(args.payload?.enabled) });
+          streamServer.broadcastEvent({ type: "state_changed", reason: "layout_bounds" });
+          break;
+        case "animation_scale":
+          result = await android.deviceSettings(serial, { animationScale: Number(args.payload?.scale ?? 1) });
+          streamServer.broadcastEvent({ type: "state_changed", reason: "animation_scale" });
+          break;
+        case "location":
+          result = await android.deviceSettings(serial, { location: args.payload });
+          break;
+        case "battery":
+          result = await android.deviceSettings(serial, { battery: args.payload });
+          break;
+        case "network":
+          result = await android.deviceSettings(serial, { network: args.payload });
+          break;
+        case "phone":
+          result = await android.deviceSettings(serial, { phone: args.payload });
+          break;
+        case "sms":
+          result = await android.deviceSettings(serial, { sms: args.payload });
+          break;
+        case "fingerprint":
+          result = await android.deviceSettings(serial, { fingerprint: args.payload || { fingerId: 1 } });
+          break;
+        case "snapshot":
+          result = await android.deviceSettings(serial, { snapshot: args.payload });
+          result.extended = await android.getExtendedState(serial);
+          break;
+        case "clipboard":
+          if (activeStream) activeStream.setClipboard(String(args.text || ""), Boolean(args.payload?.paste));
+          result = await android.deviceSettings(serial, { clipboardText: String(args.text || "") });
+          break;
+        case "launch_app":
+          result = await android.appControl(serial, { action: "launch", packageName: args.packageName });
+          break;
+        case "force_stop_app":
+          result = await android.appControl(serial, { action: "force-stop", packageName: args.packageName });
+          break;
+        case "clear_app_data":
+          result = await android.appControl(serial, { action: "clear-data", packageName: args.packageName });
+          break;
+        case "install_apk":
+          result = await android.appControl(serial, { action: "install", apkPath: args.apkPath });
+          break;
+        case "open_url":
+          result = await android.appControl(serial, { action: "open_url", url: args.url });
+          break;
+        case "list_apps":
+          result = await android.appControl(serial, { action: "list" });
+          break;
+        case "save_screenshot": {
+          const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+          const savePath = path.join(os.homedir(), "Desktop", `Android-${target.name.replace(/\s+/g, "-")}-${stamp}.png`);
+          const shot = await android.captureScreenshot(serial, { format: "png", savePath, maxWidth: 0 });
+          result = { ok: true, savedPath: shot.savedPath };
+          break;
+        }
+        case "toggle_record":
+          result = await android.toggleRecording(serial);
+          streamServer.broadcastEvent({ type: "state_changed", reason: "recording" });
+          break;
+        default:
+          throw new Error(`Unsupported app_interact action: ${action}`);
+      }
+
+      return { content: [{ type: "text", text: "ok" }], structuredContent: result };
+    } catch (err) {
+      return errorResult(err);
+    }
+  }
+);
+
+registerAppTool(
+  server,
+  "app_inspect",
+  {
+    title: "Inspect UI Elements",
+    description: "App-only: dump Android uiautomator view hierarchy for interactive overlay inspection.",
+    inputSchema: {
+      device: z.string().optional(),
+    },
+    _meta: { ui: { visibility: ["app"] } },
+  },
+  async ({ device } = {}) => {
+    try {
+      const target = await android.resolveDevice(device);
+      const res = await android.describeUI(target.serial, { mode: "compact" });
+      return { content: [{ type: "text", text: "ok" }], structuredContent: res };
+    } catch (err) {
+      return errorResult(err);
+    }
+  }
+);
+
+registerAppTool(
+  server,
+  "app_logs",
+  {
+    title: "Read Live Logcat",
+    description: "App-only: read filtered logcat lines for the side pane Logcat drawer.",
+    inputSchema: {
+      device: z.string().optional(),
+      packageName: z.string().optional(),
+      tag: z.string().optional(),
+      level: z.enum(["V", "D", "I", "W", "E", "F"]).optional(),
+      grep: z.string().optional(),
+      lines: z.number().optional(),
+      clear: z.boolean().optional(),
+    },
+    _meta: { ui: { visibility: ["app"] } },
+  },
+  async (args = {}) => {
+    try {
+      const target = await android.resolveDevice(args.device);
+      const res = await android.readLogs(target.serial, args);
+      return { content: [{ type: "text", text: "ok" }], structuredContent: res };
+    } catch (err) {
+      return errorResult(err);
+    }
+  }
+);
+
+registerAppTool(
+  server,
+  "app_attach_component",
+  {
+    title: "Store Inspected Android Component Snapshot",
+    description: "App-only: save a cropped Android UI component PNG and return its android-emulator://component URI.",
+    inputSchema: {
+      imageBase64: z.string(),
+      mimeType: z.enum(["image/png", "image/jpeg"]).optional(),
+      label: z.string().optional(),
+    },
+    _meta: { ui: { visibility: ["app"] } },
+  },
+  async ({ imageBase64, mimeType = "image/png", label } = {}) => {
+    try {
+      const saved = saveComponentSnapshot({ base64: imageBase64, mimeType, label });
+      return {
+        content: [{ type: "text", text: `Saved component snapshot ${saved.uri}` }],
+        structuredContent: { id: saved.id, uri: saved.uri, mimeType: saved.mimeType, label: saved.label },
+      };
+    } catch (err) {
+      return errorResult(err);
+    }
+  }
+);
+
+async function main() {
+  try {
+    await streamServer.ensureRunning();
+  } catch (err) {
+    process.stderr.write(`[android-emulator] WS stream server failed: ${err.message}\n`);
+  }
+
+  registerUiResource();
+  registerComponentSnapshotResource();
+
+  const transport = new StdioServerTransport();
+  await server.connect(transport);
+}
+
+main().catch((err) => {
+  process.stderr.write(`android-emulator MCP server fatal error: ${err?.stack || err}\n`);
+  process.exit(1);
+});

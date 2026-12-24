@@ -1,0 +1,3336 @@
+import {
+  App,
+  applyDocumentTheme,
+  applyHostStyleVariables,
+} from "@modelcontextprotocol/ext-apps";
+
+const FLAG_KEYFRAME = 0x01;
+const FLAG_CONFIG = 0x02;
+
+const app = new App({ name: "Android Emulator", version: "1.0.0" }, {});
+
+const $ = (id) => document.getElementById(id);
+
+const els = {
+  appShell: $("appShell"),
+  statusDot: $("statusDot"),
+  devicePicker: $("devicePicker"),
+  devicePickerBtn: $("devicePickerBtn"),
+  devicePickerName: $("devicePickerName"),
+  devicePickerRuntime: $("devicePickerRuntime"),
+  deviceMenu: $("deviceMenu"),
+  deviceSearchInput: $("deviceSearchInput"),
+  deviceMenuList: $("deviceMenuList"),
+  deviceMenuFooter: $("deviceMenuFooter"),
+  btnMenuColdBoot: $("btnMenuColdBoot"),
+  btnMenuStopEmu: $("btnMenuStopEmu"),
+  btnFps60: $("btnFps60"),
+  btnFps120: $("btnFps120"),
+  streamMetaPill: $("streamMetaPill"),
+  btnRefresh: $("btnRefresh"),
+
+  stage: $("stage"),
+  emptyState: $("emptyState"),
+  emptyTitle: $("emptyTitle"),
+  emptySub: $("emptySub"),
+  btnBootEmbedded: $("btnBootEmbedded"),
+  btnBootCold: $("btnBootCold"),
+  btnBootWindowed: $("btnBootWindowed"),
+  bootingState: $("bootingState"),
+  bootingTitle: $("bootingTitle"),
+  bootingSub: $("bootingSub"),
+
+  deviceShell: $("deviceShell"),
+  bezelFrame: $("bezelFrame"),
+  bezelSvg: $("bezelSvg"),
+  hwButtonsLayer: $("hwButtonsLayer"),
+  screenFrame: $("screenFrame"),
+  liveCanvas: $("liveCanvas"),
+  screenImg: $("screenImg"),
+  punchHole: $("punchHole"),
+  recordingBadge: $("recordingBadge"),
+  touchDot1: $("touchDot1"),
+  touchDot2: $("touchDot2"),
+  pinchCenter: $("pinchCenter"),
+
+  inspectorOverlay: $("inspectorOverlay"),
+  inspectorHover: $("inspectorHover"),
+  inspectorSelected: $("inspectorSelected"),
+  inspectorTip: $("inspectorTip"),
+  inspRole: $("inspRole"),
+  inspDims: $("inspDims"),
+  inspTitle: $("inspTitle"),
+  inspId: $("inspId"),
+  btnInspAttach: $("btnInspAttach"),
+  btnInspCopy: $("btnInspCopy"),
+  btnInspClose: $("btnInspClose"),
+  toast: $("toast"),
+
+  railResizer: $("railResizer"),
+  actionRail: $("actionRail"),
+  btnToggleRail: $("btnToggleRail"),
+  btnPower: $("btnPower"),
+  btnVolUp: $("btnVolUp"),
+  btnVolDown: $("btnVolDown"),
+  btnMute: $("btnMute"),
+  btnRotateLeft: $("btnRotateLeft"),
+  btnRotateRight: $("btnRotateRight"),
+  btnBack: $("btnBack"),
+  btnHome: $("btnHome"),
+  btnRecents: $("btnRecents"),
+  btnNotif: $("btnNotif"),
+  btnDarkMode: $("btnDarkMode"),
+  btnInspect: $("btnInspect"),
+  btnApps: $("btnApps"),
+  btnLogcat: $("btnLogcat"),
+  btnExtended: $("btnExtended"),
+  btnScreenshot: $("btnScreenshot"),
+  btnRecord: $("btnRecord"),
+  recordLabel: $("recordLabel"),
+  btnAttachChat: $("btnAttachChat"),
+  attachBadge: $("attachBadge"),
+
+  extendedDrawer: $("extendedDrawer"),
+  btnCloseExtended: $("btnCloseExtended"),
+  gpsActiveCard: $("gpsActiveCard"),
+  gpsActiveName: $("gpsActiveName"),
+  gpsActiveCoords: $("gpsActiveCoords"),
+  gpsActiveBadge: $("gpsActiveBadge"),
+  gpsPresetGrid: $("gpsPresetGrid"),
+  btnToggleCustomGps: $("btnToggleCustomGps"),
+  customGpsForm: $("customGpsForm"),
+  customGpsName: $("customGpsName"),
+  btnSaveCustomGps: $("btnSaveCustomGps"),
+  btnCancelCustomGps: $("btnCancelCustomGps"),
+  customGpsList: $("customGpsList"),
+  gpsLat: $("gpsLat"),
+  gpsLng: $("gpsLng"),
+  gpsAlt: $("gpsAlt"),
+  btnApplyGps: $("btnApplyGps"),
+  btnQuickSaveGps: $("btnQuickSaveGps"),
+  batLevel: $("batLevel"),
+  batLevelVal: $("batLevelVal"),
+  batQuickPills: $("batQuickPills"),
+  batStatusSelect: $("batStatusSelect"),
+  batAcRow: $("batAcRow"),
+  batAc: $("batAc"),
+  btnApplyBattery: $("btnApplyBattery"),
+  netSpeedSelect: $("netSpeedSelect"),
+  netSignalSelect: $("netSignalSelect"),
+  netDataSelect: $("netDataSelect"),
+  netAirplaneRow: $("netAirplaneRow"),
+  netAirplane: $("netAirplane"),
+  btnApplyNetwork: $("btnApplyNetwork"),
+  phoneNum: $("phoneNum"),
+  btnPhoneCall: $("btnPhoneCall"),
+  btnPhoneAccept: $("btnPhoneAccept"),
+  btnPhoneEnd: $("btnPhoneEnd"),
+  smsBody: $("smsBody"),
+  btnSendSms: $("btnSendSms"),
+  snapNameInput: $("snapNameInput"),
+  btnSaveSnap: $("btnSaveSnap"),
+  snapList: $("snapList"),
+  devLayoutBoundsRow: $("devLayoutBoundsRow"),
+  devLayoutBounds: $("devLayoutBounds"),
+  devDemoBarRow: $("devDemoBarRow"),
+  devDemoBar: $("devDemoBar"),
+  animScaleGroup: $("animScaleGroup"),
+  btnDevColdBoot: $("btnDevColdBoot"),
+  btnDevWipeBoot: $("btnDevWipeBoot"),
+  btnDevStop: $("btnDevStop"),
+
+  appsDrawer: $("appsDrawer"),
+  btnCloseApps: $("btnCloseApps"),
+  urlInput: $("urlInput"),
+  btnOpenUrl: $("btnOpenUrl"),
+  apkInput: $("apkInput"),
+  btnInstallApk: $("btnInstallApk"),
+  appsFilterInput: $("appsFilterInput"),
+  btnRefreshApps: $("btnRefreshApps"),
+  appsList: $("appsList"),
+
+  logcatDrawer: $("logcatDrawer"),
+  btnCloseLogcat: $("btnCloseLogcat"),
+  logCountBadge: $("logCountBadge"),
+  btnLogAuto: $("btnLogAuto"),
+  btnLogWrap: $("btnLogWrap"),
+  btnLogExpand: $("btnLogExpand"),
+  btnLogCopy: $("btnLogCopy"),
+  btnLogAttach: $("btnLogAttach"),
+  btnLogClear: $("btnLogClear"),
+  logLevelSelect: $("logLevelSelect"),
+  logFilter: $("logFilter"),
+  btnLogFilterClear: $("btnLogFilterClear"),
+  btnLogRefresh: $("btnLogRefresh"),
+  logLevelPills: $("logLevelPills"),
+  btnLogNoise: $("btnLogNoise"),
+  logNoiseLabel: $("logNoiseLabel"),
+  logOutput: $("logOutput"),
+
+  typeInput: $("typeInput"),
+  btnSendText: $("btnSendText"),
+  btnBackspace: $("btnBackspace"),
+  btnPasteClip: $("btnPasteClip"),
+
+  agySelectMenu: $("agySelectMenu"),
+  uiTipPop: $("uiTipPop"),
+  uiTipText: $("uiTipText"),
+  uiTipKbd: $("uiTipKbd"),
+};
+
+const canvasCtx = els.liveCanvas.getContext("2d", { alpha: false, desynchronized: true });
+
+const BUILTIN_GPS_PRESETS = [
+  { id: "hanoi", name: "Hà Nội", lat: 21.0285, lng: 105.8542, altitude: 15 },
+  { id: "hcm", name: "TP. HCM", lat: 10.7769, lng: 106.7009, altitude: 10 },
+  { id: "googleplex", name: "Googleplex", lat: 37.4220, lng: -122.0841, altitude: 12 },
+  { id: "tokyo", name: "Tokyo", lat: 35.6762, lng: 139.6503, altitude: 40 },
+  { id: "london", name: "London", lat: 51.5074, lng: -0.1278, altitude: 11 },
+  { id: "newyork", name: "New York", lat: 40.7128, lng: -74.0060, altitude: 10 },
+];
+
+const HAL_NOISE_TAG_RE = /^(mapper\.ranchu|gralloc4|android\.hardware\.graphics|hwc|RanchuHwc|EGL_emulation|goldfish|VirtGpu|EmulatedCamera|audio_hw_generic|libEGL|RenderInspector)/i;
+
+const state = {
+  devices: [],
+  activeDevice: null,
+  display: null,
+  apps: [],
+  extended: null,
+  gpsPresets: [],
+  activeGpsKey: "hanoi",
+  gpsApplied: false,
+  stream: null,
+  targetFps: 60,
+  transportMode: "h264-ws",
+  darkMode: false,
+  recording: false,
+  booting: false,
+  localBootInFlight: false,
+  inspectorOpen: false,
+  inspectorElements: [],
+  hoveredElement: null,
+  selectedElement: null,
+  attachedComponents: [],
+  activeDrawer: null, // "extended" | "apps" | "logcat" | null
+  railWidth: 44,
+  lastExpandedRailWidth: 184,
+};
+
+const logState = {
+  entries: [],
+  visibleEntries: [],
+  quickLevel: "ALL",
+  hideNoise: true,
+  wrap: true,
+  expanded: false,
+  autoLive: false,
+  autoTimer: null,
+  loading: false,
+};
+
+const wsState = {
+  socket: null,
+  decoder: null,
+  configuredCodec: null,
+  awaitingKeyframe: true,
+  gotFirstFrame: false,
+  hwAccelFailed: false,
+  reconnectFailures: 0,
+  lastFrameMs: 0,
+  motionDeltas: [],
+  burstCount: 0,
+  burstStartMs: 0,
+  isActiveMotion: false,
+  displayedFps: null,
+  idleMetaTimer: null,
+  lastMetaUpdate: 0,
+  reconnectTimer: null,
+  firstFrameTimer: null,
+  snapshotRescueTimer: null,
+  fallbackTimer: null,
+  reqSeq: 1,
+  pendingReqs: new Map(),
+};
+
+const eventBusState = {
+  socket: null,
+  origin: null,
+  reconnectTimer: null,
+  refreshTimer: null,
+  bootPollTimer: null,
+  lastFocusRefresh: 0,
+};
+
+const deviceMenuState = { open: false, focusedIdx: -1 };
+let toastTimer = null;
+
+function clamp(v, min, max) {
+  return Math.max(min, Math.min(max, v));
+}
+
+function hex2(n) {
+  return (n & 0xff).toString(16).padStart(2, "0");
+}
+
+function showToast(msg, ms = 2200) {
+  if (!msg) return;
+  els.toast.textContent = msg;
+  els.toast.classList.remove("hidden");
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => els.toast.classList.add("hidden"), ms);
+}
+
+async function callServer(name, args = {}) {
+  const res = await app.callServerTool({ name, arguments: args });
+  if (res?.isError) {
+    const txt = res.content?.find((c) => c.type === "text")?.text || "Tool call failed";
+    throw new Error(txt.replace(/^Error:\s*/i, ""));
+  }
+  return res?.structuredContent ?? res;
+}
+
+async function interact(action, extra = {}) {
+  const devId = extra.device || state.activeDevice?.id;
+  try {
+    return await callServer("app_interact", { device: devId, action, ...extra });
+  } catch (err) {
+    if (/stopped|offline|not found|device .* not found/i.test(err?.message || "")) {
+      scheduleSyncRefresh(80);
+    }
+    throw err;
+  }
+}
+
+function wsSend(obj) {
+  if (wsState.socket && wsState.socket.readyState === WebSocket.OPEN) {
+    wsState.socket.send(JSON.stringify(obj));
+    return true;
+  }
+  return false;
+}
+
+// ============================================================================
+// Floating Tooltips
+// ============================================================================
+let tipTarget = null;
+function showTipFor(el) {
+  if (!el || !el.dataset.tip) return;
+  if (state.railWidth > 88 && el.closest("#actionRail")) return;
+  tipTarget = el;
+  els.uiTipText.textContent = el.dataset.tip;
+  if (el.dataset.kbd) {
+    els.uiTipKbd.textContent = el.dataset.kbd;
+    els.uiTipKbd.classList.remove("hidden");
+  } else {
+    els.uiTipKbd.classList.add("hidden");
+  }
+  els.uiTipPop.classList.remove("hidden");
+  const r = el.getBoundingClientRect();
+  const tr = els.uiTipPop.getBoundingClientRect();
+  let left = r.left - tr.width - 8;
+  let top = r.top + (r.height - tr.height) / 2;
+  if (left < 8) {
+    left = clamp(r.left + (r.width - tr.width) / 2, 8, window.innerWidth - tr.width - 8);
+    top = r.bottom + 8;
+    if (top + tr.height > window.innerHeight - 8) top = r.top - tr.height - 8;
+  }
+  top = clamp(top, 8, window.innerHeight - tr.height - 8);
+  els.uiTipPop.style.left = `${Math.round(left)}px`;
+  els.uiTipPop.style.top = `${Math.round(top)}px`;
+}
+
+function hideTip() {
+  tipTarget = null;
+  els.uiTipPop.classList.add("hidden");
+}
+
+document.addEventListener("pointerover", (e) => {
+  const el = e.target?.closest?.("[data-tip]");
+  if (el) showTipFor(el);
+  else if (tipTarget) hideTip();
+});
+document.addEventListener("pointerdown", hideTip);
+
+// ============================================================================
+// Resizable Right Action Rail
+// ============================================================================
+function applyRailWidth(w) {
+  const expanded = w >= 100;
+  const finalW = expanded ? clamp(Math.round(w), 132, 236) : 44;
+  state.railWidth = finalW;
+  if (expanded) state.lastExpandedRailWidth = finalW;
+  els.appShell.style.setProperty("--rail-w", `${finalW}px`);
+  els.actionRail.classList.toggle("expanded", expanded);
+  els.actionRail.classList.toggle("show-kbd", finalW >= 178);
+  fitViewport();
+}
+
+(() => {
+  let dragging = false;
+  let startX = 0;
+  let startW = 44;
+
+  els.railResizer.addEventListener("pointerdown", (e) => {
+    dragging = true;
+    startX = e.clientX;
+    startW = state.railWidth;
+    els.appShell.classList.add("resizing");
+    els.railResizer.setPointerCapture(e.pointerId);
+    e.preventDefault();
+  });
+
+  els.railResizer.addEventListener("pointermove", (e) => {
+    if (!dragging) return;
+    const rawW = startW + (startX - e.clientX);
+    if (rawW < 88) {
+      applyRailWidth(44);
+    } else {
+      applyRailWidth(clamp(rawW, 132, 236));
+    }
+  });
+
+  const endDrag = () => {
+    if (!dragging) return;
+    dragging = false;
+    els.appShell.classList.remove("resizing");
+  };
+  els.railResizer.addEventListener("pointerup", endDrag);
+  els.railResizer.addEventListener("pointercancel", endDrag);
+  els.railResizer.addEventListener("dblclick", () => {
+    applyRailWidth(state.railWidth > 44 ? 44 : state.lastExpandedRailWidth);
+  });
+  els.btnToggleRail.addEventListener("click", () => {
+    applyRailWidth(state.railWidth > 44 ? 44 : state.lastExpandedRailWidth);
+  });
+})();
+
+// ============================================================================
+// Device Bezel & Interactive Hardware Buttons (Pixel / Android Geometry)
+// ============================================================================
+function computeViewportMetrics(stageW, stageH, display, chrome) {
+  const dw = display?.width || chrome?.nativeWidth || 1080;
+  const dh = display?.height || chrome?.nativeHeight || 2400;
+  const isLandscape = dw > dh;
+  const aspect = dw / Math.max(1, dh);
+
+  const padX = 28;
+  const padY = 24;
+  const availW = Math.max(120, stageW - padX);
+  const availH = Math.max(140, stageH - padY);
+
+  const bezelRatio = chrome?.bezelThicknessRatio || 0.042;
+  let screenW, screenH;
+  if (availW / availH > aspect) {
+    screenH = availH / (1 + bezelRatio * 2.1);
+    screenW = screenH * aspect;
+  } else {
+    screenW = availW / (1 + bezelRatio * 2.1);
+    screenH = screenW / aspect;
+  }
+
+  const minSide = Math.min(screenW, screenH);
+  const bezel = clamp(Math.round(minSide * bezelRatio), 6, 15);
+  const btnDepth = clamp(Math.round(bezel * 0.36), 3, 5);
+  const screenRx = Math.round(minSide * (chrome?.cornerRadiusRatio || 0.11));
+  const outerRx = screenRx + bezel;
+
+  const bodyW = Math.round(screenW + bezel * 2);
+  const bodyH = Math.round(screenH + bezel * 2);
+  const totalW = bodyW + btnDepth * 2;
+  const totalH = bodyH + btnDepth * 2;
+
+  return {
+    screenW: Math.round(screenW),
+    screenH: Math.round(screenH),
+    bezel,
+    btnDepth,
+    screenRx,
+    outerRx,
+    bodyX: btnDepth,
+    bodyY: btnDepth,
+    bodyW,
+    bodyH,
+    totalW,
+    totalH,
+    isLandscape,
+  };
+}
+
+function buildAndroidHardwareButtons(m, rotation) {
+  const rot = (((rotation || 0) % 360) + 360) % 360;
+  const { bodyX: bx, bodyY: by, bodyW: bw, bodyH: bh, btnDepth: d } = m;
+  const ov = 2;
+  const btns = [];
+
+  // Google Pixel physical layout: Right edge has Power (upper) + Volume Up/Down rocker (below Power)
+  if (!m.isLandscape) {
+    const flipped = rot === 180;
+    const x = flipped ? bx - d : bx + bw - ov;
+    const pH = Math.max(22, bh * 0.068);
+    const vH = Math.max(22, bh * 0.066);
+    btns.push({
+      id: "power",
+      title: "Power (hold for menu)",
+      action: "power",
+      x,
+      y: flipped ? by + bh * (1 - 0.24) - pH : by + bh * 0.24,
+      w: d + ov,
+      h: pH,
+    });
+    btns.push({
+      id: "vol-up",
+      title: "Volume Up",
+      action: "volume-up",
+      x,
+      y: flipped ? by + bh * (1 - 0.35) - vH : by + bh * 0.35,
+      w: d + ov,
+      h: vH,
+    });
+    btns.push({
+      id: "vol-down",
+      title: "Volume Down",
+      action: "volume-down",
+      x,
+      y: flipped ? by + bh * (1 - 0.425) - vH : by + bh * 0.425,
+      w: d + ov,
+      h: vH,
+    });
+  } else {
+    // Android ROTATION_90 (rotate left / CCW): right physical edge moves to TOP edge!
+    // Android ROTATION_270 (rotate right / CW): right physical edge moves to BOTTOM edge!
+    const onTop = rot === 90;
+    const y = onTop ? by - d : by + bh - ov;
+    const pW = Math.max(22, bw * 0.068);
+    const vW = Math.max(22, bw * 0.066);
+    btns.push({
+      id: "power",
+      title: "Power (hold for menu)",
+      action: "power",
+      x: onTop ? bx + bw * 0.24 : bx + bw * (1 - 0.24) - pW,
+      y,
+      w: pW,
+      h: d + ov,
+    });
+    btns.push({
+      id: "vol-up",
+      title: "Volume Up",
+      action: "volume-up",
+      x: onTop ? bx + bw * 0.35 : bx + bw * (1 - 0.35) - vW,
+      y,
+      w: vW,
+      h: d + ov,
+    });
+    btns.push({
+      id: "vol-down",
+      title: "Volume Down",
+      action: "volume-down",
+      x: onTop ? bx + bw * 0.425 : bx + bw * (1 - 0.425) - vW,
+      y,
+      w: vW,
+      h: d + ov,
+    });
+  }
+  return btns;
+}
+
+function renderBezel(m, chrome, rotation) {
+  els.bezelFrame.style.width = `${m.totalW}px`;
+  els.bezelFrame.style.height = `${m.totalH}px`;
+
+  els.screenFrame.style.left = `${m.bodyX + m.bezel}px`;
+  els.screenFrame.style.top = `${m.bodyY + m.bezel}px`;
+  els.screenFrame.style.width = `${m.screenW}px`;
+  els.screenFrame.style.height = `${m.screenH}px`;
+  els.screenFrame.style.borderRadius = `${m.screenRx}px`;
+
+  const btns = buildAndroidHardwareButtons(m, rotation);
+  const svgParts = [
+    `<defs>`,
+    `<linearGradient id="andFrameGrad" x1="0" y1="0" x2="1" y2="1">`,
+    `<stop offset="0%" stop-color="#353841"/>`,
+    `<stop offset="50%" stop-color="#22252c"/>`,
+    `<stop offset="100%" stop-color="#2c2f37"/>`,
+    `</linearGradient>`,
+    `</defs>`,
+  ];
+
+  // Draw hardware button nubs behind body frame
+  for (const b of btns) {
+    svgParts.push(
+      `<rect x="${b.x.toFixed(1)}" y="${b.y.toFixed(1)}" width="${b.w.toFixed(1)}" height="${b.h.toFixed(1)}" rx="2" fill="#464a55" stroke="rgba(255,255,255,0.14)" stroke-width="0.6"/>`
+    );
+  }
+
+  // Outer aluminum/titanium chassis + inner black bezel
+  svgParts.push(
+    `<rect x="${m.bodyX}" y="${m.bodyY}" width="${m.bodyW}" height="${m.bodyH}" rx="${m.outerRx}" fill="url(#andFrameGrad)" stroke="rgba(255,255,255,0.15)" stroke-width="1"/>`,
+    `<rect x="${m.bodyX + 2.5}" y="${m.bodyY + 2.5}" width="${m.bodyW - 5}" height="${m.bodyH - 5}" rx="${Math.max(4, m.outerRx - 2.5)}" fill="#0a0b0d"/>`
+  );
+
+  els.bezelSvg.setAttribute("viewBox", `0 0 ${m.totalW} ${m.totalH}`);
+  els.bezelSvg.innerHTML = svgParts.join("");
+
+  // Interactive hit targets for bezel hardware buttons
+  els.hwButtonsLayer.innerHTML = "";
+  for (const b of btns) {
+    const el = document.createElement("button");
+    el.type = "button";
+    el.className = "hw-btn";
+    el.dataset.tip = b.title;
+    el.style.left = `${b.x - 2}px`;
+    el.style.top = `${b.y - 2}px`;
+    el.style.width = `${b.w + 4}px`;
+    el.style.height = `${b.h + 4}px`;
+
+    let downAt = 0;
+    el.addEventListener("pointerdown", (e) => {
+      e.stopPropagation();
+      downAt = performance.now();
+      el.classList.add("pressed");
+      el.setPointerCapture(e.pointerId);
+      wsSend({ type: "button", button: b.action, state: "down" });
+    });
+    const release = () => {
+      if (!downAt) return;
+      const held = performance.now() - downAt;
+      downAt = 0;
+      el.classList.remove("pressed");
+      if (!wsSend({ type: "button", button: b.action, state: "up" })) {
+        interact("button", { button: b.action, longPress: held >= 500 }).catch(() => {});
+      }
+    };
+    el.addEventListener("pointerup", release);
+    el.addEventListener("pointercancel", release);
+    els.hwButtonsLayer.appendChild(el);
+  }
+
+  // Punch-hole camera indicator matching Pixel physical orientation
+  if (chrome?.hasPunchHole) {
+    const d = clamp(Math.round(Math.min(m.screenW, m.screenH) * 0.03), 7, 12);
+    const inset = clamp(Math.round(Math.min(m.screenW, m.screenH) * 0.026), 6, 12);
+    const rot = (((rotation || 0) % 360) + 360) % 360;
+    els.punchHole.classList.remove("hidden");
+    els.punchHole.style.width = `${d}px`;
+    els.punchHole.style.height = `${d}px`;
+    els.punchHole.style.left = "";
+    els.punchHole.style.right = "";
+    els.punchHole.style.top = "";
+    els.punchHole.style.bottom = "";
+    if (rot === 90) {
+      els.punchHole.style.left = `${inset}px`;
+      els.punchHole.style.top = `${Math.round((m.screenH - d) / 2)}px`;
+    } else if (rot === 270) {
+      els.punchHole.style.right = `${inset}px`;
+      els.punchHole.style.top = `${Math.round((m.screenH - d) / 2)}px`;
+    } else if (rot === 180) {
+      els.punchHole.style.left = `${Math.round((m.screenW - d) / 2)}px`;
+      els.punchHole.style.bottom = `${inset}px`;
+    } else {
+      els.punchHole.style.left = `${Math.round((m.screenW - d) / 2)}px`;
+      els.punchHole.style.top = `${inset}px`;
+    }
+  } else {
+    els.punchHole.classList.add("hidden");
+  }
+}
+
+function fitViewport() {
+  if (!state.activeDevice || !state.activeDevice.isRunning) return;
+  const rect = els.stage.getBoundingClientRect();
+  if (rect.width < 40 || rect.height < 40) return;
+  const metrics = computeViewportMetrics(
+    rect.width,
+    rect.height,
+    state.display,
+    state.activeDevice.chrome
+  );
+  renderBezel(metrics, state.activeDevice.chrome, state.display?.rotation || 0);
+  if (state.inspectorOpen && state.selectedElement) {
+    renderInspectorBoxes();
+  }
+}
+
+new ResizeObserver(() => fitViewport()).observe(els.stage);
+
+// ============================================================================
+// WebCodecs H.264 Stream + Zero-Flicker FPS Badge + Fallback Polling
+// ============================================================================
+function updateStreamMetaLabel(activeFps) {
+  const d = state.display;
+  const dimTxt = d ? `${d.width}×${d.height}` : "";
+  if (state.transportMode === "screencap") {
+    els.streamMetaPill.textContent = dimTxt ? `Snapshot · ${dimTxt}` : "Snapshot";
+    return;
+  }
+  if (!wsState.gotFirstFrame) {
+    els.streamMetaPill.textContent = "Connecting…";
+    return;
+  }
+  const rate = activeFps ? `${activeFps} FPS` : "Idle";
+  els.streamMetaPill.textContent = dimTxt ? `${rate} · H.264 · ${dimTxt}` : `${rate} · H.264`;
+}
+
+function computeActiveFps(now) {
+  while (wsState.motionDeltas.length > 0 && now - wsState.motionDeltas[0].t > 700) {
+    wsState.motionDeltas.shift();
+  }
+  if (wsState.motionDeltas.length < 4) return null;
+  const recent = wsState.motionDeltas.slice(-15).map((s) => s.dt).sort((a, b) => a - b);
+  const mid = Math.floor(recent.length / 2);
+  const median = recent.length % 2 ? recent[mid] : (recent[mid - 1] + recent[mid]) / 2;
+  if (median <= 0) return null;
+  return clamp(Math.round(1000 / median), 1, state.targetFps);
+}
+
+function teardownDecoder() {
+  if (wsState.decoder) {
+    try {
+      if (wsState.decoder.state !== "closed") wsState.decoder.close();
+    } catch {
+      // ignore
+    }
+    wsState.decoder = null;
+  }
+  wsState.configuredCodec = null;
+  wsState.awaitingKeyframe = true;
+}
+
+function createVideoDecoder() {
+  teardownDecoder();
+  wsState.decoder = new VideoDecoder({
+    output: (videoFrame) => {
+      try {
+        // Never drop frame #0 before first paint; once live, shed excess backlog cleanly
+        if (wsState.gotFirstFrame && wsState.decoder && wsState.decoder.decodeQueueSize > 1) return;
+        const fw = videoFrame.displayWidth || videoFrame.codedWidth;
+        const fh = videoFrame.displayHeight || videoFrame.codedHeight;
+        if (fw > 0 && fh > 0) {
+          if (els.liveCanvas.width !== fw || els.liveCanvas.height !== fh) {
+            els.liveCanvas.width = fw;
+            els.liveCanvas.height = fh;
+            // Sync orientation seamlessly if video stream rotated
+            if (state.display) {
+              const streamLand = fw > fh;
+              const dispLand = state.display.width > state.display.height;
+              if (streamLand !== dispLand) {
+                const nw = state.display.height;
+                const nh = state.display.width;
+                state.display = {
+                  ...state.display,
+                  width: nw,
+                  height: nh,
+                  orientation: streamLand ? "landscape" : "portrait",
+                };
+                fitViewport();
+              }
+            }
+          }
+          canvasCtx.drawImage(videoFrame, 0, 0, fw, fh);
+        }
+      } finally {
+        videoFrame.close();
+      }
+
+      const wasFirst = !wsState.gotFirstFrame;
+      wsState.gotFirstFrame = true;
+      wsState.reconnectFailures = 0;
+      if (wsState.firstFrameTimer) {
+        clearTimeout(wsState.firstFrameTimer);
+        wsState.firstFrameTimer = null;
+      }
+      if (wsState.snapshotRescueTimer) {
+        clearTimeout(wsState.snapshotRescueTimer);
+        wsState.snapshotRescueTimer = null;
+      }
+      if (wsState.fallbackTimer) {
+        clearTimeout(wsState.fallbackTimer);
+        wsState.fallbackTimer = null;
+      }
+      state.transportMode = "h264-ws";
+      els.screenImg.classList.add("hidden");
+      els.liveCanvas.classList.remove("hidden");
+
+      const now = performance.now();
+      const dt = wsState.lastFrameMs > 0 ? now - wsState.lastFrameMs : 0;
+      wsState.lastFrameMs = now;
+      if (wasFirst) {
+        wsState.lastMetaUpdate = now;
+        updateStreamMetaLabel(null);
+      }
+
+      if (dt >= 3 && dt <= 105) {
+        if (wsState.burstCount === 0) wsState.burstStartMs = now;
+        wsState.burstCount += 1;
+        wsState.motionDeltas.push({ t: now, dt });
+
+        const activated =
+          !wsState.isActiveMotion &&
+          wsState.burstCount >= 10 &&
+          now - wsState.burstStartMs >= 260;
+        if (activated) wsState.isActiveMotion = true;
+
+        if (wsState.isActiveMotion) {
+          if (wsState.idleMetaTimer) clearTimeout(wsState.idleMetaTimer);
+          wsState.idleMetaTimer = setTimeout(() => {
+            wsState.idleMetaTimer = null;
+            wsState.isActiveMotion = false;
+            wsState.burstCount = 0;
+            wsState.burstStartMs = 0;
+            wsState.motionDeltas = [];
+            wsState.displayedFps = null;
+            updateStreamMetaLabel(null);
+          }, 1000);
+
+          if (activated || now - wsState.lastMetaUpdate > 220) {
+            wsState.lastMetaUpdate = now;
+            const rawFps = computeActiveFps(now);
+            if (rawFps) {
+              wsState.displayedFps =
+                wsState.displayedFps == null
+                  ? rawFps
+                  : clamp(Math.round(rawFps * 0.65 + wsState.displayedFps * 0.35), 1, state.targetFps);
+              updateStreamMetaLabel(wsState.displayedFps);
+            }
+          }
+        }
+      } else if (dt > 105) {
+        wsState.burstCount = 0;
+        wsState.burstStartMs = 0;
+      }
+    },
+    error: () => {
+      if (!wsState.gotFirstFrame && !wsState.hwAccelFailed) {
+        wsState.hwAccelFailed = true;
+        teardownDecoder();
+      }
+      wsState.awaitingKeyframe = true;
+      wsSend({ type: "restart" });
+    },
+  });
+}
+
+function handleBinaryPacket(arrayBuf) {
+  if (arrayBuf.byteLength < 17) return;
+  const view = new DataView(arrayBuf);
+  const payloadLen = view.getUint32(0, false);
+  if (17 + payloadLen > arrayBuf.byteLength) return;
+  const flags = view.getUint8(4);
+  const encW = view.getUint16(5, false);
+  const encH = view.getUint16(7, false);
+  const tsUs = Number(view.getBigUint64(9, false));
+  const payload = new Uint8Array(arrayBuf, 17, payloadLen);
+
+  if (!wsState.decoder || wsState.decoder.state === "closed") {
+    createVideoDecoder();
+  }
+
+  if (flags & FLAG_CONFIG) {
+    if (payload.length < 4) return;
+    const codec = `avc1.${hex2(payload[1])}${hex2(payload[2])}${hex2(payload[3])}`;
+    const accel = wsState.hwAccelFailed ? "no-preference" : "prefer-hardware";
+    const key = `${codec}:${encW}x${encH}:${payload.length}:${accel}`;
+    if (wsState.configuredCodec !== key || wsState.decoder.state !== "configured") {
+      try {
+        wsState.decoder.configure({
+          codec,
+          codedWidth: encW || undefined,
+          codedHeight: encH || undefined,
+          description: payload,
+          optimizeForLatency: true,
+          hardwareAcceleration: accel,
+        });
+        wsState.configuredCodec = key;
+        wsState.awaitingKeyframe = true;
+      } catch {
+        if (!wsState.hwAccelFailed) {
+          wsState.hwAccelFailed = true;
+          try {
+            wsState.decoder.configure({
+              codec,
+              codedWidth: encW || undefined,
+              codedHeight: encH || undefined,
+              description: payload,
+              optimizeForLatency: true,
+              hardwareAcceleration: "no-preference",
+            });
+            wsState.configuredCodec = `${codec}:${encW}x${encH}:${payload.length}:no-preference`;
+            wsState.awaitingKeyframe = true;
+            return;
+          } catch {
+            // fall through
+          }
+        }
+        wsState.configuredCodec = null;
+      }
+    }
+    return;
+  }
+
+  if (!wsState.configuredCodec || wsState.decoder.state !== "configured") return;
+  const isKey = Boolean(flags & FLAG_KEYFRAME);
+  if (wsState.awaitingKeyframe) {
+    if (!isKey) return;
+    wsState.awaitingKeyframe = false;
+  }
+
+  try {
+    wsState.decoder.decode(
+      new EncodedVideoChunk({
+        type: isKey ? "key" : "delta",
+        timestamp: tsUs,
+        data: payload,
+      })
+    );
+  } catch {
+    wsState.awaitingKeyframe = true;
+  }
+}
+
+function clearScreenSurfaces() {
+  try {
+    if (els.liveCanvas.width && els.liveCanvas.height) {
+      canvasCtx.clearRect(0, 0, els.liveCanvas.width, els.liveCanvas.height);
+    }
+  } catch {
+    // ignore
+  }
+  els.screenImg.removeAttribute("src");
+  els.screenImg.classList.add("hidden");
+  els.liveCanvas.classList.remove("hidden");
+}
+
+function stopAllStreams() {
+  if (wsState.reconnectTimer) {
+    clearTimeout(wsState.reconnectTimer);
+    wsState.reconnectTimer = null;
+  }
+  if (wsState.firstFrameTimer) {
+    clearTimeout(wsState.firstFrameTimer);
+    wsState.firstFrameTimer = null;
+  }
+  if (wsState.snapshotRescueTimer) {
+    clearTimeout(wsState.snapshotRescueTimer);
+    wsState.snapshotRescueTimer = null;
+  }
+  if (wsState.fallbackTimer) {
+    clearTimeout(wsState.fallbackTimer);
+    wsState.fallbackTimer = null;
+  }
+  if (wsState.idleMetaTimer) {
+    clearTimeout(wsState.idleMetaTimer);
+    wsState.idleMetaTimer = null;
+  }
+  if (wsState.socket) {
+    try {
+      wsState.socket.onclose = null;
+      wsState.socket.onerror = null;
+      wsState.socket.close();
+    } catch {
+      // ignore
+    }
+    wsState.socket = null;
+  }
+  teardownDecoder();
+  clearScreenSurfaces();
+  wsState.gotFirstFrame = false;
+  wsState.hwAccelFailed = false;
+  wsState.isActiveMotion = false;
+  wsState.displayedFps = null;
+}
+
+function startFallbackPolling() {
+  if (wsState.fallbackTimer) {
+    clearTimeout(wsState.fallbackTimer);
+    wsState.fallbackTimer = null;
+  }
+  state.transportMode = "screencap";
+  updateStreamMetaLabel(null);
+  els.liveCanvas.classList.add("hidden");
+  els.screenImg.classList.remove("hidden");
+
+  const tick = async () => {
+    if (state.transportMode !== "screencap" || !state.activeDevice?.isRunning) return;
+    try {
+      const res = await callServer("app_frame", { device: state.activeDevice.serial });
+      if (state.transportMode !== "screencap") return;
+      if (res?.dataUrl) {
+        els.screenImg.src = res.dataUrl;
+        if (res.display) {
+          state.display = res.display;
+          fitViewport();
+          updateStreamMetaLabel(null);
+        }
+      }
+    } catch (err) {
+      if (/stopped|offline|not found/i.test(err?.message || "")) {
+        handleRemoteDeviceStopped(state.activeDevice?.serial, err.message);
+        return;
+      }
+    }
+    wsState.fallbackTimer = setTimeout(tick, 900);
+  };
+  tick();
+}
+
+function handleRemoteDeviceStopped(serial, reason) {
+  if (serial && state.activeDevice?.serial && state.activeDevice.serial !== serial) return;
+  stopAllStreams();
+  closeInspector();
+  if (!state.localBootInFlight) {
+    state.booting = false;
+  }
+  if (state.activeDevice && (!serial || state.activeDevice.serial === serial)) {
+    const nextId = state.activeDevice.avdName ? `avd:${state.activeDevice.avdName}` : state.activeDevice.id;
+    state.activeDevice = {
+      ...state.activeDevice,
+      id: nextId,
+      serial: null,
+      isRunning: false,
+      isBooting: false,
+      isStopping: /stopping/i.test(reason || ""),
+      state: /stopping/i.test(reason || "") ? "Stopping" : "Stopped",
+    };
+    renderStageVisibility();
+  }
+  scheduleSyncRefresh(120);
+}
+
+function connectStream() {
+  stopAllStreams();
+  const dev = state.activeDevice;
+  if (!dev || !dev.serial || !dev.isRunning) return;
+
+  const canWebCodecs = typeof VideoDecoder === "function" && typeof EncodedVideoChunk === "function";
+  const wsOrigin = state.stream?.wsOrigin;
+
+  if (!canWebCodecs || !wsOrigin || state.stream?.mode !== "h264-ws") {
+    startFallbackPolling();
+    return;
+  }
+
+  state.transportMode = "h264-ws";
+  updateStreamMetaLabel(null);
+
+  const serial = dev.serial;
+  const url = `${wsOrigin}/?serial=${encodeURIComponent(serial)}&fps=${state.targetFps}&maxSize=1600`;
+  const ws = new WebSocket(url);
+  ws.binaryType = "arraybuffer";
+  wsState.socket = ws;
+
+  // First-frame watchdog: prevents black screen stuck on "Connecting…" after Boot Embedded
+  wsState.firstFrameTimer = setTimeout(() => {
+    wsState.firstFrameTimer = null;
+    if (wsState.socket !== ws || wsState.gotFirstFrame || !state.activeDevice?.isRunning) return;
+    if (ws.readyState === WebSocket.OPEN) {
+      wsSend({ type: "restart" });
+    }
+    // If still no decoded H.264 frame after restart grace period, paint an instant snapshot
+    // while keeping H.264 stream alive so the screen never stays pitch black.
+    wsState.snapshotRescueTimer = setTimeout(async () => {
+      wsState.snapshotRescueTimer = null;
+      if (wsState.socket !== ws || wsState.gotFirstFrame || !state.activeDevice?.isRunning) return;
+      try {
+        const res = await callServer("app_frame", { device: serial });
+        if (wsState.gotFirstFrame || !state.activeDevice?.isRunning) return;
+        if (res?.dataUrl) {
+          els.screenImg.src = res.dataUrl;
+          els.liveCanvas.classList.add("hidden");
+          els.screenImg.classList.remove("hidden");
+          if (res.display) {
+            state.display = res.display;
+            fitViewport();
+          }
+          const d = state.display;
+          els.streamMetaPill.textContent = d ? `Snapshot · ${d.width}×${d.height}` : "Snapshot";
+        }
+        if (ws.readyState !== WebSocket.OPEN) {
+          startFallbackPolling();
+        }
+      } catch (err) {
+        if (/stopped|offline|not found/i.test(err?.message || "")) {
+          handleRemoteDeviceStopped(serial, err.message);
+        }
+      }
+    }, 2400);
+  }, 2600);
+
+  ws.onmessage = (ev) => {
+    if (ev.data instanceof ArrayBuffer) {
+      handleBinaryPacket(ev.data);
+      return;
+    }
+    try {
+      const msg = JSON.parse(ev.data);
+      if (msg.type === "meta") {
+        if (msg.display) {
+          state.display = msg.display;
+          fitViewport();
+        }
+        updateStreamMetaLabel(wsState.isActiveMotion ? wsState.displayedFps : null);
+      } else if (msg.type === "device_stopped") {
+        handleRemoteDeviceStopped(msg.serial || serial, msg.reason);
+      } else if (msg.type === "error") {
+        showToast(msg.message, 3200);
+        if (!wsState.gotFirstFrame) startFallbackPolling();
+      } else if (msg.type === "ack" && msg.reqId && wsState.pendingReqs.has(msg.reqId)) {
+        const p = wsState.pendingReqs.get(msg.reqId);
+        wsState.pendingReqs.delete(msg.reqId);
+        if (msg.ok) p.resolve(msg.result);
+        else p.reject(new Error(msg.error || "Interaction failed"));
+      }
+    } catch {
+      // ignore
+    }
+  };
+
+  ws.onerror = () => {
+    if (wsState.socket !== ws) return;
+    if (!wsState.gotFirstFrame) {
+      wsState.reconnectFailures += 1;
+      if (wsState.reconnectFailures >= 2) {
+        scheduleSyncRefresh(150);
+      }
+    }
+  };
+
+  ws.onclose = (ev) => {
+    if (wsState.firstFrameTimer) {
+      clearTimeout(wsState.firstFrameTimer);
+      wsState.firstFrameTimer = null;
+    }
+    if (wsState.snapshotRescueTimer) {
+      clearTimeout(wsState.snapshotRescueTimer);
+      wsState.snapshotRescueTimer = null;
+    }
+    if (wsState.socket === ws) {
+      wsState.socket = null;
+      const stoppedReason = ev.code === 1000 || /stop|offline|shutdown/i.test(ev.reason || "");
+      if (stoppedReason) {
+        handleRemoteDeviceStopped(serial, ev.reason);
+        return;
+      }
+      if (state.activeDevice?.isRunning && state.transportMode === "h264-ws") {
+        wsState.reconnectFailures += 1;
+        if (wsState.reconnectFailures >= 3 && !wsState.gotFirstFrame) {
+          startFallbackPolling();
+        } else if (wsState.reconnectFailures >= 2) {
+          // Verify with server that device is still alive before reconnecting
+          scheduleSyncRefresh(250);
+        } else {
+          wsState.reconnectTimer = setTimeout(() => connectStream(), 1200);
+        }
+      }
+    }
+  };
+}
+
+// ============================================================================
+// Multi-Instance Event Sync Bus (Global Sidebar <-> Side Pane Live Sync)
+// ============================================================================
+function scheduleSyncRefresh(delayMs = 100, requestedDevice = null) {
+  if (eventBusState.refreshTimer) clearTimeout(eventBusState.refreshTimer);
+  eventBusState.refreshTimer = setTimeout(() => {
+    eventBusState.refreshTimer = null;
+    refreshState(requestedDevice || state.activeDevice?.id);
+  }, delayMs);
+}
+
+function clearBootPoll() {
+  if (eventBusState.bootPollTimer) {
+    clearTimeout(eventBusState.bootPollTimer);
+    eventBusState.bootPollTimer = null;
+  }
+}
+
+function ensureBootPoll(intervalMs = 2000) {
+  if (eventBusState.bootPollTimer) return;
+  eventBusState.bootPollTimer = setTimeout(() => {
+    eventBusState.bootPollTimer = null;
+    if (state.booting || state.activeDevice?.isBooting || state.activeDevice?.isStopping) {
+      refreshState(state.activeDevice?.id);
+    }
+  }, intervalMs);
+}
+
+function connectEventBus(wsOrigin) {
+  if (!wsOrigin) return;
+  if (
+    eventBusState.socket &&
+    eventBusState.origin === wsOrigin &&
+    (eventBusState.socket.readyState === WebSocket.OPEN ||
+      eventBusState.socket.readyState === WebSocket.CONNECTING)
+  ) {
+    return;
+  }
+
+  if (eventBusState.reconnectTimer) {
+    clearTimeout(eventBusState.reconnectTimer);
+    eventBusState.reconnectTimer = null;
+  }
+  if (eventBusState.socket) {
+    try {
+      eventBusState.socket.onclose = null;
+      eventBusState.socket.onerror = null;
+      eventBusState.socket.close();
+    } catch {
+      // ignore
+    }
+    eventBusState.socket = null;
+  }
+
+  eventBusState.origin = wsOrigin;
+  try {
+    const ws = new WebSocket(`${wsOrigin}/?channel=events`);
+    eventBusState.socket = ws;
+
+    ws.onmessage = (ev) => {
+      try {
+        const msg = JSON.parse(ev.data);
+        if (msg.type === "booting") {
+          if (!state.activeDevice?.isRunning) {
+            state.booting = true;
+            els.bootingTitle.textContent = `Booting ${msg.avd || state.activeDevice?.name || "Android AVD"}…`;
+            renderStageVisibility();
+            ensureBootPoll(2000);
+          }
+        } else if (msg.type === "device_stopped") {
+          handleRemoteDeviceStopped(msg.serial, msg.reason);
+        } else if (msg.type === "state_changed") {
+          if (!state.localBootInFlight) {
+            state.booting = false;
+          }
+          scheduleSyncRefresh(100, msg.activeId || null);
+        } else if (msg.type === "gps_presets_changed" && Array.isArray(msg.gpsPresets)) {
+          state.gpsPresets = msg.gpsPresets;
+          renderGpsPresets();
+        }
+      } catch {
+        // ignore
+      }
+    };
+
+    ws.onclose = () => {
+      if (eventBusState.socket === ws) {
+        eventBusState.socket = null;
+        eventBusState.reconnectTimer = setTimeout(() => {
+          eventBusState.reconnectTimer = null;
+          if (state.stream?.wsOrigin) connectEventBus(state.stream.wsOrigin);
+        }, 2500);
+      }
+    };
+
+    ws.onerror = () => {
+      // onclose handles reconnect
+    };
+  } catch {
+    // ignore if CSP/origin rejects
+  }
+}
+
+function handleViewResync() {
+  const now = Date.now();
+  if (now - eventBusState.lastFocusRefresh < 2500) return;
+  eventBusState.lastFocusRefresh = now;
+  if (state.stream?.wsOrigin) connectEventBus(state.stream.wsOrigin);
+  if (!state.localBootInFlight) {
+    refreshState(state.activeDevice?.id);
+  }
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") handleViewResync();
+});
+window.addEventListener("focus", handleViewResync);
+
+// ============================================================================
+// Live Multi-Touch, Pinch-to-Zoom, Scroll Wheel & Physical Keyboard
+// ============================================================================
+let pointerState = null;
+const pinchState = { optionHeld: false, pointerOver: false, anchor: { rx: 0.5, ry: 0.5 }, lastPtr: { rx: 0.65, ry: 0.5 } };
+
+function toScreenPoint(clientX, clientY) {
+  const r = els.screenFrame.getBoundingClientRect();
+  const rx = clamp((clientX - r.left) / Math.max(1, r.width), 0, 1);
+  const ry = clamp((clientY - r.top) / Math.max(1, r.height), 0, 1);
+  const dw = state.display?.width || 1080;
+  const dh = state.display?.height || 2400;
+  return {
+    rx,
+    ry,
+    px: rx * r.width,
+    py: ry * r.height,
+    x: Math.round(rx * dw),
+    y: Math.round(ry * dh),
+  };
+}
+
+function getPinchFingers() {
+  const dx = pinchState.lastPtr.rx - pinchState.anchor.rx;
+  const dy = pinchState.lastPtr.ry - pinchState.anchor.ry;
+  return {
+    f1: { rx: clamp(pinchState.anchor.rx + dx, 0.01, 0.99), ry: clamp(pinchState.anchor.ry + dy, 0.01, 0.99) },
+    f2: { rx: clamp(pinchState.anchor.rx - dx, 0.01, 0.99), ry: clamp(pinchState.anchor.ry - dy, 0.01, 0.99) },
+  };
+}
+
+function updateTouchVisuals() {
+  const r = els.screenFrame.getBoundingClientRect();
+  const w = r.width;
+  const h = r.height;
+  const showPinch =
+    (pointerState && pointerState.mode === "touch2") ||
+    (pinchState.optionHeld && pinchState.pointerOver && (!pointerState || pointerState.mode === "touch2"));
+
+  if (showPinch) {
+    const { f1, f2 } = getPinchFingers();
+    const active = Boolean(pointerState && pointerState.mode === "touch2");
+    els.touchDot1.style.transform = `translate3d(${f1.rx * w}px, ${f1.ry * h}px, 0)`;
+    els.touchDot2.style.transform = `translate3d(${f2.rx * w}px, ${f2.ry * h}px, 0)`;
+    els.touchDot1.classList.toggle("active", active);
+    els.touchDot2.classList.toggle("active", active);
+    els.touchDot1.classList.remove("hidden");
+    els.touchDot2.classList.remove("hidden");
+    els.pinchCenter.style.transform = `translate3d(${pinchState.anchor.rx * w}px, ${pinchState.anchor.ry * h}px, 0)`;
+    els.pinchCenter.classList.remove("hidden");
+    els.deviceShell.classList.add("pinch-mode");
+    return;
+  }
+
+  els.deviceShell.classList.remove("pinch-mode");
+  els.touchDot2.classList.add("hidden");
+  els.pinchCenter.classList.add("hidden");
+  if (pointerState && pointerState.mode === "touch1") {
+    els.touchDot1.style.transform = `translate3d(${pointerState.px}px, ${pointerState.py}px, 0)`;
+    els.touchDot1.classList.add("active");
+    els.touchDot1.classList.remove("hidden");
+  } else {
+    els.touchDot1.classList.add("hidden");
+  }
+}
+
+els.screenFrame.addEventListener("pointerenter", () => {
+  pinchState.pointerOver = true;
+  updateTouchVisuals();
+});
+els.screenFrame.addEventListener("pointerleave", () => {
+  pinchState.pointerOver = false;
+  if (!pointerState) updateTouchVisuals();
+});
+
+els.screenFrame.addEventListener("pointerdown", (e) => {
+  if (state.inspectorOpen) return;
+  if (e.button !== 0) return;
+  els.deviceShell.focus({ preventScroll: true });
+
+  const pt = toScreenPoint(e.clientX, e.clientY);
+  const wsReady = wsState.socket && wsState.socket.readyState === WebSocket.OPEN;
+
+  if (e.altKey && wsReady) {
+    pinchState.optionHeld = true;
+    pinchState.lastPtr = { rx: pt.rx, ry: pt.ry };
+    const { f1, f2 } = getPinchFingers();
+    pointerState = {
+      mode: "touch2",
+      pointerId: e.pointerId,
+      lastSendMs: performance.now(),
+      px: pt.px,
+      py: pt.py,
+    };
+    wsSend({ type: "touch2", phase: "d", rx1: f1.rx, ry1: f1.ry, rx2: f2.rx, ry2: f2.ry });
+  } else if (wsReady) {
+    pointerState = {
+      mode: "touch1",
+      pointerId: e.pointerId,
+      lastSendMs: performance.now(),
+      rx: pt.rx,
+      ry: pt.ry,
+      px: pt.px,
+      py: pt.py,
+    };
+    wsSend({ type: "touch", phase: "d", pointerId: 1, rx: pt.rx, ry: pt.ry });
+  } else {
+    pointerState = {
+      mode: "fallback",
+      pointerId: e.pointerId,
+      startX: pt.x,
+      startY: pt.y,
+      startTime: Date.now(),
+      moved: false,
+      px: pt.px,
+      py: pt.py,
+    };
+  }
+
+  try {
+    els.screenFrame.setPointerCapture(e.pointerId);
+  } catch {
+    // ignore
+  }
+  updateTouchVisuals();
+});
+
+els.screenFrame.addEventListener("pointermove", (e) => {
+  if (state.inspectorOpen) return;
+  const pt = toScreenPoint(e.clientX, e.clientY);
+
+  if (!pointerState) {
+    if (pinchState.optionHeld) {
+      pinchState.lastPtr = { rx: pt.rx, ry: pt.ry };
+      updateTouchVisuals();
+    }
+    return;
+  }
+
+  pointerState.px = pt.px;
+  pointerState.py = pt.py;
+  const now = performance.now();
+
+  if (pointerState.mode === "touch1") {
+    pointerState.rx = pt.rx;
+    pointerState.ry = pt.ry;
+    if (now - pointerState.lastSendMs >= 4) {
+      pointerState.lastSendMs = now;
+      wsSend({ type: "touch", phase: "m", pointerId: 1, rx: pt.rx, ry: pt.ry });
+    }
+  } else if (pointerState.mode === "touch2") {
+    pinchState.lastPtr = { rx: pt.rx, ry: pt.ry };
+    if (now - pointerState.lastSendMs >= 8) {
+      pointerState.lastSendMs = now;
+      const { f1, f2 } = getPinchFingers();
+      wsSend({ type: "touch2", phase: "m", rx1: f1.rx, ry1: f1.ry, rx2: f2.rx, ry2: f2.ry });
+    }
+  } else if (pointerState.mode === "fallback") {
+    if (Math.hypot(pt.x - pointerState.startX, pt.y - pointerState.startY) > 16) {
+      pointerState.moved = true;
+    }
+  }
+  updateTouchVisuals();
+});
+
+function finishPointer(e) {
+  if (!pointerState) return;
+  const ps = pointerState;
+  pointerState = null;
+  try {
+    els.screenFrame.releasePointerCapture(ps.pointerId);
+  } catch {
+    // ignore
+  }
+  const pt = e ? toScreenPoint(e.clientX, e.clientY) : { rx: ps.rx || 0.5, ry: ps.ry || 0.5, x: ps.startX, y: ps.startY };
+
+  if (ps.mode === "touch1") {
+    wsSend({ type: "touch", phase: "u", pointerId: 1, rx: pt.rx, ry: pt.ry });
+  } else if (ps.mode === "touch2") {
+    pinchState.lastPtr = { rx: pt.rx, ry: pt.ry };
+    const { f1, f2 } = getPinchFingers();
+    wsSend({ type: "touch2", phase: "u", rx1: f1.rx, ry1: f1.ry, rx2: f2.rx, ry2: f2.ry });
+  } else if (ps.mode === "fallback") {
+    const elapsed = (Date.now() - ps.startTime) / 1000;
+    if (ps.moved) {
+      interact("swipe", { startX: ps.startX, startY: ps.startY, endX: pt.x, endY: pt.y, duration: clamp(elapsed, 0.12, 1.2) }).catch(() => {});
+    } else {
+      interact("tap", { x: pt.x, y: pt.y, hold: elapsed >= 0.55 ? Math.min(2, elapsed) : 0 }).catch(() => {});
+    }
+  }
+  updateTouchVisuals();
+}
+
+els.screenFrame.addEventListener("pointerup", finishPointer);
+els.screenFrame.addEventListener("pointercancel", finishPointer);
+
+// Native Android scroll via scrcpy INJECT_SCROLL_EVENT (mouse wheel / 2-finger trackpad)
+els.screenFrame.addEventListener(
+  "wheel",
+  (e) => {
+    if (state.inspectorOpen) return;
+    if (!wsState.socket || wsState.socket.readyState !== WebSocket.OPEN) return;
+    e.preventDefault();
+    const pt = toScreenPoint(e.clientX, e.clientY);
+    if (e.ctrlKey) {
+      // Trackpad pinch gesture -> quick 2-finger zoom burst
+      const dir = e.deltaY < 0 ? 1 : -1;
+      const r0 = dir > 0 ? 0.08 : 0.22;
+      const r1 = dir > 0 ? 0.22 : 0.08;
+      wsSend({ type: "touch2", phase: "d", rx1: clamp(pt.rx - r0, 0.02, 0.98), ry1: pt.ry, rx2: clamp(pt.rx + r0, 0.02, 0.98), ry2: pt.ry });
+      setTimeout(() => {
+        wsSend({ type: "touch2", phase: "m", rx1: clamp(pt.rx - r1, 0.02, 0.98), ry1: pt.ry, rx2: clamp(pt.rx + r1, 0.02, 0.98), ry2: pt.ry });
+        wsSend({ type: "touch2", phase: "u", rx1: clamp(pt.rx - r1, 0.02, 0.98), ry1: pt.ry, rx2: clamp(pt.rx + r1, 0.02, 0.98), ry2: pt.ry });
+      }, 45);
+      return;
+    }
+    const hscroll = clamp(-e.deltaX / 24, -12, 12);
+    const vscroll = clamp(-e.deltaY / 24, -12, 12);
+    if (Math.abs(hscroll) > 0.02 || Math.abs(vscroll) > 0.02) {
+      wsSend({ type: "scroll", rx: pt.rx, ry: pt.ry, hscroll, vscroll });
+    }
+  },
+  { passive: false }
+);
+
+// Direct physical keyboard typing + global shortcuts
+const KEY_TO_ANDROID = {
+  Enter: 66,
+  Backspace: 67,
+  Delete: 112,
+  Tab: 61,
+  Escape: 111,
+  ArrowUp: 19,
+  ArrowDown: 20,
+  ArrowLeft: 21,
+  ArrowRight: 22,
+  Home: 122,
+  End: 123,
+};
+
+window.addEventListener("keydown", (e) => {
+  if (e.key === "Alt") {
+    pinchState.optionHeld = true;
+    updateTouchVisuals();
+  }
+
+  // Global shortcuts (Cmd/Ctrl)
+  if (e.metaKey || e.ctrlKey) {
+    const k = e.key.toLowerCase();
+    if (k === "h") { e.preventDefault(); triggerButton("home"); return; }
+    if (k === "[") { e.preventDefault(); triggerButton("back"); return; }
+    if (k === "r" && e.shiftKey) { e.preventDefault(); triggerButton("recents"); return; }
+    if (k === "p") { e.preventDefault(); triggerButton("power"); return; }
+    if (k === "i") { e.preventDefault(); toggleInspector(); return; }
+    if (k === "s") { e.preventDefault(); saveScreenshot(); return; }
+    if (e.key === "ArrowLeft") { e.preventDefault(); triggerRotate("left"); return; }
+    if (e.key === "ArrowRight") { e.preventDefault(); triggerRotate("right"); return; }
+  }
+
+  // Forward typing directly when device stage is focused (and not inside an input/textarea)
+  const tag = document.activeElement?.tagName;
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+  if (!state.activeDevice?.isRunning) return;
+
+  if (KEY_TO_ANDROID[e.key] !== undefined) {
+    e.preventDefault();
+    const code = KEY_TO_ANDROID[e.key];
+    if (!wsSend({ type: "key", keycode: code })) {
+      interact("key", { keycode: code }).catch(() => {});
+    }
+    return;
+  }
+
+  if (e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey) {
+    e.preventDefault();
+    if (!wsSend({ type: "text", text: e.key })) {
+      interact("type", { text: e.key }).catch(() => {});
+    }
+  }
+});
+
+window.addEventListener("keyup", (e) => {
+  if (e.key === "Alt") {
+    pinchState.optionHeld = false;
+    updateTouchVisuals();
+  }
+});
+
+// ============================================================================
+// Custom Device / AVD Dropdown (agy-powertools style)
+// ============================================================================
+function positionDeviceMenu() {
+  const r = els.devicePickerBtn.getBoundingClientRect();
+  els.deviceMenu.style.left = `${clamp(Math.round(r.left), 8, window.innerWidth - 310)}px`;
+  els.deviceMenu.style.top = `${Math.round(r.bottom + 6)}px`;
+}
+
+function setDeviceMenuOpen(open) {
+  deviceMenuState.open = Boolean(open);
+  els.deviceMenu.classList.toggle("hidden", !deviceMenuState.open);
+  els.devicePickerBtn.setAttribute("aria-expanded", deviceMenuState.open ? "true" : "false");
+  if (deviceMenuState.open) {
+    setActiveDrawer(null);
+    positionDeviceMenu();
+    els.deviceSearchInput.value = "";
+    deviceMenuState.focusedIdx = -1;
+    renderDeviceMenuList();
+    requestAnimationFrame(() => els.deviceSearchInput.focus({ preventScroll: true }));
+  }
+}
+
+function renderDeviceMenuList() {
+  els.deviceMenuList.innerHTML = "";
+  const q = (els.deviceSearchInput.value || "").trim().toLowerCase();
+  const list = q
+    ? state.devices.filter(
+        (d) =>
+          (d.name || "").toLowerCase().includes(q) ||
+          (d.runtime || "").toLowerCase().includes(q) ||
+          (d.serial || "").toLowerCase().includes(q) ||
+          (d.avdName || "").toLowerCase().includes(q)
+      )
+    : state.devices;
+
+  const running = list.filter((d) => d.isRunning);
+  const stopped = list.filter((d) => !d.isRunning);
+
+  const addGroup = (label, items) => {
+    if (!items.length) return;
+    const head = document.createElement("div");
+    head.className = "device-menu-group";
+    head.innerHTML = `<span>${label}</span><span class="device-menu-count">${items.length}</span>`;
+    els.deviceMenuList.appendChild(head);
+
+    for (const d of items) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "device-option";
+      btn.setAttribute("role", "option");
+      const sel = Boolean(state.activeDevice && d.id === state.activeDevice.id);
+      btn.setAttribute("aria-selected", sel ? "true" : "false");
+      btn.dataset.id = d.id;
+
+      const sub = [
+        d.runtime,
+        d.serial ? d.serial : d.playStore ? "Play Store" : "Stopped AVD",
+      ]
+        .filter(Boolean)
+        .join(" · ");
+
+      btn.innerHTML = `
+        <span class="opt-dot${d.isRunning ? " running" : ""}"></span>
+        <span class="opt-copy">
+          <span class="opt-name"></span>
+          <span class="opt-runtime"></span>
+        </span>
+        <svg class="opt-check" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M3.5 8.4l2.8 2.9 6.2-6.4"/>
+        </svg>
+      `;
+      btn.querySelector(".opt-name").textContent = d.name;
+      btn.querySelector(".opt-runtime").textContent = sub;
+      btn.addEventListener("click", () => selectDevice(d.id));
+      els.deviceMenuList.appendChild(btn);
+    }
+  };
+
+  addGroup("Running", running);
+  addGroup("Available AVDs", stopped);
+
+  if (!list.length) {
+    const empty = document.createElement("div");
+    empty.className = "device-menu-empty";
+    empty.textContent = state.devices.length ? `No devices match "${q}"` : "No Android AVDs or devices found";
+    els.deviceMenuList.appendChild(empty);
+  }
+
+  const isEmu = Boolean(state.activeDevice?.isEmulator);
+  els.deviceMenuFooter.classList.toggle("hidden", !isEmu);
+  els.btnMenuStopEmu.disabled = !state.activeDevice?.isRunning;
+}
+
+function renderDevicePickerButton() {
+  const dev = state.activeDevice;
+  els.statusDot.classList.remove("live", "booting");
+  if (state.booting || dev?.isBooting || dev?.isStopping) {
+    els.statusDot.classList.add("booting");
+  } else if (dev?.isRunning) {
+    els.statusDot.classList.add("live");
+  }
+
+  if (dev) {
+    els.devicePickerName.textContent = dev.name;
+    const rt = dev.apiLevel ? `API ${dev.apiLevel}` : dev.runtime || "";
+    els.devicePickerRuntime.textContent = rt;
+    els.devicePickerRuntime.classList.toggle("hidden", !rt);
+    els.devicePickerBtn.dataset.tip = `${dev.name} · ${dev.runtime} (${dev.state})`;
+  } else {
+    els.devicePickerName.textContent = "No Android AVDs";
+    els.devicePickerRuntime.classList.add("hidden");
+  }
+  if (deviceMenuState.open) renderDeviceMenuList();
+}
+
+async function selectDevice(id) {
+  setDeviceMenuOpen(false);
+  if (!id || id === state.activeDevice?.id) return;
+  stopAllStreams();
+  closeInspector();
+  await refreshState(id);
+}
+
+els.devicePickerBtn.addEventListener("click", (e) => {
+  e.stopPropagation();
+  setDeviceMenuOpen(!deviceMenuState.open);
+});
+els.deviceSearchInput.addEventListener("input", () => {
+  deviceMenuState.focusedIdx = -1;
+  renderDeviceMenuList();
+});
+els.deviceSearchInput.addEventListener("keydown", (e) => {
+  const opts = Array.from(els.deviceMenuList.querySelectorAll(".device-option"));
+  if (e.key === "Escape") {
+    setDeviceMenuOpen(false);
+    return;
+  }
+  if (!opts.length) return;
+  if (e.key === "ArrowDown") {
+    e.preventDefault();
+    deviceMenuState.focusedIdx = (deviceMenuState.focusedIdx + 1) % opts.length;
+  } else if (e.key === "ArrowUp") {
+    e.preventDefault();
+    deviceMenuState.focusedIdx = (deviceMenuState.focusedIdx - 1 + opts.length) % opts.length;
+  } else if (e.key === "Enter" && deviceMenuState.focusedIdx >= 0) {
+    e.preventDefault();
+    opts[deviceMenuState.focusedIdx].click();
+    return;
+  } else {
+    return;
+  }
+  opts.forEach((o, i) => o.classList.toggle("focused", i === deviceMenuState.focusedIdx));
+  opts[deviceMenuState.focusedIdx]?.scrollIntoView({ block: "nearest" });
+});
+
+document.addEventListener("click", (e) => {
+  if (deviceMenuState.open && !els.devicePicker.contains(e.target)) {
+    setDeviceMenuOpen(false);
+  }
+});
+
+// ============================================================================
+// Floating Drawers Management (Extended Controls, Apps, Logcat)
+// ============================================================================
+function setActiveDrawer(name) {
+  state.activeDrawer = state.activeDrawer === name ? null : name;
+  els.extendedDrawer.classList.toggle("hidden", state.activeDrawer !== "extended");
+  els.appsDrawer.classList.toggle("hidden", state.activeDrawer !== "apps");
+  els.logcatDrawer.classList.toggle("hidden", state.activeDrawer !== "logcat");
+  els.btnExtended.classList.toggle("active", state.activeDrawer === "extended");
+  els.btnApps.classList.toggle("active", state.activeDrawer === "apps");
+  els.btnLogcat.classList.toggle("active", state.activeDrawer === "logcat");
+  closeAgySelect();
+  if (state.activeDrawer) setDeviceMenuOpen(false);
+  if (state.activeDrawer === "apps") renderAppsList();
+  if (state.activeDrawer === "extended") renderExtendedUI();
+  if (state.activeDrawer === "logcat") {
+    pullLogcat();
+  } else if (logState.autoLive) {
+    setLogAutoLive(false);
+  }
+}
+
+// ============================================================================
+// AGY Minimal Reusable Components: Custom Select, Toggle Switch, Slider
+// ============================================================================
+let activeSelectCtrl = null;
+let selectFocusedIdx = -1;
+
+function closeAgySelect() {
+  if (!activeSelectCtrl) return;
+  activeSelectCtrl.btn.classList.remove("open");
+  activeSelectCtrl.btn.setAttribute("aria-expanded", "false");
+  els.agySelectMenu.classList.add("hidden");
+  els.agySelectMenu.innerHTML = "";
+  activeSelectCtrl = null;
+  selectFocusedIdx = -1;
+}
+
+function positionAgySelectMenu(triggerEl) {
+  const rect = triggerEl.getBoundingClientRect();
+  const menu = els.agySelectMenu;
+  const minW = Math.max(rect.width, 132);
+  menu.style.minWidth = `${Math.round(minW)}px`;
+  menu.style.maxWidth = `${Math.min(260, window.innerWidth - 16)}px`;
+  menu.style.left = `${Math.round(clamp(rect.left, 8, window.innerWidth - minW - 8))}px`;
+
+  // Measure height after un-hiding
+  const mRect = menu.getBoundingClientRect();
+  const spaceBelow = window.innerHeight - rect.bottom - 10;
+  const spaceAbove = rect.top - 10;
+  let top = rect.bottom + 5;
+  if (spaceBelow < mRect.height && spaceAbove > spaceBelow) {
+    top = Math.max(8, rect.top - mRect.height - 5);
+  }
+  menu.style.top = `${Math.round(top)}px`;
+}
+
+function createAgySelect({ mountEl, options, value, onChange }) {
+  const ctrl = {
+    mountEl,
+    options,
+    value: value ?? options[0]?.value ?? "",
+    onChange,
+    btn: null,
+    valEl: null,
+  };
+
+  mountEl.innerHTML = "";
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "agy-select-btn";
+  btn.setAttribute("aria-haspopup", "listbox");
+  btn.setAttribute("aria-expanded", "false");
+  btn.innerHTML = `
+    <span class="agy-select-val"></span>
+    <svg class="agy-select-chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M4.5 6.5L8 10l3.5-3.5"/>
+    </svg>
+  `;
+  ctrl.btn = btn;
+  ctrl.valEl = btn.querySelector(".agy-select-val");
+  mountEl.appendChild(btn);
+
+  const renderTrigger = () => {
+    const opt = ctrl.options.find((o) => String(o.value) === String(ctrl.value)) || ctrl.options[0];
+    if (!opt) return;
+    ctrl.valEl.innerHTML = "";
+    if (opt.dot) {
+      const dot = document.createElement("span");
+      dot.className = "agy-select-dot";
+      dot.style.background = opt.dot;
+      ctrl.valEl.appendChild(dot);
+    }
+    const lbl = document.createElement("span");
+    lbl.textContent = opt.shortLabel || opt.label;
+    ctrl.valEl.appendChild(lbl);
+    mountEl.dataset.value = String(opt.value);
+  };
+
+  const openMenu = () => {
+    if (activeSelectCtrl === ctrl) {
+      closeAgySelect();
+      return;
+    }
+    closeAgySelect();
+    activeSelectCtrl = ctrl;
+    btn.classList.add("open");
+    btn.setAttribute("aria-expanded", "true");
+
+    const menu = els.agySelectMenu;
+    menu.innerHTML = "";
+    selectFocusedIdx = Math.max(0, ctrl.options.findIndex((o) => String(o.value) === String(ctrl.value)));
+
+    ctrl.options.forEach((opt, idx) => {
+      const item = document.createElement("button");
+      item.type = "button";
+      item.className = "agy-select-opt";
+      item.setAttribute("role", "option");
+      const isSelected = String(opt.value) === String(ctrl.value);
+      item.classList.toggle("selected", isSelected);
+      item.setAttribute("aria-selected", String(isSelected));
+
+      const left = document.createElement("span");
+      left.className = "agy-opt-left";
+      if (opt.dot) {
+        const dot = document.createElement("span");
+        dot.className = "agy-select-dot";
+        dot.style.background = opt.dot;
+        left.appendChild(dot);
+      }
+      const txt = document.createElement("span");
+      txt.textContent = opt.label;
+      left.appendChild(txt);
+      item.appendChild(left);
+
+      const right = document.createElement("span");
+      right.className = "agy-opt-right";
+      if (opt.hint) {
+        const hint = document.createElement("span");
+        hint.className = "agy-opt-hint";
+        hint.textContent = opt.hint;
+        right.appendChild(hint);
+      }
+      if (isSelected) {
+        right.insertAdjacentHTML(
+          "beforeend",
+          `<svg class="agy-opt-check" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-6.5"/></svg>`
+        );
+      }
+      item.appendChild(right);
+
+      item.addEventListener("pointerenter", () => {
+        selectFocusedIdx = idx;
+        menu.querySelectorAll(".agy-select-opt").forEach((el, i) => el.classList.toggle("focused", i === idx));
+      });
+      item.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const prev = ctrl.value;
+        ctrl.value = opt.value;
+        renderTrigger();
+        closeAgySelect();
+        if (String(prev) !== String(opt.value) && ctrl.onChange) {
+          ctrl.onChange(opt.value, opt);
+        }
+      });
+      menu.appendChild(item);
+    });
+
+    menu.classList.remove("hidden");
+    positionAgySelectMenu(btn);
+  };
+
+  btn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    openMenu();
+  });
+
+  btn.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Enter" || e.key === " ") {
+      if (activeSelectCtrl !== ctrl) {
+        e.preventDefault();
+        openMenu();
+      }
+    }
+  });
+
+  renderTrigger();
+
+  return {
+    getValue: () => ctrl.value,
+    setValue: (v) => {
+      const match = ctrl.options.find((o) => String(o.value) === String(v));
+      if (!match) return;
+      ctrl.value = match.value;
+      renderTrigger();
+    },
+  };
+}
+
+document.addEventListener("pointerdown", (e) => {
+  if (!activeSelectCtrl) return;
+  if (e.target.closest("#agySelectMenu") || e.target.closest(".agy-select")) return;
+  closeAgySelect();
+});
+
+document.addEventListener("keydown", (e) => {
+  if (!activeSelectCtrl) return;
+  const opts = els.agySelectMenu.querySelectorAll(".agy-select-opt");
+  if (e.key === "Escape") {
+    e.preventDefault();
+    const b = activeSelectCtrl.btn;
+    closeAgySelect();
+    b.focus();
+  } else if (e.key === "ArrowDown") {
+    e.preventDefault();
+    selectFocusedIdx = (selectFocusedIdx + 1) % Math.max(1, opts.length);
+    opts.forEach((el, i) => el.classList.toggle("focused", i === selectFocusedIdx));
+    opts[selectFocusedIdx]?.scrollIntoView({ block: "nearest" });
+  } else if (e.key === "ArrowUp") {
+    e.preventDefault();
+    selectFocusedIdx = (selectFocusedIdx - 1 + opts.length) % Math.max(1, opts.length);
+    opts.forEach((el, i) => el.classList.toggle("focused", i === selectFocusedIdx));
+    opts[selectFocusedIdx]?.scrollIntoView({ block: "nearest" });
+  } else if (e.key === "Enter" && selectFocusedIdx >= 0) {
+    e.preventDefault();
+    opts[selectFocusedIdx]?.click();
+  }
+});
+
+window.addEventListener("resize", closeAgySelect);
+
+// Instantiate all 5 AGY Minimal Custom Selects
+const selects = {
+  batStatus: createAgySelect({
+    mountEl: els.batStatusSelect,
+    value: "charging",
+    options: [
+      { value: "charging", label: "Charging", dot: "#22c55e" },
+      { value: "discharging", label: "Discharging", dot: "#f59e0b" },
+      { value: "not-charging", label: "Not Charging", dot: "#9a9da6" },
+      { value: "full", label: "Full", dot: "#3b82f6" },
+    ],
+  }),
+  netSpeed: createAgySelect({
+    mountEl: els.netSpeedSelect,
+    value: "full",
+    options: [
+      { value: "full", label: "Full · Unthrottled", hint: "5G", dot: "#22c55e" },
+      { value: "lte", label: "LTE", hint: "4G", dot: "#34d399" },
+      { value: "hsdpa", label: "HSDPA", hint: "3.5G", dot: "#60a5fa" },
+      { value: "umts", label: "UMTS", hint: "3G", dot: "#f59e0b" },
+      { value: "edge", label: "EDGE", hint: "2.5G", dot: "#fb923c" },
+      { value: "gprs", label: "GPRS", hint: "2G", dot: "#f87171" },
+      { value: "gsm", label: "GSM · Slowest", hint: "Min", dot: "#ef4444" },
+    ],
+  }),
+  netSignal: createAgySelect({
+    mountEl: els.netSignalSelect,
+    value: "4",
+    options: [
+      { value: "4", label: "Great", hint: "4/4", dot: "#22c55e" },
+      { value: "3", label: "Good", hint: "3/4", dot: "#4ade80" },
+      { value: "2", label: "Moderate", hint: "2/4", dot: "#f59e0b" },
+      { value: "1", label: "Poor", hint: "1/4", dot: "#f87171" },
+      { value: "0", label: "None", hint: "0/4", dot: "#6c707a" },
+    ],
+  }),
+  netData: createAgySelect({
+    mountEl: els.netDataSelect,
+    value: "home",
+    options: [
+      { value: "home", label: "Home", dot: "#22c55e" },
+      { value: "roaming", label: "Roaming", dot: "#f59e0b" },
+      { value: "searching", label: "Searching", dot: "#60a5fa" },
+      { value: "denied", label: "Denied", dot: "#ef4444" },
+      { value: "off", label: "Off", dot: "#6c707a" },
+    ],
+  }),
+  logLevel: createAgySelect({
+    mountEl: els.logLevelSelect,
+    value: "I",
+    options: [
+      { value: "V", label: "Verbose", shortLabel: "Verbose", hint: "V+", dot: "#9a9da6" },
+      { value: "D", label: "Debug", shortLabel: "Debug", hint: "D+", dot: "#60a5fa" },
+      { value: "I", label: "Info", shortLabel: "Info", hint: "I+", dot: "#4ade80" },
+      { value: "W", label: "Warn", shortLabel: "Warn", hint: "W+", dot: "#fbbf24" },
+      { value: "E", label: "Error", shortLabel: "Error", hint: "E+", dot: "#f87171" },
+    ],
+    onChange: () => {
+      logState.quickLevel = "ALL";
+      syncLogLevelPills();
+      pullLogcat();
+    },
+  }),
+};
+
+// AGY Minimal Switch helpers
+function getSwitch(btn) {
+  return btn?.getAttribute("aria-checked") === "true";
+}
+
+function setSwitch(btn, checked) {
+  if (!btn) return;
+  btn.setAttribute("aria-checked", checked ? "true" : "false");
+}
+
+function wireSwitchRow(rowEl, btnEl, onChange) {
+  const toggle = () => {
+    const next = !getSwitch(btnEl);
+    setSwitch(btnEl, next);
+    if (onChange) onChange(next);
+  };
+  rowEl.addEventListener("click", (e) => {
+    if (e.target.closest("button") && e.target.closest("button") !== btnEl) return;
+    toggle();
+  });
+}
+
+function syncBatterySlider(val) {
+  const n = clamp(Math.round(Number(val) || 0), 0, 100);
+  els.batLevel.value = String(n);
+  els.batLevel.style.setProperty("--pct", `${n}%`);
+  els.batLevelVal.textContent = `${n}%`;
+  els.batQuickPills.querySelectorAll(".quick-pill").forEach((p) => {
+    p.classList.toggle("active", Number(p.dataset.bat) === n);
+  });
+}
+
+// Extended Controls tabs
+document.querySelectorAll(".ext-tab").forEach((tab) => {
+  tab.addEventListener("click", () => {
+    const key = tab.dataset.tab;
+    closeAgySelect();
+    document.querySelectorAll(".ext-tab").forEach((t) => {
+      const isAct = t === tab;
+      t.classList.toggle("active", isAct);
+      t.setAttribute("aria-selected", String(isAct));
+    });
+    document.querySelectorAll(".ext-pane").forEach((p) => p.classList.toggle("hidden", p.dataset.pane !== key));
+  });
+});
+
+// ============================================================================
+// GPS Quick Presets + Custom Saved Locations (AGY Minimal Cards)
+// ============================================================================
+function updateGpsActiveBanner(name, lat, lng, alt, applied = false) {
+  els.gpsActiveName.textContent = name || "Custom Location";
+  const latStr = Number.isFinite(Number(lat)) ? Number(lat).toFixed(4) : "--";
+  const lngStr = Number.isFinite(Number(lng)) ? Number(lng).toFixed(4) : "--";
+  const altStr = Number.isFinite(Number(alt)) ? `${Math.round(Number(alt))}m` : "0m";
+  els.gpsActiveCoords.textContent = `${latStr}, ${lngStr} · ${altStr}`;
+  els.gpsActiveBadge.textContent = applied ? "Applied" : "Ready";
+  els.gpsActiveBadge.classList.toggle("applied", applied);
+}
+
+function buildGpsCard(preset, isCustom) {
+  const card = document.createElement("button");
+  card.type = "button";
+  card.className = `gps-card${isCustom ? " custom" : ""}${state.activeGpsKey === preset.id ? " active" : ""}`;
+  card.dataset.id = preset.id;
+
+  const top = document.createElement("div");
+  top.className = "gps-card-top";
+  const dot = document.createElement("span");
+  dot.className = "gps-card-dot";
+  const nameEl = document.createElement("span");
+  nameEl.className = "gps-card-name";
+  nameEl.textContent = preset.name;
+  top.appendChild(dot);
+  top.appendChild(nameEl);
+
+  const coordsEl = document.createElement("div");
+  coordsEl.className = "gps-card-coords";
+  coordsEl.textContent = `${Number(preset.lat).toFixed(4)}, ${Number(preset.lng).toFixed(4)}`;
+
+  card.appendChild(top);
+  card.appendChild(coordsEl);
+
+  if (isCustom) {
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.className = "gps-card-del";
+    delBtn.title = `Remove "${preset.name}"`;
+    delBtn.setAttribute("aria-label", `Remove ${preset.name}`);
+    delBtn.textContent = "×";
+    delBtn.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      try {
+        const res = await interact("delete_gps_preset", { payload: { id: preset.id } });
+        state.gpsPresets = res?.gpsPresets || state.gpsPresets.filter((p) => p.id !== preset.id);
+        renderGpsPresets();
+        showToast(`Removed "${preset.name}"`);
+      } catch (err) {
+        showToast(err.message, 3000);
+      }
+    });
+    card.appendChild(delBtn);
+  }
+
+  card.addEventListener("click", () => {
+    state.activeGpsKey = preset.id;
+    els.gpsLat.value = String(preset.lat);
+    els.gpsLng.value = String(preset.lng);
+    els.gpsAlt.value = String(preset.altitude ?? 15);
+    renderGpsPresets();
+    applyGpsLocation(preset.name);
+  });
+
+  return card;
+}
+
+function renderGpsPresets() {
+  els.gpsPresetGrid.innerHTML = "";
+  for (const p of BUILTIN_GPS_PRESETS) {
+    els.gpsPresetGrid.appendChild(buildGpsCard(p, false));
+  }
+
+  els.customGpsList.innerHTML = "";
+  const custom = state.gpsPresets || [];
+  if (!custom.length) {
+    els.customGpsList.innerHTML = `<div class="custom-gps-empty">No saved locations yet — enter coordinates below and click Save.</div>`;
+    return;
+  }
+  for (const p of custom) {
+    els.customGpsList.appendChild(buildGpsCard(p, true));
+  }
+}
+
+async function applyGpsLocation(explicitName = null) {
+  const lat = Number(String(els.gpsLat.value).trim());
+  const lng = Number(String(els.gpsLng.value).trim());
+  const altitude = Number(String(els.gpsAlt.value || 0).trim());
+  if (!Number.isFinite(lat) || lat < -90 || lat > 90) {
+    showToast("Invalid latitude (-90 to 90)", 2600);
+    return;
+  }
+  if (!Number.isFinite(lng) || lng < -180 || lng > 180) {
+    showToast("Invalid longitude (-180 to 180)", 2600);
+    return;
+  }
+  try {
+    await interact("location", { payload: { lat, lng, altitude: Number.isFinite(altitude) ? altitude : 0 } });
+    const matched =
+      explicitName ||
+      [...BUILTIN_GPS_PRESETS, ...(state.gpsPresets || [])].find(
+        (p) => Math.abs(p.lat - lat) < 0.0002 && Math.abs(p.lng - lng) < 0.0002
+      )?.name ||
+      "Custom Location";
+    state.gpsApplied = true;
+    updateGpsActiveBanner(matched, lat, lng, altitude, true);
+    showToast(`GPS → ${matched} (${lat.toFixed(4)}, ${lng.toFixed(4)})`);
+  } catch (e) {
+    showToast(e.message, 3200);
+  }
+}
+
+function toggleCustomGpsForm(forceOpen) {
+  const open = forceOpen !== undefined ? forceOpen : els.customGpsForm.classList.contains("hidden");
+  els.customGpsForm.classList.toggle("hidden", !open);
+  if (open) {
+    els.customGpsName.focus();
+    els.customGpsName.select();
+  }
+}
+
+async function saveCustomGpsFromInputs() {
+  const name = els.customGpsName.value.trim();
+  const lat = Number(String(els.gpsLat.value).trim());
+  const lng = Number(String(els.gpsLng.value).trim());
+  const altitude = Number(String(els.gpsAlt.value || 15).trim());
+  if (!name) {
+    showToast("Enter a preset name first", 2200);
+    els.customGpsName.focus();
+    return;
+  }
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+    showToast("Enter valid Latitude & Longitude", 2400);
+    return;
+  }
+  try {
+    const res = await interact("save_gps_preset", {
+      payload: { name, lat, lng, altitude: Number.isFinite(altitude) ? altitude : 15 },
+    });
+    state.gpsPresets = res?.gpsPresets || state.gpsPresets;
+    if (res?.item?.id) state.activeGpsKey = res.item.id;
+    els.customGpsName.value = "";
+    toggleCustomGpsForm(false);
+    renderGpsPresets();
+    updateGpsActiveBanner(name, lat, lng, altitude, state.gpsApplied);
+    showToast(`Saved preset "${name}"`);
+  } catch (e) {
+    showToast(e.message, 3200);
+  }
+}
+
+function renderExtendedUI() {
+  renderGpsPresets();
+  const ext = state.extended;
+  if (!ext) return;
+  state.darkMode = ext.appearance === "dark";
+  els.btnDarkMode.classList.toggle("active", state.darkMode);
+  setSwitch(els.devLayoutBounds, Boolean(ext.layoutBounds));
+  if (ext.battery) {
+    syncBatterySlider(ext.battery.level ?? 100);
+    selects.batStatus.setValue(ext.battery.status || "charging");
+    setSwitch(els.batAc, Boolean(ext.battery.ac));
+  }
+  els.animScaleGroup.querySelectorAll(".seg-btn").forEach((b) => {
+    b.classList.toggle("active", Number(b.dataset.scale) === Number(ext.animationScale ?? 1));
+  });
+  renderSnapshotsList(ext.snapshots || []);
+}
+
+function renderSnapshotsList(snaps) {
+  els.snapList.innerHTML = "";
+  if (!snaps.length) {
+    els.snapList.innerHTML = `<div class="apps-empty">No saved snapshots yet.</div>`;
+    return;
+  }
+  for (const s of snaps) {
+    const row = document.createElement("div");
+    row.className = "snap-row";
+    row.innerHTML = `
+      <div class="app-meta">
+        <div class="app-name"></div>
+        <div class="app-bundle"></div>
+      </div>
+      <div class="app-btns">
+        <button type="button" class="app-action-btn open">Load</button>
+        <button type="button" class="app-action-btn danger">Del</button>
+      </div>
+    `;
+    const snapName = s.tag || s.id;
+    row.querySelector(".app-name").textContent = snapName;
+    row.querySelector(".app-bundle").textContent = [s.size, s.date].filter(Boolean).join(" · ");
+    row.querySelector(".open").addEventListener("click", async () => {
+      try {
+        showToast(`Loading snapshot "${snapName}"…`);
+        const res = await interact("snapshot", { payload: { action: "load", name: snapName } });
+        if (res.extended) state.extended = res.extended;
+        showToast(`Loaded "${snapName}"`);
+      } catch (e) {
+        showToast(e.message, 3200);
+      }
+    });
+    row.querySelector(".danger").addEventListener("click", async () => {
+      try {
+        const res = await interact("snapshot", { payload: { action: "delete", name: snapName } });
+        if (res.extended) {
+          state.extended = res.extended;
+          renderSnapshotsList(state.extended.snapshots || []);
+        }
+        showToast(`Deleted "${snapName}"`);
+      } catch (e) {
+        showToast(e.message, 3200);
+      }
+    });
+    els.snapList.appendChild(row);
+  }
+}
+
+function renderAppsList() {
+  els.appsList.innerHTML = "";
+  const q = (els.appsFilterInput.value || "").trim().toLowerCase();
+  const list = q
+    ? (state.apps || []).filter(
+        (a) =>
+          (a.name || "").toLowerCase().includes(q) ||
+          (a.packageName || "").toLowerCase().includes(q)
+      )
+    : state.apps || [];
+
+  if (!list.length) {
+    els.appsList.innerHTML = `<div class="apps-empty">${
+      state.apps?.length ? "No matching apps." : "No installed packages found."
+    }</div>`;
+    return;
+  }
+
+  for (const item of list) {
+    const row = document.createElement("div");
+    row.className = "app-row";
+    row.innerHTML = `
+      <div class="app-meta">
+        <div class="app-name"></div>
+        <div class="app-bundle"></div>
+      </div>
+      <div class="app-btns">
+        <button type="button" class="app-action-btn open">Open</button>
+        <button type="button" class="app-action-btn">Stop</button>
+        <button type="button" class="app-action-btn danger">Clear</button>
+      </div>
+    `;
+    row.querySelector(".app-name").textContent = item.name;
+    row.querySelector(".app-bundle").textContent = item.packageName;
+    const [openBtn, stopBtn, clearBtn] = row.querySelectorAll("button");
+    openBtn.onclick = async () => {
+      try {
+        await interact("launch_app", { packageName: item.packageName });
+        showToast(`Launched ${item.name}`);
+      } catch (e) { showToast(e.message, 3000); }
+    };
+    stopBtn.onclick = async () => {
+      try {
+        await interact("force_stop_app", { packageName: item.packageName });
+        showToast(`Stopped ${item.name}`);
+      } catch (e) { showToast(e.message, 3000); }
+    };
+    clearBtn.onclick = async () => {
+      try {
+        await interact("clear_app_data", { packageName: item.packageName });
+        showToast(`Cleared data for ${item.name}`);
+      } catch (e) { showToast(e.message, 3000); }
+    };
+    els.appsList.appendChild(row);
+  }
+}
+
+// ============================================================================
+// Logcat Viewer — Structured Parser, Noise Filter, Level Badges, Search Highlight
+// ============================================================================
+const LOGCAT_LINE_RE = /^(\d{2}-\d{2})\s+(\d{2}:\d{2}:\d{2}\.\d{3})\s+([VDIWEFA])\/([^(]+?)\s*\(\s*(\d+)\):\s?(.*)$/;
+
+function parseLogcatLines(rawText) {
+  const lines = String(rawText || "").split(/\r?\n/).filter((l) => l.trim().length > 0);
+  const parsed = [];
+  for (const line of lines) {
+    if (line.startsWith("--------- beginning of")) continue;
+    const m = LOGCAT_LINE_RE.exec(line);
+    if (m) {
+      const level = m[3] === "A" ? "F" : m[3];
+      const tag = m[4].trim();
+      parsed.push({
+        structured: true,
+        date: m[1],
+        time: m[2],
+        level,
+        tag,
+        pid: m[5],
+        msg: m[6],
+        raw: line,
+        isNoise: HAL_NOISE_TAG_RE.test(tag),
+      });
+    } else {
+      parsed.push({ structured: false, level: "I", tag: "", pid: "", time: "", msg: line, raw: line, isNoise: false });
+    }
+  }
+  return parsed;
+}
+
+function appendHighlightedText(parentEl, text, needle) {
+  if (!needle) {
+    parentEl.textContent = text;
+    return;
+  }
+  const lower = text.toLowerCase();
+  const q = needle.toLowerCase();
+  let start = 0;
+  let idx;
+  while ((idx = lower.indexOf(q, start)) !== -1) {
+    if (idx > start) parentEl.appendChild(document.createTextNode(text.slice(start, idx)));
+    const mark = document.createElement("mark");
+    mark.textContent = text.slice(idx, idx + q.length);
+    parentEl.appendChild(mark);
+    start = idx + q.length;
+  }
+  if (start < text.length) parentEl.appendChild(document.createTextNode(text.slice(start)));
+}
+
+function syncLogLevelPills() {
+  els.logLevelPills.querySelectorAll(".lvl-chip").forEach((chip) => {
+    chip.classList.toggle("active", chip.dataset.lvl === logState.quickLevel);
+  });
+}
+
+function renderLogcatList({ stickBottom = true } = {}) {
+  const query = els.logFilter.value.trim().toLowerCase();
+  els.btnLogFilterClear.classList.toggle("hidden", !query);
+
+  let hiddenNoiseCount = 0;
+  const baseEntries = [];
+  for (const e of logState.entries) {
+    if (logState.hideNoise && e.isNoise) {
+      hiddenNoiseCount++;
+      continue;
+    }
+    if (query) {
+      const hay = `${e.tag} ${e.pid} ${e.msg}`.toLowerCase();
+      if (!hay.includes(query)) continue;
+    }
+    baseEntries.push(e);
+  }
+
+  // Update per-level counts on chips
+  const counts = { E: 0, W: 0, I: 0, D: 0 };
+  for (const e of baseEntries) {
+    if (e.level === "E" || e.level === "F") counts.E++;
+    else if (e.level === "W") counts.W++;
+    else if (e.level === "I") counts.I++;
+    else if (e.level === "D") counts.D++;
+  }
+  els.logLevelPills.querySelectorAll(".lvl-chip").forEach((chip) => {
+    const lvl = chip.dataset.lvl;
+    const cntEl = chip.querySelector(".cnt");
+    if (cntEl && counts[lvl] !== undefined) cntEl.textContent = String(counts[lvl]);
+  });
+
+  els.btnLogNoise.classList.toggle("active", logState.hideNoise);
+  els.logNoiseLabel.textContent =
+    logState.hideNoise && hiddenNoiseCount > 0
+      ? `Clean · ${hiddenNoiseCount} hidden`
+      : logState.hideNoise
+      ? "Clean"
+      : "Raw HAL";
+
+  const visible =
+    logState.quickLevel === "ALL"
+      ? baseEntries
+      : baseEntries.filter((e) =>
+          logState.quickLevel === "E" ? e.level === "E" || e.level === "F" : e.level === logState.quickLevel
+        );
+
+  logState.visibleEntries = visible;
+  els.logCountBadge.textContent = String(visible.length);
+  els.logOutput.classList.toggle("wrap", logState.wrap);
+
+  if (!visible.length) {
+    const hint =
+      hiddenNoiseCount > 0 && logState.hideNoise
+        ? `No app/system logs matched (${hiddenNoiseCount} emulator HAL lines hidden — click Clean to show raw).`
+        : "No matching logcat lines.";
+    els.logOutput.innerHTML = `<div class="log-empty">${hint}</div>`;
+    return;
+  }
+
+  const frag = document.createDocumentFragment();
+  for (const e of visible) {
+    if (!e.structured) {
+      const rawDiv = document.createElement("div");
+      rawDiv.className = "log-raw-row";
+      appendHighlightedText(rawDiv, e.msg, query);
+      frag.appendChild(rawDiv);
+      continue;
+    }
+    const row = document.createElement("div");
+    row.className = `log-row lvl-${e.level}`;
+    row.title = "Click to copy log line";
+
+    const head = document.createElement("div");
+    head.className = "log-row-head";
+
+    const badge = document.createElement("span");
+    badge.className = `log-badge lvl-${e.level}`;
+    badge.textContent = e.level;
+
+    const tag = document.createElement("span");
+    tag.className = "log-tag";
+    appendHighlightedText(tag, e.tag, query);
+
+    const pid = document.createElement("span");
+    pid.className = "log-pid";
+    pid.textContent = `#${e.pid}`;
+
+    const time = document.createElement("span");
+    time.className = "log-time";
+    time.textContent = e.time;
+
+    head.append(badge, tag, pid, time);
+
+    const msg = document.createElement("div");
+    msg.className = "log-msg";
+    appendHighlightedText(msg, e.msg, query);
+
+    row.append(head, msg);
+    row.addEventListener("click", () => {
+      if (window.getSelection?.().toString()) return;
+      navigator.clipboard?.writeText(e.raw).catch(() => {});
+      showToast("Copied log line", 1400);
+    });
+    frag.appendChild(row);
+  }
+
+  els.logOutput.innerHTML = "";
+  els.logOutput.appendChild(frag);
+  if (stickBottom) {
+    els.logOutput.scrollTop = els.logOutput.scrollHeight;
+  }
+}
+
+function setLogAutoLive(on) {
+  logState.autoLive = Boolean(on);
+  els.btnLogAuto.classList.toggle("active", logState.autoLive);
+  if (logState.autoTimer) {
+    clearInterval(logState.autoTimer);
+    logState.autoTimer = null;
+  }
+  if (logState.autoLive) {
+    logState.autoTimer = setInterval(() => {
+      if (state.activeDrawer === "logcat" && !logState.loading) {
+        pullLogcat({ silent: true });
+      }
+    }, 2500);
+  }
+}
+
+async function pullLogcat({ silent = false } = {}) {
+  if (!state.activeDevice?.isRunning || logState.loading) return;
+  logState.loading = true;
+  if (!silent && logState.entries.length === 0) {
+    els.logOutput.innerHTML = `<div class="log-empty">Loading logcat…</div>`;
+  }
+  try {
+    const res = await callServer("app_logs", {
+      device: state.activeDevice.serial,
+      level: selects.logLevel.getValue(),
+      lines: 220,
+    });
+    logState.entries = parseLogcatLines(res?.logs || "");
+    renderLogcatList({ stickBottom: true });
+  } catch (e) {
+    els.logOutput.innerHTML = `<div class="log-empty">Error: ${e.message}</div>`;
+  } finally {
+    logState.loading = false;
+  }
+}
+
+// ============================================================================
+// UI Layout Inspector + Attach Component to Antigravity Chat
+// ============================================================================
+async function loadInspector() {
+  if (!state.activeDevice?.isRunning) return;
+  showToast("Dumping Android view hierarchy…", 1600);
+  try {
+    const res = await callServer("app_inspect", { device: state.activeDevice.serial });
+    state.inspectorElements = res?.elements || [];
+    if (res?.display) {
+      state.display = res.display;
+      fitViewport();
+    }
+    showToast(`Inspected ${state.inspectorElements.length} views`, 1800);
+  } catch (e) {
+    showToast(e.message, 3200);
+  }
+}
+
+function toggleInspector() {
+  if (!state.activeDevice?.isRunning) return;
+  state.inspectorOpen = !state.inspectorOpen;
+  els.btnInspect.classList.toggle("active", state.inspectorOpen);
+  els.inspectorOverlay.classList.toggle("hidden", !state.inspectorOpen);
+  if (state.inspectorOpen) {
+    loadInspector();
+  } else {
+    closeInspector();
+  }
+}
+
+function closeInspector() {
+  state.inspectorOpen = false;
+  state.hoveredElement = null;
+  state.selectedElement = null;
+  els.btnInspect.classList.remove("active");
+  els.inspectorOverlay.classList.add("hidden");
+  els.inspectorHover.classList.add("hidden");
+  els.inspectorSelected.classList.add("hidden");
+  els.inspectorTip.classList.add("hidden");
+}
+
+function placeBox(boxEl, node) {
+  if (!node || !state.display) {
+    boxEl.classList.add("hidden");
+    return;
+  }
+  const r = els.screenFrame.getBoundingClientRect();
+  const sx = r.width / Math.max(1, state.display.width);
+  const sy = r.height / Math.max(1, state.display.height);
+  boxEl.style.left = `${node.x * sx}px`;
+  boxEl.style.top = `${node.y * sy}px`;
+  boxEl.style.width = `${Math.max(2, node.width * sx)}px`;
+  boxEl.style.height = `${Math.max(2, node.height * sy)}px`;
+  boxEl.classList.remove("hidden");
+}
+
+function renderInspectorBoxes() {
+  placeBox(els.inspectorHover, state.hoveredElement);
+  placeBox(els.inspectorSelected, state.selectedElement);
+}
+
+function hitTestNode(px, py) {
+  const matches = state.inspectorElements
+    .filter((el) => px >= el.x && px <= el.x + el.width && py >= el.y && py <= el.y + el.height)
+    .sort((a, b) => a.width * a.height - b.width * b.height || b.depth - a.depth);
+  return matches[0] || null;
+}
+
+els.inspectorOverlay.addEventListener("pointermove", (e) => {
+  const pt = toScreenPoint(e.clientX, e.clientY);
+  state.hoveredElement = hitTestNode(pt.x, pt.y);
+  placeBox(els.inspectorHover, state.hoveredElement);
+});
+
+els.inspectorOverlay.addEventListener("click", (e) => {
+  const pt = toScreenPoint(e.clientX, e.clientY);
+  const hit = hitTestNode(pt.x, pt.y);
+  if (!hit) return;
+  state.selectedElement = hit;
+  renderInspectorBoxes();
+  els.inspRole.textContent = hit.role || "View";
+  els.inspDims.textContent = `${hit.width}×${hit.height} @ (${hit.x},${hit.y})`;
+  els.inspTitle.textContent = hit.text || hit.contentDesc || "(no text)";
+  els.inspId.textContent = hit.id || hit.className || "";
+  els.inspectorTip.classList.remove("hidden");
+});
+
+function cropNodeFromCanvas(node) {
+  const src = els.liveCanvas.classList.contains("hidden") ? els.screenImg : els.liveCanvas;
+  const sw = src === els.liveCanvas ? els.liveCanvas.width : els.screenImg.naturalWidth;
+  const sh = src === els.liveCanvas ? els.liveCanvas.height : els.screenImg.naturalHeight;
+  if (!sw || !sh || !state.display) return null;
+
+  const scaleX = sw / Math.max(1, state.display.width);
+  const scaleY = sh / Math.max(1, state.display.height);
+  const pad = 8;
+  const sx = clamp(Math.floor(node.x * scaleX) - pad, 0, sw - 1);
+  const sy = clamp(Math.floor(node.y * scaleY) - pad, 0, sh - 1);
+  const cw = clamp(Math.ceil(node.width * scaleX) + pad * 2, 16, sw - sx);
+  const ch = clamp(Math.ceil(node.height * scaleY) + pad * 2, 16, sh - sy);
+
+  const tmp = document.createElement("canvas");
+  tmp.width = cw;
+  tmp.height = ch;
+  tmp.getContext("2d").drawImage(src, sx, sy, cw, ch, 0, 0, cw, ch);
+  return tmp.toDataURL("image/png");
+}
+
+async function syncAttachedContextToChat() {
+  const caps = app.getHostCapabilities?.();
+  if (!caps?.updateModelContext) {
+    showToast("Chat attachment unavailable in this view", 2500);
+    return;
+  }
+  const content = [];
+  for (const item of state.attachedComponents) {
+    content.push({
+      type: "text",
+      text: item.summaryText,
+      _meta: {
+        "com.google.antigravity/ui": {
+          label: item.label,
+          group: { label: `Android UI (${state.attachedComponents.length})` },
+        },
+      },
+    });
+    if (item.uri) {
+      content.push({
+        type: "resource_link",
+        uri: item.uri,
+        name: `${item.label}.png`,
+        title: item.label,
+        mimeType: "image/png",
+      });
+    }
+  }
+  await app.updateModelContext({ content });
+  els.attachBadge.textContent = String(state.attachedComponents.length);
+  els.attachBadge.classList.toggle("hidden", state.attachedComponents.length === 0);
+}
+
+async function attachSelectedComponent() {
+  const node = state.selectedElement;
+  if (!node) return;
+  const label = `${node.role}${node.shortId ? `#${node.shortId}` : node.text ? ` "${node.text.slice(0, 22)}"` : ""}`;
+  let uri = null;
+  try {
+    const dataUrl = cropNodeFromCanvas(node);
+    if (dataUrl) {
+      const saved = await callServer("app_attach_component", {
+        imageBase64: dataUrl,
+        mimeType: "image/png",
+        label,
+      });
+      uri = saved?.uri || null;
+    }
+  } catch {
+    // attach metadata even if image crop fails
+  }
+
+  const summaryText = [
+    `Android UI Component (${state.activeDevice?.name || "Emulator"}):`,
+    `- Class: ${node.className || node.role}`,
+    node.id ? `- resource-id: ${node.id}` : null,
+    node.text ? `- text: "${node.text}"` : null,
+    node.contentDesc ? `- content-desc: "${node.contentDesc}"` : null,
+    node.packageName ? `- package: ${node.packageName}` : null,
+    `- bounds: [${node.x},${node.y}][${node.x + node.width},${node.y + node.height}] (${node.width}x${node.height}, center ${node.cx},${node.cy})`,
+    `- flags: clickable=${node.clickable}, enabled=${node.enabled}, scrollable=${node.scrollable}`,
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  state.attachedComponents.push({ label, uri, summaryText });
+  await syncAttachedContextToChat();
+  showToast(`Attached ${label} to chat`);
+}
+
+async function attachCurrentScreenToChat() {
+  if (!state.activeDevice?.isRunning) return;
+  if (state.attachedComponents.length > 0) {
+    state.attachedComponents = [];
+    await syncAttachedContextToChat();
+    showToast("Cleared attached Android context");
+    return;
+  }
+  const src = els.liveCanvas.classList.contains("hidden") ? els.screenImg : els.liveCanvas;
+  const sw = src === els.liveCanvas ? els.liveCanvas.width : els.screenImg.naturalWidth;
+  const sh = src === els.liveCanvas ? els.liveCanvas.height : els.screenImg.naturalHeight;
+  if (!sw || !sh) return;
+  const tmp = document.createElement("canvas");
+  tmp.width = sw;
+  tmp.height = sh;
+  tmp.getContext("2d").drawImage(src, 0, 0, sw, sh);
+  const saved = await callServer("app_attach_component", {
+    imageBase64: tmp.toDataURL("image/png"),
+    mimeType: "image/png",
+    label: `${state.activeDevice.name} Screen`,
+  });
+  state.attachedComponents.push({
+    label: `${state.activeDevice.name} Screen`,
+    uri: saved?.uri,
+    summaryText: `Android Emulator screen (${state.activeDevice.name}, ${state.activeDevice.runtime}, ${state.display?.width}x${state.display?.height}px).`,
+  });
+  await syncAttachedContextToChat();
+  showToast("Attached current Android screen to chat");
+}
+
+// ============================================================================
+// Actions & Lifecycle
+// ============================================================================
+function triggerButton(button, opts = {}) {
+  if (!state.activeDevice?.isRunning) return;
+  if (!opts.longPress && wsSend({ type: "button", button })) return;
+  interact("button", { button, longPress: Boolean(opts.longPress) }).catch((e) =>
+    showToast(e.message, 2800)
+  );
+}
+
+async function triggerRotate(direction) {
+  if (!state.activeDevice?.isRunning) return;
+  try {
+    const res = await interact("rotate", { direction });
+    if (res?.display) {
+      state.display = res.display;
+      fitViewport();
+      updateStreamMetaLabel(wsState.isActiveMotion ? wsState.displayedFps : null);
+    }
+    if (state.inspectorOpen) setTimeout(loadInspector, 350);
+  } catch (e) {
+    showToast(e.message, 2800);
+  }
+}
+
+async function saveScreenshot() {
+  if (!state.activeDevice?.isRunning) return;
+  try {
+    const res = await interact("save_screenshot");
+    showToast(`Saved ${res.savedPath?.split("/").pop() || "screenshot"} to Desktop`);
+  } catch (e) {
+    showToast(e.message, 3000);
+  }
+}
+
+async function bootActiveAvd(action = "boot") {
+  const dev = state.activeDevice;
+  if (!dev) return;
+  state.booting = true;
+  state.localBootInFlight = true;
+  renderStageVisibility();
+  els.bootingTitle.textContent = `Booting ${dev.name}…`;
+  try {
+    const res = await interact(action, { device: dev.avdName || dev.id });
+    state.booting = false;
+    state.localBootInFlight = false;
+    if (res?.state) applyState(res.state);
+    else await refreshState();
+    showToast(`${state.activeDevice?.name || dev.name} is ready`);
+  } catch (e) {
+    state.booting = false;
+    state.localBootInFlight = false;
+    renderStageVisibility();
+    showToast(e.message, 4000);
+  }
+}
+
+async function stopActiveAvd() {
+  const dev = state.activeDevice;
+  if (!dev?.isRunning || !dev.isEmulator) return;
+  stopAllStreams();
+  closeInspector();
+  // Immediately show Stopping state locally while QEMU saves Quick Boot snapshot
+  state.activeDevice = {
+    ...dev,
+    id: dev.avdName ? `avd:${dev.avdName}` : dev.id,
+    serial: null,
+    isRunning: false,
+    isBooting: false,
+    isStopping: true,
+    state: "Stopping",
+  };
+  renderStageVisibility();
+  try {
+    const res = await interact("shutdown", { device: dev.serial });
+    if (res?.state) applyState(res.state);
+    else await refreshState();
+    showToast(`Stopped ${dev.name}`);
+  } catch (e) {
+    await refreshState();
+    showToast(e.message, 3200);
+  }
+}
+
+function renderStageVisibility() {
+  renderDevicePickerButton();
+  const dev = state.activeDevice;
+  if (state.booting || dev?.isBooting) {
+    els.emptyState.classList.add("hidden");
+    els.deviceShell.classList.add("hidden");
+    els.bootingState.classList.remove("hidden");
+    if (dev?.name && !els.bootingTitle.textContent.includes(dev.name)) {
+      els.bootingTitle.textContent = `Booting ${dev.name}…`;
+    }
+    els.streamMetaPill.textContent = "Booting…";
+    if (!state.localBootInFlight) ensureBootPoll(2000);
+    return;
+  }
+  els.bootingState.classList.add("hidden");
+  if (!dev || !dev.isRunning) {
+    els.deviceShell.classList.add("hidden");
+    els.emptyState.classList.remove("hidden");
+    if (dev?.isStopping) {
+      els.emptyTitle.textContent = `Stopping ${dev.name}…`;
+      els.emptySub.textContent = `${dev.runtime} · Saving Quick Boot snapshot and shutting down cleanly.`;
+      els.btnBootEmbedded.disabled = true;
+      els.btnBootCold.disabled = true;
+      els.btnBootWindowed.disabled = true;
+      els.streamMetaPill.textContent = "Stopping…";
+      ensureBootPoll(1200);
+      return;
+    }
+    clearBootPoll();
+    if (dev) {
+      els.emptyTitle.textContent = `${dev.name} is Stopped`;
+      els.emptySub.textContent = `${dev.runtime} · Boot embedded directly in this side pane (no floating QEMU window).`;
+    } else {
+      els.emptyTitle.textContent = "No Android Devices Found";
+      els.emptySub.textContent = "Create an AVD in Android Studio or plug in an Android device with USB Debugging enabled.";
+    }
+    els.btnBootEmbedded.disabled = !dev?.avdName;
+    els.btnBootCold.disabled = !dev?.avdName;
+    els.btnBootWindowed.disabled = !dev?.avdName;
+    els.streamMetaPill.textContent = dev ? "Stopped" : "No Device";
+    return;
+  }
+
+  clearBootPoll();
+  els.emptyState.classList.add("hidden");
+  els.deviceShell.classList.remove("hidden");
+  fitViewport();
+}
+
+function applyState(next) {
+  if (!next) return;
+  const prevSerial = state.activeDevice?.serial;
+  state.devices = next.devices || [];
+  state.activeDevice = next.activeDevice || null;
+  state.display = next.display || null;
+  state.apps = next.apps || [];
+  state.extended = next.extended || null;
+  if (Array.isArray(next.gpsPresets)) state.gpsPresets = next.gpsPresets;
+  state.stream = next.stream || null;
+  state.recording = Boolean(next.extended?.recording);
+
+  if (state.stream?.wsOrigin) {
+    connectEventBus(state.stream.wsOrigin);
+  }
+  if (!state.localBootInFlight) {
+    state.booting = Boolean(state.activeDevice?.isBooting);
+  }
+
+  els.recordingBadge.classList.toggle("hidden", !state.recording);
+  els.btnRecord.classList.toggle("recording", state.recording);
+  els.recordLabel.textContent = state.recording ? "Stop Recording" : "Record Screen";
+
+  renderStageVisibility();
+  renderExtendedUI();
+  if (state.activeDrawer === "apps") renderAppsList();
+
+  if (state.activeDevice?.isRunning) {
+    const wsClosed = !wsState.socket || wsState.socket.readyState >= WebSocket.CLOSING;
+    if (wsClosed || prevSerial !== state.activeDevice.serial) {
+      connectStream();
+    }
+  } else {
+    stopAllStreams();
+  }
+}
+
+async function refreshState(requestedDevice) {
+  try {
+    const next = await callServer("app_state", requestedDevice ? { device: requestedDevice } : {});
+    applyState(next);
+  } catch (e) {
+    showToast(e.message, 3200);
+  }
+}
+
+// ============================================================================
+// Wire Up Controls
+// ============================================================================
+els.btnBootEmbedded.addEventListener("click", () => bootActiveAvd("boot"));
+els.btnBootCold.addEventListener("click", () => bootActiveAvd("cold_boot"));
+els.btnBootWindowed.addEventListener("click", () => bootActiveAvd("boot_windowed"));
+els.btnMenuColdBoot.addEventListener("click", () => { setDeviceMenuOpen(false); bootActiveAvd("cold_boot"); });
+els.btnMenuStopEmu.addEventListener("click", () => { setDeviceMenuOpen(false); stopActiveAvd(); });
+els.btnRefresh.addEventListener("click", () => {
+  stopAllStreams();
+  refreshState(state.activeDevice?.id);
+});
+
+[els.btnFps60, els.btnFps120].forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const fps = Number(btn.dataset.fps);
+    state.targetFps = fps;
+    els.btnFps60.classList.toggle("active", fps === 60);
+    els.btnFps120.classList.toggle("active", fps === 120);
+    wsSend({ type: "setFps", fps });
+    showToast(`Stream target set to ${fps} FPS`);
+  });
+});
+
+// Power button supports hold for Android Power Menu
+(() => {
+  let downAt = 0;
+  els.btnPower.addEventListener("pointerdown", () => { downAt = performance.now(); });
+  els.btnPower.addEventListener("pointerup", () => {
+    const held = performance.now() - downAt;
+    downAt = 0;
+    triggerButton("power", { longPress: held >= 500 });
+  });
+})();
+
+els.btnVolUp.addEventListener("click", () => triggerButton("volume-up"));
+els.btnVolDown.addEventListener("click", () => triggerButton("volume-down"));
+els.btnMute.addEventListener("click", () => triggerButton("mute"));
+els.btnRotateLeft.addEventListener("click", () => triggerRotate("left"));
+els.btnRotateRight.addEventListener("click", () => triggerRotate("right"));
+els.btnBack.addEventListener("click", () => triggerButton("back"));
+els.btnHome.addEventListener("click", () => triggerButton("home"));
+els.btnRecents.addEventListener("click", () => triggerButton("recents"));
+els.btnNotif.addEventListener("click", (e) => triggerButton(e.shiftKey ? "quick-settings" : "notifications"));
+
+els.btnDarkMode.addEventListener("click", async () => {
+  if (!state.activeDevice?.isRunning) return;
+  const next = state.darkMode ? "light" : "dark";
+  try {
+    await interact("appearance", { mode: next });
+    state.darkMode = next === "dark";
+    els.btnDarkMode.classList.toggle("active", state.darkMode);
+    showToast(`Android ${next === "dark" ? "Dark" : "Light"} Mode`);
+  } catch (e) { showToast(e.message, 3000); }
+});
+
+els.btnInspect.addEventListener("click", toggleInspector);
+els.btnApps.addEventListener("click", () => setActiveDrawer("apps"));
+els.btnLogcat.addEventListener("click", () => setActiveDrawer("logcat"));
+els.btnExtended.addEventListener("click", () => setActiveDrawer("extended"));
+els.btnScreenshot.addEventListener("click", saveScreenshot);
+els.btnRecord.addEventListener("click", async () => {
+  if (!state.activeDevice?.isRunning) return;
+  try {
+    const res = await interact("toggle_record");
+    state.recording = Boolean(res?.recording);
+    els.recordingBadge.classList.toggle("hidden", !state.recording);
+    els.btnRecord.classList.toggle("recording", state.recording);
+    els.recordLabel.textContent = state.recording ? "Stop Recording" : "Record Screen";
+    showToast(
+      state.recording
+        ? "Screen recording started (up to 3 min)"
+        : `Saved ${res.savedPath?.split("/").pop() || "recording"} to Desktop`,
+      3000
+    );
+  } catch (e) { showToast(e.message, 3200); }
+});
+els.btnAttachChat.addEventListener("click", attachCurrentScreenToChat);
+
+els.btnCloseExtended.addEventListener("click", () => setActiveDrawer(null));
+els.btnCloseApps.addEventListener("click", () => setActiveDrawer(null));
+els.btnCloseLogcat.addEventListener("click", () => setActiveDrawer(null));
+
+els.btnInspAttach.addEventListener("click", attachSelectedComponent);
+els.btnInspCopy.addEventListener("click", async () => {
+  if (!state.selectedElement) return;
+  await navigator.clipboard?.writeText(JSON.stringify(state.selectedElement, null, 2)).catch(() => {});
+  showToast("Copied view JSON");
+});
+els.btnInspClose.addEventListener("click", () => {
+  state.selectedElement = null;
+  els.inspectorSelected.classList.add("hidden");
+  els.inspectorTip.classList.add("hidden");
+});
+
+// Extended Controls handlers (AGY Minimal GPS, Battery, Network, Phone, Snapshots, Dev)
+renderGpsPresets();
+
+// Allow pasting "lat, lng" directly into Latitude or Longitude input
+[els.gpsLat, els.gpsLng].forEach((inp) => {
+  inp.addEventListener("paste", (e) => {
+    const pasted = e.clipboardData?.getData("text") || "";
+    const m = pasted.trim().match(/^(-?\d+(?:\.\d+)?)\s*[,;\s]\s*(-?\d+(?:\.\d+)?)$/);
+    if (m) {
+      e.preventDefault();
+      els.gpsLat.value = m[1];
+      els.gpsLng.value = m[2];
+      state.activeGpsKey = null;
+      state.gpsApplied = false;
+      renderGpsPresets();
+      updateGpsActiveBanner("Custom Location", m[1], m[2], els.gpsAlt.value, false);
+      showToast(`Parsed coordinates: ${m[1]}, ${m[2]}`);
+    }
+  });
+  inp.addEventListener("input", () => {
+    state.activeGpsKey = null;
+    state.gpsApplied = false;
+    renderGpsPresets();
+    updateGpsActiveBanner("Custom Location", els.gpsLat.value, els.gpsLng.value, els.gpsAlt.value, false);
+  });
+});
+
+els.btnApplyGps.addEventListener("click", () => applyGpsLocation());
+els.btnToggleCustomGps.addEventListener("click", () => toggleCustomGpsForm());
+els.btnQuickSaveGps.addEventListener("click", () => toggleCustomGpsForm(true));
+els.btnCancelCustomGps.addEventListener("click", () => toggleCustomGpsForm(false));
+els.btnSaveCustomGps.addEventListener("click", saveCustomGpsFromInputs);
+els.customGpsName.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") { e.preventDefault(); saveCustomGpsFromInputs(); }
+  if (e.key === "Escape") toggleCustomGpsForm(false);
+});
+
+els.batLevel.addEventListener("input", () => syncBatterySlider(els.batLevel.value));
+els.batQuickPills.querySelectorAll(".quick-pill").forEach((pill) => {
+  pill.addEventListener("click", () => syncBatterySlider(pill.dataset.bat));
+});
+wireSwitchRow(els.batAcRow, els.batAc);
+
+els.btnApplyBattery.addEventListener("click", async () => {
+  try {
+    const status = selects.batStatus.getValue();
+    await interact("battery", {
+      payload: {
+        level: Number(els.batLevel.value),
+        status,
+        ac: getSwitch(els.batAc),
+      },
+    });
+    showToast(`Battery set to ${els.batLevel.value}% (${status})`);
+  } catch (e) { showToast(e.message, 3200); }
+});
+
+wireSwitchRow(els.netAirplaneRow, els.netAirplane);
+
+els.btnApplyNetwork.addEventListener("click", async () => {
+  try {
+    const speed = selects.netSpeed.getValue();
+    await interact("network", {
+      payload: {
+        speed,
+        signal: Number(selects.netSignal.getValue()),
+        data: selects.netData.getValue(),
+        airplane: getSwitch(els.netAirplane),
+      },
+    });
+    showToast(`Network updated (${speed.toUpperCase()})`);
+  } catch (e) { showToast(e.message, 3200); }
+});
+
+els.btnPhoneCall.addEventListener("click", async () => {
+  try {
+    await interact("phone", { payload: { action: "call", number: els.phoneNum.value } });
+    showToast(`Incoming call from ${els.phoneNum.value}`);
+  } catch (e) { showToast(e.message, 3200); }
+});
+els.btnPhoneAccept.addEventListener("click", async () => {
+  try {
+    await interact("phone", { payload: { action: "accept", number: els.phoneNum.value } });
+    showToast("Call accepted");
+  } catch (e) { showToast(e.message, 3200); }
+});
+els.btnPhoneEnd.addEventListener("click", async () => {
+  try {
+    await interact("phone", { payload: { action: "cancel", number: els.phoneNum.value } });
+    showToast("Call ended");
+  } catch (e) { showToast(e.message, 3200); }
+});
+
+els.btnSendSms.addEventListener("click", async () => {
+  const message = els.smsBody.value.trim();
+  if (!message) return;
+  try {
+    await interact("sms", { payload: { number: els.phoneNum.value, message } });
+    els.smsBody.value = "";
+    showToast(`SMS sent from ${els.phoneNum.value}`);
+  } catch (e) { showToast(e.message, 3200); }
+});
+
+document.querySelectorAll(".finger-btn").forEach((btn) => {
+  btn.addEventListener("click", async () => {
+    const id = Number(btn.dataset.finger);
+    try {
+      await interact("fingerprint", { payload: { fingerId: id } });
+      showToast(`Touched Fingerprint #${id}`);
+    } catch (e) { showToast(e.message, 3200); }
+  });
+});
+
+els.btnSaveSnap.addEventListener("click", async () => {
+  const name = els.snapNameInput.value.trim() || `snap_${Date.now().toString().slice(-4)}`;
+  try {
+    showToast(`Saving snapshot "${name}"…`);
+    const res = await interact("snapshot", { payload: { action: "save", name } });
+    els.snapNameInput.value = "";
+    if (res.extended) {
+      state.extended = res.extended;
+      renderSnapshotsList(state.extended.snapshots || []);
+    }
+    showToast(`Saved snapshot "${name}"`);
+  } catch (e) { showToast(e.message, 3400); }
+});
+
+wireSwitchRow(els.devLayoutBoundsRow, els.devLayoutBounds, async (enabled) => {
+  try {
+    await interact("layout_bounds", { payload: { enabled } });
+    showToast(`Layout Bounds ${enabled ? "ON" : "OFF"}`);
+  } catch (e) {
+    setSwitch(els.devLayoutBounds, !enabled);
+    showToast(e.message, 3000);
+  }
+});
+
+wireSwitchRow(els.devDemoBarRow, els.devDemoBar, async (enabled) => {
+  try {
+    await interact("demo_status_bar", { mode: enabled ? "demo" : "clear" });
+    showToast(`Demo Status Bar ${enabled ? "ON" : "OFF"}`);
+  } catch (e) {
+    setSwitch(els.devDemoBar, !enabled);
+    showToast(e.message, 3000);
+  }
+});
+
+els.animScaleGroup.querySelectorAll(".seg-btn").forEach((btn) => {
+  btn.addEventListener("click", async () => {
+    const scale = Number(btn.dataset.scale);
+    try {
+      await interact("animation_scale", { payload: { scale } });
+      els.animScaleGroup.querySelectorAll(".seg-btn").forEach((b) => b.classList.toggle("active", b === btn));
+      showToast(`Animation scale: ${scale === 0 ? "Off" : `${scale}×`}`);
+    } catch (e) { showToast(e.message, 3000); }
+  });
+});
+
+els.btnDevColdBoot.addEventListener("click", () => { setActiveDrawer(null); bootActiveAvd("cold_boot"); });
+els.btnDevWipeBoot.addEventListener("click", () => { setActiveDrawer(null); bootActiveAvd("wipe_boot"); });
+els.btnDevStop.addEventListener("click", () => { setActiveDrawer(null); stopActiveAvd(); });
+
+// Apps Drawer handlers
+els.btnOpenUrl.addEventListener("click", async () => {
+  const url = els.urlInput.value.trim();
+  if (!url) return;
+  try {
+    await interact("open_url", { url });
+    els.urlInput.value = "";
+    showToast(`Opened ${url}`);
+  } catch (e) { showToast(e.message, 3200); }
+});
+els.btnInstallApk.addEventListener("click", async () => {
+  const apkPath = els.apkInput.value.trim();
+  if (!apkPath) return;
+  try {
+    showToast("Installing APK…", 4000);
+    await interact("install_apk", { apkPath });
+    els.apkInput.value = "";
+    const res = await interact("list_apps");
+    state.apps = res?.apps || state.apps;
+    renderAppsList();
+    showToast("APK installed");
+  } catch (e) { showToast(e.message, 3800); }
+});
+els.appsFilterInput.addEventListener("input", renderAppsList);
+els.btnRefreshApps.addEventListener("click", async () => {
+  try {
+    const res = await interact("list_apps");
+    state.apps = res?.apps || [];
+    renderAppsList();
+    showToast(`Loaded ${state.apps.length} apps`);
+  } catch (e) { showToast(e.message, 3000); }
+});
+
+// Logcat handlers (AGY Minimal)
+els.btnLogRefresh.addEventListener("click", () => pullLogcat());
+els.logFilter.addEventListener("input", () => renderLogcatList({ stickBottom: false }));
+els.logFilter.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") pullLogcat();
+  if (e.key === "Escape") {
+    els.logFilter.value = "";
+    renderLogcatList({ stickBottom: false });
+  }
+});
+els.btnLogFilterClear.addEventListener("click", () => {
+  els.logFilter.value = "";
+  renderLogcatList({ stickBottom: false });
+  els.logFilter.focus();
+});
+els.logLevelPills.querySelectorAll(".lvl-chip").forEach((chip) => {
+  chip.addEventListener("click", () => {
+    logState.quickLevel = chip.dataset.lvl;
+    syncLogLevelPills();
+    renderLogcatList({ stickBottom: true });
+  });
+});
+els.btnLogNoise.addEventListener("click", () => {
+  logState.hideNoise = !logState.hideNoise;
+  renderLogcatList({ stickBottom: true });
+});
+els.btnLogAuto.addEventListener("click", () => setLogAutoLive(!logState.autoLive));
+els.btnLogWrap.addEventListener("click", () => {
+  logState.wrap = !logState.wrap;
+  els.btnLogWrap.classList.toggle("active", logState.wrap);
+  els.logOutput.classList.toggle("wrap", logState.wrap);
+});
+els.btnLogExpand.addEventListener("click", () => {
+  logState.expanded = !logState.expanded;
+  els.btnLogExpand.classList.toggle("active", logState.expanded);
+  els.logcatDrawer.classList.toggle("expanded", logState.expanded);
+});
+els.btnLogCopy.addEventListener("click", () => {
+  const txt = logState.visibleEntries.map((e) => e.raw).join("\n");
+  if (!txt) return;
+  navigator.clipboard?.writeText(txt).catch(() => {});
+  showToast(`Copied ${logState.visibleEntries.length} log lines`);
+});
+els.btnLogClear.addEventListener("click", async () => {
+  if (!state.activeDevice?.isRunning) return;
+  await callServer("app_logs", { device: state.activeDevice.serial, clear: true }).catch(() => {});
+  logState.entries = [];
+  renderLogcatList({ stickBottom: false });
+  showToast("Cleared device logcat buffer");
+});
+els.btnLogAttach.addEventListener("click", async () => {
+  const txt = logState.visibleEntries.map((e) => e.raw).join("\n").trim();
+  if (!txt) return;
+  const caps = app.getHostCapabilities?.();
+  if (!caps?.updateModelContext) return;
+  await app.updateModelContext({
+    content: [
+      {
+        type: "text",
+        text: `Android Logcat (${state.activeDevice?.name || "Emulator"}, ${logState.visibleEntries.length} lines):\n\`\`\`\n${txt.slice(-8000)}\n\`\`\``,
+        _meta: { "com.google.antigravity/ui": { label: "Android Logcat" } },
+      },
+    ],
+  });
+  showToast(`Attached ${logState.visibleEntries.length} log lines to chat`);
+});
+
+// Bottom Composer Bar
+async function sendComposerText(pressEnter = false) {
+  const text = els.typeInput.value;
+  if (!text && !pressEnter) return;
+  els.typeInput.value = "";
+  if (text) {
+    if (!wsSend({ type: "text", text })) {
+      await interact("type", { text }).catch((e) => showToast(e.message, 2800));
+    }
+  }
+  if (pressEnter) {
+    if (!wsSend({ type: "key", keycode: 66 })) {
+      await interact("key", { keycode: 66 }).catch(() => {});
+    }
+  }
+}
+
+els.btnSendText.addEventListener("click", () => sendComposerText(true));
+els.typeInput.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") {
+    e.preventDefault();
+    sendComposerText(true);
+  }
+});
+els.btnBackspace.addEventListener("click", () => {
+  if (!wsSend({ type: "key", keycode: 67 })) interact("key", { keycode: 67 }).catch(() => {});
+});
+els.btnPasteClip.addEventListener("click", async () => {
+  try {
+    const txt = await navigator.clipboard.readText();
+    if (!txt) return;
+    if (!wsSend({ type: "text", text: txt })) {
+      await interact("clipboard", { text: txt, payload: { paste: true } });
+    }
+    showToast("Pasted clipboard to Android");
+  } catch {
+    showToast("Clipboard read blocked; paste into input box instead", 2600);
+    els.typeInput.focus();
+  }
+});
+
+// ============================================================================
+// MCP App SDK Initialization & Theming
+// ============================================================================
+function applyHostContext(ctx) {
+  if (!ctx) return;
+  if (ctx.theme) {
+    applyDocumentTheme(ctx.theme);
+    document.documentElement.setAttribute("data-theme", ctx.theme);
+  }
+  if (ctx.styles?.variables) {
+    applyHostStyleVariables(ctx.styles.variables);
+  }
+}
+
+app.ontoolresult = (result) => {
+  if (result?.structuredContent) {
+    applyState(result.structuredContent);
+  }
+};
+app.onhostcontextchanged = (ctx) => applyHostContext(ctx);
+
+(async () => {
+  await app.connect();
+  applyHostContext(app.getHostContext());
+  if (!state.activeDevice) {
+    await refreshState();
+  }
+})();

@@ -1,0 +1,4287 @@
+import {
+  App,
+  applyDocumentTheme,
+  applyHostStyleVariables,
+} from "@modelcontextprotocol/ext-apps";
+
+const FLAG_KEYFRAME = 0x01;
+const FLAG_CONFIG = 0x02;
+
+const state = {
+  devices: [],
+  activeDevice: null,
+  display: { width: 402, height: 874, scale: 3, orientation: "portrait", rotation: 0 },
+  apps: [],
+  axeReady: true,
+  streamInfo: null, // { wsUrl, wsToken, supportedFps, codec }
+  streaming: true,
+  targetFps: 120,
+  streamScale: 0.55,
+  transportMode: "idle", // "h264-ws" | "jpeg-fallback" | "idle"
+  streamLoopId: 0,
+  lastSeq: 0,
+  appearance: "dark",
+  muted: false,
+  statusBarClean: false,
+  railWidth: 44,
+  railExpanded: false,
+  lastExpandedRailWidth: 168,
+  rotating: false,
+  inspectorOpen: false,
+  inspectorElements: [],
+  inspectorMeta: { appName: null, screenTitle: null },
+  hoveredElement: null,
+  selectedElement: null,
+  attachedElements: [],
+  capabilities: {},
+  booting: false,
+};
+
+const els = {
+  root: document.getElementById("root"),
+  statusDot: document.getElementById("statusDot"),
+  devicePicker: document.getElementById("devicePicker"),
+  devicePickerBtn: document.getElementById("devicePickerBtn"),
+  devicePickerName: document.getElementById("devicePickerName"),
+  devicePickerRuntime: document.getElementById("devicePickerRuntime"),
+  deviceMenu: document.getElementById("deviceMenu"),
+  deviceSearchInput: document.getElementById("deviceSearchInput"),
+  deviceMenuList: document.getElementById("deviceMenuList"),
+  refreshBtn: document.getElementById("refreshBtn"),
+  streamMeta: document.getElementById("streamMeta"),
+  fpsSegment: document.getElementById("fpsSegment"),
+  streamToggleBtn: document.getElementById("streamToggleBtn"),
+  pauseIcon: document.getElementById("pauseIcon"),
+  playIcon: document.getElementById("playIcon"),
+  powerBtn: document.getElementById("powerBtn"),
+  emptyState: document.getElementById("emptyState"),
+  emptyTitle: document.getElementById("emptyTitle"),
+  emptySubtitle: document.getElementById("emptySubtitle"),
+  bootPrimaryBtn: document.getElementById("bootPrimaryBtn"),
+  deviceShell: document.getElementById("deviceShell"),
+  deviceBezelSvg: document.getElementById("deviceBezelSvg"),
+  hwButtonsLayer: document.getElementById("hwButtonsLayer"),
+  screenFrame: document.getElementById("screenFrame"),
+  liveCanvas: document.getElementById("liveCanvas"),
+  liveImg: document.getElementById("liveImg"),
+  inspectorLayer: document.getElementById("inspectorLayer"),
+  inspTooltip: document.getElementById("inspTooltip"),
+  fxLayer: document.getElementById("fxLayer"),
+  touchDot1: document.getElementById("touchDot1"),
+  touchDot2: document.getElementById("touchDot2"),
+  pinchCenter: document.getElementById("pinchCenter"),
+  coordBadge: document.getElementById("coordBadge"),
+  stageCanvasArea: document.getElementById("stageCanvasArea"),
+  inspectorDock: document.getElementById("inspectorDock"),
+  inspectorBar: document.getElementById("inspectorBar"),
+  inspRole: document.getElementById("inspRole"),
+  inspLabel: document.getElementById("inspLabel"),
+  inspMeta: document.getElementById("inspMeta"),
+  inspPath: document.getElementById("inspPath"),
+  inspParentBtn: document.getElementById("inspParentBtn"),
+  inspChildBtn: document.getElementById("inspChildBtn"),
+  inspRefreshBtn: document.getElementById("inspRefreshBtn"),
+  inspTapBtn: document.getElementById("inspTapBtn"),
+  inspAttachBtn: document.getElementById("inspAttachBtn"),
+  attachedTray: document.getElementById("attachedTray"),
+  attachedList: document.getElementById("attachedList"),
+  inspClearBtn: document.getElementById("inspClearBtn"),
+  inspectCountBadge: document.getElementById("inspectCountBadge"),
+  railResizer: document.getElementById("railResizer"),
+  actionRail: document.getElementById("actionRail"),
+  btnHome: document.getElementById("btnHome"),
+  btnLock: document.getElementById("btnLock"),
+  btnRotate: document.getElementById("btnRotate"),
+  btnTheme: document.getElementById("btnTheme"),
+  themeDarkIcon: document.getElementById("themeDarkIcon"),
+  themeLightIcon: document.getElementById("themeLightIcon"),
+  themeLabel: document.getElementById("themeLabel"),
+  btnVolUp: document.getElementById("btnVolUp"),
+  btnVolDown: document.getElementById("btnVolDown"),
+  btnMute: document.getElementById("btnMute"),
+  muteRingIcon: document.getElementById("muteRingIcon"),
+  muteSilentIcon: document.getElementById("muteSilentIcon"),
+  muteLabel: document.getElementById("muteLabel"),
+  btnInspector: document.getElementById("btnInspector"),
+  btnApps: document.getElementById("btnApps"),
+  btnShot: document.getElementById("btnShot"),
+  btnStatusBar: document.getElementById("btnStatusBar"),
+  btnAttachCtx: document.getElementById("btnAttachCtx"),
+  btnToggleRail: document.getElementById("btnToggleRail"),
+  appsDrawer: document.getElementById("appsDrawer"),
+  closeDrawerBtn: document.getElementById("closeDrawerBtn"),
+  deepLinkInput: document.getElementById("deepLinkInput"),
+  openUrlBtn: document.getElementById("openUrlBtn"),
+  reloadAppsBtn: document.getElementById("reloadAppsBtn"),
+  appsFilterInput: document.getElementById("appsFilterInput"),
+  appsList: document.getElementById("appsList"),
+  typeInput: document.getElementById("typeInput"),
+  btnPasteSim: document.getElementById("btnPasteSim"),
+  btnBackspace: document.getElementById("btnBackspace"),
+  btnReturn: document.getElementById("btnReturn"),
+  uiTipPop: document.getElementById("uiTipPop"),
+  toast: document.getElementById("toast"),
+  stageWrap: document.querySelector(".stage-wrap"),
+};
+
+const canvasCtx = els.liveCanvas.getContext("2d", {
+  alpha: false,
+});
+
+const app = new App({ name: "iOS Simulator", version: "1.1.0" }, {});
+
+let toastTimer = null;
+function showToast(msg, ms = 2200) {
+  els.toast.textContent = msg;
+  els.toast.classList.remove("hidden");
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => els.toast.classList.add("hidden"), ms);
+}
+
+function applyTheme(ctx) {
+  if (!ctx) return;
+  if (ctx.theme) {
+    applyDocumentTheme(ctx.theme);
+    document.documentElement.setAttribute("data-theme", ctx.theme);
+  }
+  if (ctx.styles?.variables) {
+    applyHostStyleVariables(ctx.styles.variables);
+  }
+}
+
+async function callServer(name, args = {}) {
+  const res = await app.callServerTool({ name, arguments: args });
+  if (res?.isError) {
+    const errText = res.content?.[0]?.text || "Tool error";
+    throw new Error(errText.replace(/^Error:\s*/i, ""));
+  }
+  return res?.structuredContent ?? res;
+}
+
+// Exact 6-segment Apple CALayerCurveContinuous corner extracted from
+// CoreSimulator iPhone 17 framebuffer mask (4E5532ED-1470-47D1-BDF4-7AA90C26957A.pdf).
+const APPLE_SQUIRCLE_K = 1.365516;
+const APPLE_SQUIRCLE_SEGS = [
+  [0.936881, 0.0, 0.873781, 0.000189, 0.810665, 0.002526],
+  [0.738388, 0.005201, 0.66692, 0.010687, 0.595575, 0.02398],
+  [0.451581, 0.050826, 0.320611, 0.109075, 0.214842, 0.214847],
+  [0.109075, 0.320611, 0.050826, 0.451581, 0.02398, 0.595575],
+  [0.010687, 0.66692, 0.005201, 0.738388, 0.002526, 0.810665],
+  [0.000189, 0.873781, 0.0, 0.936881, 0.0, 1.0],
+];
+
+let lastBezelRenderKey = "";
+
+function fmtSvgN(v) {
+  return Math.round(v * 100) / 100;
+}
+
+function buildSquirclePath(x, y, w, h, r) {
+  const maxL = Math.min(w, h) / 2;
+  const L = Math.min(Math.max(0, r) * APPLE_SQUIRCLE_K, maxL);
+  if (L < 0.75) {
+    return `M ${fmtSvgN(x)} ${fmtSvgN(y)} H ${fmtSvgN(x + w)} V ${fmtSvgN(y + h)} H ${fmtSvgN(x)} Z`;
+  }
+  const parts = [`M ${fmtSvgN(x + L)} ${fmtSvgN(y)}`, `L ${fmtSvgN(x + w - L)} ${fmtSvgN(y)}`];
+  // Top-Right corner
+  for (const s of APPLE_SQUIRCLE_SEGS) {
+    parts.push(
+      `C ${fmtSvgN(x + w - s[0] * L)} ${fmtSvgN(y + s[1] * L)} ${fmtSvgN(x + w - s[2] * L)} ${fmtSvgN(y + s[3] * L)} ${fmtSvgN(x + w - s[4] * L)} ${fmtSvgN(y + s[5] * L)}`
+    );
+  }
+  parts.push(`L ${fmtSvgN(x + w)} ${fmtSvgN(y + h - L)}`);
+  // Bottom-Right corner
+  for (const s of APPLE_SQUIRCLE_SEGS) {
+    parts.push(
+      `C ${fmtSvgN(x + w - s[1] * L)} ${fmtSvgN(y + h - s[0] * L)} ${fmtSvgN(x + w - s[3] * L)} ${fmtSvgN(y + h - s[2] * L)} ${fmtSvgN(x + w - s[5] * L)} ${fmtSvgN(y + h - s[4] * L)}`
+    );
+  }
+  parts.push(`L ${fmtSvgN(x + L)} ${fmtSvgN(y + h)}`);
+  // Bottom-Left corner
+  for (const s of APPLE_SQUIRCLE_SEGS) {
+    parts.push(
+      `C ${fmtSvgN(x + s[0] * L)} ${fmtSvgN(y + h - s[1] * L)} ${fmtSvgN(x + s[2] * L)} ${fmtSvgN(y + h - s[3] * L)} ${fmtSvgN(x + s[4] * L)} ${fmtSvgN(y + h - s[5] * L)}`
+    );
+  }
+  parts.push(`L ${fmtSvgN(x)} ${fmtSvgN(y + L)}`);
+  // Top-Left corner
+  for (const s of APPLE_SQUIRCLE_SEGS) {
+    parts.push(
+      `C ${fmtSvgN(x + s[1] * L)} ${fmtSvgN(y + s[0] * L)} ${fmtSvgN(x + s[3] * L)} ${fmtSvgN(y + s[2] * L)} ${fmtSvgN(x + s[5] * L)} ${fmtSvgN(y + s[4] * L)}`
+    );
+  }
+  parts.push("Z");
+  return parts.join(" ");
+}
+
+function resolveDeviceChrome(device, display) {
+  const c = device?.chrome || {};
+  const name = String(device?.name || "");
+  const isPad = c.idiom === "pad" || /iPad/i.test(name);
+  const isSE = c.homeButtonType === 1 || /\bSE\b|iPhone\s*[678]\b/i.test(name);
+  let cornerRadius = typeof c.cornerRadius === "number" ? c.cornerRadius : null;
+  if (cornerRadius === null) {
+    if (isPad) {
+      cornerRadius = /Pro/i.test(name) ? 30 : /mini/i.test(name) ? 21.5 : 18;
+    } else if (isSE) {
+      cornerRadius = 0;
+    } else if (/17|Air/i.test(name)) {
+      cornerRadius = 62;
+    } else if (/15|16\s*Pro/i.test(name)) {
+      cornerRadius = 55;
+    } else if (/16e|14|13|12/i.test(name)) {
+      cornerRadius = 47.33;
+    } else {
+      cornerRadius = 55;
+    }
+  }
+  const logicalW = display?.width || c.nativeWidth || 402;
+  const logicalH = display?.height || c.nativeHeight || 874;
+  const hasActionButton =
+    typeof c.actionButton === "boolean"
+      ? c.actionButton
+      : !isPad && !isSE && /15\s*Pro|16|17|Air/i.test(name);
+  const hasRingerSwitch =
+    typeof c.ringerSwitch === "boolean" ? c.ringerSwitch : !isPad && !hasActionButton;
+  return {
+    isPad,
+    hasHomeButton: isSE,
+    hasActionButton,
+    hasRingerSwitch,
+    cornerRadiusPt: cornerRadius,
+    nativeShortPt: Math.min(logicalW, logicalH),
+  };
+}
+
+function computeBezelMetrics(screenW, screenH, chrome, isLandscape) {
+  const shortEdge = Math.max(80, Math.min(screenW, screenH));
+  const pxPerPt = shortEdge / Math.max(1, chrome.nativeShortPt);
+  const rScreen = chrome.hasHomeButton
+    ? 0
+    : Math.min(chrome.cornerRadiusPt * pxPerPt, shortEdge * 0.48);
+
+  let bezelX;
+  let bezelY;
+  let framePx;
+  let btnDepth;
+
+  if (chrome.isPad) {
+    bezelX = Math.max(8, Math.min(16, Math.round(shortEdge * 0.036)));
+    bezelY = bezelX;
+    framePx = Math.max(2.5, Math.min(4.5, Math.round(shortEdge * 0.0085 * 2) / 2));
+    btnDepth = Math.max(1.5, Math.min(2.5, Math.round(framePx * 0.65 * 2) / 2));
+  } else if (chrome.hasHomeButton) {
+    const side = Math.max(7, Math.min(15, Math.round(shortEdge * 0.042)));
+    const chin = Math.max(28, Math.min(62, Math.round(shortEdge * 0.148)));
+    bezelX = isLandscape ? chin : side;
+    bezelY = isLandscape ? side : chin;
+    framePx = Math.max(2.5, Math.min(4.5, Math.round(shortEdge * 0.012 * 2) / 2));
+    btnDepth = Math.max(2, Math.min(3, Math.round(framePx * 0.7 * 2) / 2));
+  } else {
+    bezelX = Math.max(6, Math.min(14, Math.round(shortEdge * 0.0315)));
+    bezelY = bezelX;
+    framePx = Math.max(2.5, Math.min(4.5, Math.round(shortEdge * 0.0115 * 2) / 2));
+    btnDepth = Math.max(2, Math.min(3, Math.round(framePx * 0.68 * 2) / 2));
+  }
+
+  const padX = bezelX + framePx;
+  const padY = bezelY + framePx;
+  const bodyW = screenW + padX * 2;
+  const bodyH = screenH + padY * 2;
+
+  const rGlass = chrome.hasHomeButton
+    ? Math.max(22, Math.min(46, Math.round(shortEdge * 0.125)))
+    : rScreen + Math.min(bezelX, bezelY);
+  const rOuter = rGlass + framePx;
+
+  // Extra margin around body for side hardware buttons
+  const btnOutX = chrome.isPad ? btnDepth : isLandscape ? 0 : btnDepth;
+  const btnOutY = chrome.isPad ? btnDepth : isLandscape ? btnDepth : 0;
+
+  return {
+    screenW,
+    screenH,
+    bezelX,
+    bezelY,
+    framePx,
+    padX,
+    padY,
+    bodyW,
+    bodyH,
+    rScreen,
+    rGlass,
+    rOuter,
+    btnDepth,
+    btnOutX,
+    btnOutY,
+    shellW: bodyW + btnOutX * 2,
+    shellH: bodyH + btnOutY * 2,
+    screenLeft: btnOutX + padX,
+    screenTop: btnOutY + padY,
+    isLandscape,
+  };
+}
+
+function buildHardwareButtons(m, chrome, rotation) {
+  const bx = m.btnOutX;
+  const by = m.btnOutY;
+  const bw = m.bodyW;
+  const bh = m.bodyH;
+  const d = m.btnDepth;
+  const overlap = 1.5;
+  const rot = (((rotation || 0) % 360) + 360) % 360;
+  const btns = [];
+
+  if (chrome.isPad) {
+    if (!m.isLandscape) {
+      const flipped180 = rot === 180;
+      const pW = Math.max(16, bw * 0.072);
+      const vH = Math.max(12, bh * 0.048);
+      if (!flipped180) {
+        btns.push({
+          id: "lock",
+          title: "Lock / Wake",
+          kbd: "⌘L",
+          action: "lock",
+          pressHold: true,
+          x: bx + bw * 0.815,
+          y: by - d,
+          w: pW,
+          h: d + overlap,
+          rx: d * 0.65,
+          horiz: true,
+        });
+        btns.push({
+          id: "vol-up",
+          title: "Volume Up",
+          action: "volume-up",
+          pressHold: true,
+          x: bx + bw - overlap,
+          y: by + bh * 0.075,
+          w: d + overlap,
+          h: vH,
+          rx: d * 0.65,
+          horiz: false,
+        });
+        btns.push({
+          id: "vol-down",
+          title: "Volume Down",
+          action: "volume-down",
+          pressHold: true,
+          x: bx + bw - overlap,
+          y: by + bh * 0.138,
+          w: d + overlap,
+          h: vH,
+          rx: d * 0.65,
+          horiz: false,
+        });
+      } else {
+        btns.push({
+          id: "lock",
+          title: "Lock / Wake",
+          kbd: "⌘L",
+          action: "lock",
+          pressHold: true,
+          x: bx + bw * (1 - 0.815) - pW,
+          y: by + bh - overlap,
+          w: pW,
+          h: d + overlap,
+          rx: d * 0.65,
+          horiz: true,
+        });
+        btns.push({
+          id: "vol-up",
+          title: "Volume Up",
+          action: "volume-up",
+          pressHold: true,
+          x: bx - d,
+          y: by + bh * (1 - 0.075) - vH,
+          w: d + overlap,
+          h: vH,
+          rx: d * 0.65,
+          horiz: false,
+        });
+        btns.push({
+          id: "vol-down",
+          title: "Volume Down",
+          action: "volume-down",
+          pressHold: true,
+          x: bx - d,
+          y: by + bh * (1 - 0.138) - vH,
+          w: d + overlap,
+          h: vH,
+          rx: d * 0.65,
+          horiz: false,
+        });
+      }
+    } else {
+      const pH = Math.max(16, bh * 0.072);
+      const vW = Math.max(12, bw * 0.048);
+      if (rot === 90) {
+        // 90° CW: old top -> right, old right -> bottom
+        btns.push({
+          id: "lock",
+          title: "Lock / Wake",
+          kbd: "⌘L",
+          action: "lock",
+          pressHold: true,
+          x: bx + bw - overlap,
+          y: by + bh * 0.815,
+          w: d + overlap,
+          h: pH,
+          rx: d * 0.65,
+          horiz: false,
+        });
+        btns.push({
+          id: "vol-up",
+          title: "Volume Up",
+          action: "volume-up",
+          pressHold: true,
+          x: bx + bw * (1 - 0.075) - vW,
+          y: by + bh - overlap,
+          w: vW,
+          h: d + overlap,
+          rx: d * 0.65,
+          horiz: true,
+        });
+        btns.push({
+          id: "vol-down",
+          title: "Volume Down",
+          action: "volume-down",
+          pressHold: true,
+          x: bx + bw * (1 - 0.138) - vW,
+          y: by + bh - overlap,
+          w: vW,
+          h: d + overlap,
+          rx: d * 0.65,
+          horiz: true,
+        });
+      } else {
+        // 270° CW (90° CCW): old top -> left, old right -> top
+        btns.push({
+          id: "lock",
+          title: "Lock / Wake",
+          kbd: "⌘L",
+          action: "lock",
+          pressHold: true,
+          x: bx - d,
+          y: by + bh * 0.115,
+          w: d + overlap,
+          h: pH,
+          rx: d * 0.65,
+          horiz: false,
+        });
+        btns.push({
+          id: "vol-up",
+          title: "Volume Up",
+          action: "volume-up",
+          pressHold: true,
+          x: bx + bw * 0.075,
+          y: by - d,
+          w: vW,
+          h: d + overlap,
+          rx: d * 0.65,
+          horiz: true,
+        });
+        btns.push({
+          id: "vol-down",
+          title: "Volume Down",
+          action: "volume-down",
+          pressHold: true,
+          x: bx + bw * 0.138,
+          y: by - d,
+          w: vW,
+          h: d + overlap,
+          rx: d * 0.65,
+          horiz: true,
+        });
+      }
+    }
+    return btns;
+  }
+
+  const ringerBtnSpec = chrome.hasActionButton
+    ? {
+        id: "action",
+        title: "Ring / Silent (Action)",
+        action: "action",
+        holdMinMs: 700,
+      }
+    : {
+        id: "mute",
+        title: "Ring / Silent Switch",
+        action: "mute",
+        isSwitch: true,
+      };
+
+  // iPhone hardware side buttons matching Simulator.app exact orientation geometry
+  if (!m.isLandscape) {
+    const flipped180 = rot === 180;
+    const actH = Math.max(11, bh * 0.034);
+    const volH = Math.max(22, bh * 0.074);
+    const lockH = Math.max(32, bh * 0.114);
+    const volX = flipped180 ? bx + bw - overlap : bx - d;
+    const lockX = flipped180 ? bx - d : bx + bw - overlap;
+
+    btns.push({
+      ...ringerBtnSpec,
+      x: volX,
+      y: flipped180 ? by + bh * (1 - 0.156) - actH : by + bh * 0.156,
+      w: d + overlap,
+      h: actH,
+      rx: d * 0.65,
+      horiz: false,
+    });
+    btns.push({
+      id: "vol-up",
+      title: "Volume Up",
+      action: "volume-up",
+      pressHold: true,
+      x: volX,
+      y: flipped180 ? by + bh * (1 - 0.222) - volH : by + bh * 0.222,
+      w: d + overlap,
+      h: volH,
+      rx: d * 0.65,
+      horiz: false,
+    });
+    btns.push({
+      id: "vol-down",
+      title: "Volume Down",
+      action: "volume-down",
+      pressHold: true,
+      x: volX,
+      y: flipped180 ? by + bh * (1 - 0.316) - volH : by + bh * 0.316,
+      w: d + overlap,
+      h: volH,
+      rx: d * 0.65,
+      horiz: false,
+    });
+    btns.push({
+      id: "lock",
+      title: "Lock / Wake",
+      kbd: "⌘L",
+      action: "lock",
+      pressHold: true,
+      x: lockX,
+      y: flipped180 ? by + bh * (1 - 0.248) - lockH : by + bh * 0.248,
+      w: d + overlap,
+      h: lockH,
+      rx: d * 0.65,
+      horiz: false,
+    });
+  } else {
+    // rotation = 90 (CW): Dynamic Island on RIGHT -> Power on BOTTOM, Action/Volume on TOP
+    // rotation = 270 (CCW): Dynamic Island on LEFT -> Power on TOP, Action/Volume on BOTTOM
+    const powerTop = rot === 270;
+    const powerY = powerTop ? by - d : by + bh - overlap;
+    const volY = powerTop ? by + bh - overlap : by - d;
+    const lockW = Math.max(32, bw * 0.114);
+    const actW = Math.max(11, bw * 0.034);
+    const volW = Math.max(22, bw * 0.074);
+
+    btns.push({
+      id: "lock",
+      title: "Lock / Wake",
+      kbd: "⌘L",
+      action: "lock",
+      pressHold: true,
+      x: powerTop ? bx + bw * 0.248 : bx + bw * (1 - 0.248) - lockW,
+      y: powerY,
+      w: lockW,
+      h: d + overlap,
+      rx: d * 0.65,
+      horiz: true,
+    });
+    btns.push({
+      ...ringerBtnSpec,
+      x: powerTop ? bx + bw * 0.156 : bx + bw * (1 - 0.156) - actW,
+      y: volY,
+      w: actW,
+      h: d + overlap,
+      rx: d * 0.65,
+      horiz: true,
+    });
+    btns.push({
+      id: "vol-up",
+      title: "Volume Up",
+      action: "volume-up",
+      pressHold: true,
+      x: powerTop ? bx + bw * 0.222 : bx + bw * (1 - 0.222) - volW,
+      y: volY,
+      w: volW,
+      h: d + overlap,
+      rx: d * 0.65,
+      horiz: true,
+    });
+    btns.push({
+      id: "vol-down",
+      title: "Volume Down",
+      action: "volume-down",
+      pressHold: true,
+      x: powerTop ? bx + bw * 0.316 : bx + bw * (1 - 0.316) - volW,
+      y: volY,
+      w: volW,
+      h: d + overlap,
+      rx: d * 0.65,
+      horiz: true,
+    });
+  }
+  return btns;
+}
+
+function renderDeviceBezel(m, chrome, rotation) {
+  const key = [
+    m.screenW,
+    m.screenH,
+    fmtSvgN(m.rScreen),
+    fmtSvgN(m.framePx),
+    m.bezelX,
+    m.bezelY,
+    chrome.isPad ? 1 : 0,
+    chrome.hasHomeButton ? 1 : 0,
+    m.isLandscape ? 1 : 0,
+    rotation || 0,
+  ].join("|");
+
+  // Always keep shell/screen positioning in sync
+  els.deviceShell.style.width = `${m.shellW}px`;
+  els.deviceShell.style.height = `${m.shellH}px`;
+  els.screenFrame.style.left = `${m.screenLeft}px`;
+  els.screenFrame.style.top = `${m.screenTop}px`;
+  els.screenFrame.style.width = `${m.screenW}px`;
+  els.screenFrame.style.height = `${m.screenH}px`;
+
+  if (key === lastBezelRenderKey) return;
+  lastBezelRenderKey = key;
+
+  // Apply Apple continuous squircle mask directly to screenFrame
+  const screenLocalPath = buildSquirclePath(0, 0, m.screenW, m.screenH, m.rScreen);
+  els.screenFrame.style.borderRadius = `${Math.round(m.rScreen)}px`;
+  els.screenFrame.style.clipPath = m.rScreen > 0.5 ? `path("${screenLocalPath}")` : "none";
+
+  const bx = m.btnOutX;
+  const by = m.btnOutY;
+  const outerPath = buildSquirclePath(bx, by, m.bodyW, m.bodyH, m.rOuter);
+  const chamferInset = Math.max(0.9, m.framePx * 0.34);
+  const chamferPath = buildSquirclePath(
+    bx + chamferInset,
+    by + chamferInset,
+    m.bodyW - chamferInset * 2,
+    m.bodyH - chamferInset * 2,
+    Math.max(0, m.rOuter - chamferInset)
+  );
+  const glassPath = buildSquirclePath(
+    bx + m.framePx,
+    by + m.framePx,
+    m.bodyW - m.framePx * 2,
+    m.bodyH - m.framePx * 2,
+    m.rGlass
+  );
+  const screenSvgPath = buildSquirclePath(
+    m.screenLeft,
+    m.screenTop,
+    m.screenW,
+    m.screenH,
+    m.rScreen
+  );
+
+  const buttons = buildHardwareButtons(m, chrome, rotation);
+  const buttonsSvg = buttons
+    .map(
+      (b) =>
+        `<rect x="${fmtSvgN(b.x)}" y="${fmtSvgN(b.y)}" width="${fmtSvgN(b.w)}" height="${fmtSvgN(b.h)}" rx="${fmtSvgN(b.rx)}" fill="url(#${b.horiz ? "simBtnGradH" : "simBtnGradV"})" stroke="rgba(12,13,16,0.9)" stroke-width="0.7" />`
+    )
+    .join("");
+
+  // Subtle metallic antenna split bands on modern iPhones (purely within outer frame rim)
+  let antennaSvg = "";
+  if (!chrome.isPad) {
+    const bandW = m.framePx + 0.5;
+    if (!m.isLandscape) {
+      const yTop = fmtSvgN(by + m.bodyH * 0.095);
+      const yBot = fmtSvgN(by + m.bodyH * 0.905);
+      antennaSvg = `
+        <g clip-path="url(#simOuterClip)" opacity="0.48">
+          <rect x="${fmtSvgN(bx)}" y="${yTop}" width="${fmtSvgN(bandW)}" height="2.2" fill="#0d0e11"/>
+          <rect x="${fmtSvgN(bx + m.bodyW - bandW)}" y="${yTop}" width="${fmtSvgN(bandW)}" height="2.2" fill="#0d0e11"/>
+          <rect x="${fmtSvgN(bx)}" y="${yBot}" width="${fmtSvgN(bandW)}" height="2.2" fill="#0d0e11"/>
+          <rect x="${fmtSvgN(bx + m.bodyW - bandW)}" y="${yBot}" width="${fmtSvgN(bandW)}" height="2.2" fill="#0d0e11"/>
+        </g>`;
+    } else {
+      const xLeft = fmtSvgN(bx + m.bodyW * 0.095);
+      const xRight = fmtSvgN(bx + m.bodyW * 0.905);
+      antennaSvg = `
+        <g clip-path="url(#simOuterClip)" opacity="0.48">
+          <rect x="${xLeft}" y="${fmtSvgN(by)}" width="2.2" height="${fmtSvgN(bandW)}" fill="#0d0e11"/>
+          <rect x="${xLeft}" y="${fmtSvgN(by + m.bodyH - bandW)}" width="2.2" height="${fmtSvgN(bandW)}" fill="#0d0e11"/>
+          <rect x="${xRight}" y="${fmtSvgN(by)}" width="2.2" height="${fmtSvgN(bandW)}" fill="#0d0e11"/>
+          <rect x="${xRight}" y="${fmtSvgN(by + m.bodyH - bandW)}" width="2.2" height="${fmtSvgN(bandW)}" fill="#0d0e11"/>
+        </g>`;
+    }
+  }
+
+  // Classic Home-button iPhone (iPhone SE) chin speaker + Touch ID ring
+  let classicDetailsSvg = "";
+  let homeBtnSpec = null;
+  if (chrome.hasHomeButton) {
+    if (!m.isLandscape) {
+      const cx = m.shellW / 2;
+      const topChinCy = by + m.framePx + m.bezelY * 0.54;
+      const spkW = Math.max(24, m.screenW * 0.14);
+      const spkH = Math.max(3, m.bezelY * 0.085);
+      const camR = Math.max(2.2, spkH * 0.85);
+      const botChinCy = m.screenTop + m.screenH + m.bezelY * 0.5;
+      const homeR = Math.max(11, Math.min(20, m.bezelY * 0.34));
+      classicDetailsSvg = `
+        <rect x="${fmtSvgN(cx - spkW / 2)}" y="${fmtSvgN(topChinCy - spkH / 2)}" width="${fmtSvgN(spkW)}" height="${fmtSvgN(spkH)}" rx="${fmtSvgN(spkH / 2)}" fill="#181a1f" stroke="rgba(255,255,255,0.06)" stroke-width="0.6"/>
+        <circle cx="${fmtSvgN(cx - spkW / 2 - camR * 3.2)}" cy="${fmtSvgN(topChinCy)}" r="${fmtSvgN(camR)}" fill="#0e1320" stroke="rgba(255,255,255,0.09)" stroke-width="0.6"/>
+        <circle cx="${fmtSvgN(cx)}" cy="${fmtSvgN(botChinCy)}" r="${fmtSvgN(homeR)}" fill="#08090c" stroke="url(#simRimHighlight)" stroke-width="1.35"/>`;
+      homeBtnSpec = {
+        x: cx - homeR - 2,
+        y: botChinCy - homeR - 2,
+        w: (homeR + 2) * 2,
+        h: (homeR + 2) * 2,
+      };
+    } else {
+      const cy = m.shellH / 2;
+      const homeOnLeft = (((rotation || 0) % 360) + 360) % 360 === 90;
+      const chinCx = homeOnLeft
+        ? bx + m.framePx + m.bezelX * 0.5
+        : m.screenLeft + m.screenW + m.bezelX * 0.5;
+      const homeR = Math.max(11, Math.min(20, m.bezelX * 0.34));
+      classicDetailsSvg = `
+        <circle cx="${fmtSvgN(chinCx)}" cy="${fmtSvgN(cy)}" r="${fmtSvgN(homeR)}" fill="#08090c" stroke="url(#simRimHighlight)" stroke-width="1.35"/>`;
+      homeBtnSpec = {
+        x: chinCx - homeR - 2,
+        y: cy - homeR - 2,
+        w: (homeR + 2) * 2,
+        h: (homeR + 2) * 2,
+      };
+    }
+  }
+
+  els.deviceBezelSvg.setAttribute("viewBox", `0 0 ${m.shellW} ${m.shellH}`);
+  els.deviceBezelSvg.innerHTML = `
+    <defs>
+      <linearGradient id="simFrameGrad" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0%" stop-color="#5d616a"/>
+        <stop offset="16%" stop-color="#383b42"/>
+        <stop offset="48%" stop-color="#222429"/>
+        <stop offset="82%" stop-color="#3a3e46"/>
+        <stop offset="100%" stop-color="#575b64"/>
+      </linearGradient>
+      <linearGradient id="simFrameVertical" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="rgba(255,255,255,0.22)"/>
+        <stop offset="7%" stop-color="rgba(255,255,255,0.03)"/>
+        <stop offset="50%" stop-color="rgba(0,0,0,0.08)"/>
+        <stop offset="93%" stop-color="rgba(255,255,255,0.02)"/>
+        <stop offset="100%" stop-color="rgba(255,255,255,0.16)"/>
+      </linearGradient>
+      <linearGradient id="simRimHighlight" x1="0" y1="0" x2="0.85" y2="1">
+        <stop offset="0%" stop-color="rgba(255,255,255,0.34)"/>
+        <stop offset="22%" stop-color="rgba(255,255,255,0.13)"/>
+        <stop offset="50%" stop-color="rgba(255,255,255,0.07)"/>
+        <stop offset="78%" stop-color="rgba(255,255,255,0.13)"/>
+        <stop offset="100%" stop-color="rgba(255,255,255,0.28)"/>
+      </linearGradient>
+      <linearGradient id="simBtnGradV" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#666b74"/>
+        <stop offset="25%" stop-color="#3e4249"/>
+        <stop offset="75%" stop-color="#26282e"/>
+        <stop offset="100%" stop-color="#4e525b"/>
+      </linearGradient>
+      <linearGradient id="simBtnGradH" x1="0" y1="0" x2="1" y2="0">
+        <stop offset="0%" stop-color="#666b74"/>
+        <stop offset="25%" stop-color="#3e4249"/>
+        <stop offset="75%" stop-color="#26282e"/>
+        <stop offset="100%" stop-color="#4e525b"/>
+      </linearGradient>
+      <clipPath id="simOuterClip">
+        <path d="${outerPath}"/>
+      </clipPath>
+    </defs>
+    <g class="sim-hw-btns">${buttonsSvg}</g>
+    <path d="${outerPath}" fill="url(#simFrameGrad)"/>
+    <path d="${outerPath}" fill="url(#simFrameVertical)"/>
+    ${antennaSvg}
+    <path d="${outerPath}" fill="none" stroke="rgba(10,11,14,0.9)" stroke-width="1"/>
+    <path d="${chamferPath}" fill="none" stroke="url(#simRimHighlight)" stroke-width="0.9"/>
+    <path d="${glassPath}" fill="#000000" stroke="rgba(255,255,255,0.12)" stroke-width="0.75"/>
+    <path d="${screenSvgPath}" fill="#000000" stroke="rgba(255,255,255,0.05)" stroke-width="0.6"/>
+    ${classicDetailsSvg}
+  `;
+
+  // Populate interactive hit-targets for clickable hardware buttons (Power, Volume, Action/Mute & Home)
+  els.hwButtonsLayer.innerHTML = "";
+  for (const b of buttons) {
+    if (!b.action) continue;
+    const hit = document.createElement("button");
+    hit.type = "button";
+    hit.className = "hw-btn";
+    if (b.title) hit.dataset.tip = b.title;
+    if (b.kbd) hit.dataset.kbd = b.kbd;
+    hit.setAttribute("aria-label", b.title || b.action);
+    const padHit = 4;
+    hit.style.left = `${Math.round(b.x - (b.horiz ? 0 : padHit))}px`;
+    hit.style.top = `${Math.round(b.y - (b.horiz ? padHit : 0))}px`;
+    hit.style.width = `${Math.round(b.w + (b.horiz ? 0 : padHit * 2))}px`;
+    hit.style.height = `${Math.round(b.h + (b.horiz ? padHit * 2 : 0))}px`;
+
+    if (b.isSwitch) {
+      hit.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        toggleRingerMute();
+      });
+    } else if (b.holdMinMs || b.pressHold) {
+      let downAt = 0;
+      let releaseTimer = null;
+      let activePointer = null;
+      const finishRelease = () => {
+        if (activePointer === null) return;
+        const elapsed = performance.now() - downAt;
+        const minHold = b.holdMinMs || 55;
+        const remaining = Math.max(0, minHold - elapsed);
+        activePointer = null;
+        if (releaseTimer) clearTimeout(releaseTimer);
+        const doUp = () => {
+          releaseTimer = null;
+          hit.classList.remove("pressed");
+          sendInstantButtonState(b.action, "up");
+          if (b.action === "action") {
+            state.muted = !state.muted;
+            syncMuteButton();
+          }
+        };
+        if (remaining > 8) {
+          releaseTimer = setTimeout(doUp, remaining);
+        } else {
+          doUp();
+        }
+      };
+      hit.addEventListener("pointerdown", (ev) => {
+        if (ev.button !== 0) return;
+        ev.stopPropagation();
+        ev.preventDefault();
+        if (releaseTimer) {
+          clearTimeout(releaseTimer);
+          releaseTimer = null;
+        }
+        activePointer = ev.pointerId;
+        downAt = performance.now();
+        hit.classList.add("pressed");
+        try {
+          hit.setPointerCapture(ev.pointerId);
+        } catch {
+          // ignore
+        }
+        sendInstantButtonState(b.action, "down");
+      });
+      hit.addEventListener("pointerup", (ev) => {
+        ev.stopPropagation();
+        finishRelease();
+      });
+      hit.addEventListener("pointercancel", (ev) => {
+        ev.stopPropagation();
+        finishRelease();
+      });
+    } else {
+      hit.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        sendInstantButton(b.action).catch((e) => showToast(e.message, 2500));
+      });
+    }
+    els.hwButtonsLayer.appendChild(hit);
+  }
+  if (homeBtnSpec) {
+    const hit = document.createElement("button");
+    hit.type = "button";
+    hit.className = "hw-btn hw-btn-home";
+    hit.dataset.tip = "Home";
+    hit.dataset.kbd = "⌘⇧H";
+    hit.setAttribute("aria-label", "Home");
+    hit.style.left = `${Math.round(homeBtnSpec.x)}px`;
+    hit.style.top = `${Math.round(homeBtnSpec.y)}px`;
+    hit.style.width = `${Math.round(homeBtnSpec.w)}px`;
+    hit.style.height = `${Math.round(homeBtnSpec.h)}px`;
+    hit.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      sendInstantButton("home").catch((e) => showToast(e.message, 2500));
+    });
+    els.hwButtonsLayer.appendChild(hit);
+  }
+}
+
+function fitViewport() {
+  if (!state.activeDevice || state.activeDevice.state !== "Booted") return;
+  const hostEl = els.stageCanvasArea || els.stageWrap;
+  const rect = hostEl.getBoundingClientRect();
+  const stagePad = 24;
+  const logicalW = state.display?.width || 402;
+  const logicalH = state.display?.height || 874;
+  const aspect = logicalW / logicalH;
+  const isLandscape = logicalW > logicalH;
+  const chrome = resolveDeviceChrome(state.activeDevice, state.display);
+
+  // Two-pass fit so screen + proportional Simulator.app bezel + side buttons fit exactly inside stage
+  let availW = Math.max(120, rect.width - stagePad - 24);
+  let availH = Math.max(160, rect.height - stagePad - 24);
+  let w = availW;
+  let h = w / aspect;
+  if (h > availH) {
+    h = availH;
+    w = h * aspect;
+  }
+
+  const est = computeBezelMetrics(Math.floor(w), Math.floor(h), chrome, isLandscape);
+  const chromeW = est.shellW - est.screenW;
+  const chromeH = est.shellH - est.screenH;
+
+  availW = Math.max(110, rect.width - stagePad - chromeW);
+  availH = Math.max(140, rect.height - stagePad - chromeH);
+  w = availW;
+  h = w / aspect;
+  if (h > availH) {
+    h = availH;
+    w = h * aspect;
+  }
+
+  const finalMetrics = computeBezelMetrics(
+    Math.max(100, Math.floor(w)),
+    Math.max(100, Math.floor(h)),
+    chrome,
+    isLandscape
+  );
+
+  els.deviceShell.classList.toggle("ipad", chrome.isPad);
+  els.deviceShell.classList.toggle("classic-home", chrome.hasHomeButton);
+  renderDeviceBezel(finalMetrics, chrome, state.display?.rotation || 0);
+}
+
+const deviceMenuState = {
+  open: false,
+  focusedIdx: -1,
+};
+
+function positionDeviceMenu() {
+  if (!els.devicePickerBtn || !els.deviceMenu) return;
+  const r = els.devicePickerBtn.getBoundingClientRect();
+  const left = Math.max(8, Math.min(window.innerWidth - 310, Math.round(r.left)));
+  const top = Math.round(r.bottom + 6);
+  els.deviceMenu.style.left = `${left}px`;
+  els.deviceMenu.style.top = `${top}px`;
+}
+
+function setDeviceMenuOpen(open) {
+  deviceMenuState.open = Boolean(open);
+  els.deviceMenu.classList.toggle("hidden", !deviceMenuState.open);
+  els.devicePickerBtn.setAttribute("aria-expanded", deviceMenuState.open ? "true" : "false");
+  if (deviceMenuState.open) {
+    setAppsDrawerOpen(false);
+    positionDeviceMenu();
+    els.deviceSearchInput.value = "";
+    deviceMenuState.focusedIdx = -1;
+    renderDeviceMenuList();
+    requestAnimationFrame(() => els.deviceSearchInput.focus({ preventScroll: true }));
+  }
+}
+
+async function selectDeviceByUdid(udid) {
+  setDeviceMenuOpen(false);
+  if (!udid || udid === state.activeDevice?.udid) return;
+  stopAllStreams();
+  state.selectedElement = null;
+  state.hoveredElement = null;
+  state.muted = false;
+  hideInspectorTooltip();
+  await clearAttachedElements(true);
+  await refreshState(udid);
+}
+
+function renderDeviceMenuList() {
+  els.deviceMenuList.innerHTML = "";
+  const query = (els.deviceSearchInput?.value || "").trim().toLowerCase();
+  const list = query
+    ? state.devices.filter(
+        (d) =>
+          (d.name || "").toLowerCase().includes(query) ||
+          (d.runtime || "").toLowerCase().includes(query)
+      )
+    : state.devices;
+
+  const booted = list.filter((d) => d.state === "Booted");
+  const shutdown = list.filter((d) => d.state !== "Booted");
+
+  const addGroup = (label, items) => {
+    if (items.length === 0) return;
+    const head = document.createElement("div");
+    head.className = "device-menu-group";
+    const title = document.createElement("span");
+    title.textContent = label;
+    const count = document.createElement("span");
+    count.className = "device-menu-count";
+    count.textContent = String(items.length);
+    head.append(title, count);
+    els.deviceMenuList.appendChild(head);
+
+    for (const d of items) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "device-option";
+      btn.setAttribute("role", "option");
+      const selected = Boolean(state.activeDevice && d.udid === state.activeDevice.udid);
+      btn.setAttribute("aria-selected", selected ? "true" : "false");
+      btn.dataset.udid = d.udid;
+
+      const dot = document.createElement("span");
+      dot.className = `opt-dot${d.state === "Booted" ? " booted" : ""}`;
+
+      const copy = document.createElement("span");
+      copy.className = "opt-copy";
+      const name = document.createElement("span");
+      name.className = "opt-name";
+      name.textContent = d.name;
+      const runtime = document.createElement("span");
+      runtime.className = "opt-runtime";
+      runtime.textContent = d.runtime;
+      copy.append(name, runtime);
+
+      const check = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      check.setAttribute("class", "opt-check");
+      check.setAttribute("viewBox", "0 0 16 16");
+      check.setAttribute("fill", "none");
+      check.setAttribute("stroke", "currentColor");
+      check.setAttribute("stroke-width", "1.9");
+      check.setAttribute("stroke-linecap", "round");
+      check.setAttribute("stroke-linejoin", "round");
+      const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      path.setAttribute("d", "M3.5 8.4l2.8 2.9 6.2-6.4");
+      check.appendChild(path);
+
+      btn.append(dot, copy, check);
+      btn.addEventListener("click", () => selectDeviceByUdid(d.udid));
+      els.deviceMenuList.appendChild(btn);
+    }
+  };
+
+  addGroup("Booted", booted);
+  addGroup("Available", shutdown);
+
+  if (list.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "device-menu-empty";
+    empty.textContent =
+      state.devices.length === 0
+        ? "No iOS Simulators found"
+        : `No simulators match "${els.deviceSearchInput.value.trim()}"`;
+    els.deviceMenuList.appendChild(empty);
+  }
+}
+
+function renderDeviceSelect() {
+  const dev = state.activeDevice;
+  if (dev) {
+    els.devicePickerName.textContent = dev.name;
+    const shortRt = String(dev.runtime || "").replace(/^iOS\s+/i, "iOS ");
+    els.devicePickerRuntime.textContent = shortRt;
+    els.devicePickerRuntime.classList.toggle("hidden", !shortRt);
+    els.devicePickerBtn.dataset.tip = `${dev.name} · ${dev.runtime} (${dev.state})`;
+  } else {
+    els.devicePickerName.textContent = state.devices.length ? "Select Simulator" : "No Simulators";
+    els.devicePickerRuntime.classList.add("hidden");
+    els.devicePickerBtn.dataset.tip = "Switch iOS Simulator";
+  }
+  if (deviceMenuState.open) {
+    renderDeviceMenuList();
+  }
+}
+
+function renderAppsList() {
+  els.appsList.innerHTML = "";
+  if (!state.apps || state.apps.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "apps-empty";
+    empty.textContent = "No apps found for this simulator.";
+    els.appsList.appendChild(empty);
+    return;
+  }
+
+  const query = (els.appsFilterInput?.value || "").trim().toLowerCase();
+  const filtered = query
+    ? state.apps.filter(
+        (item) =>
+          (item.name || "").toLowerCase().includes(query) ||
+          (item.bundleId || "").toLowerCase().includes(query)
+      )
+    : state.apps;
+
+  if (filtered.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "apps-empty";
+    empty.textContent = `No apps match "${els.appsFilterInput.value.trim()}".`;
+    els.appsList.appendChild(empty);
+    return;
+  }
+
+  for (const item of filtered) {
+    const row = document.createElement("div");
+    row.className = "app-row";
+    const meta = document.createElement("div");
+    meta.className = "app-meta";
+    const name = document.createElement("div");
+    name.className = "app-name";
+    name.textContent = item.name;
+    const bundle = document.createElement("div");
+    bundle.className = "app-bundle";
+    bundle.textContent = item.bundleId;
+    meta.append(name, bundle);
+
+    const btns = document.createElement("div");
+    btns.className = "app-btns";
+
+    const launchBtn = document.createElement("button");
+    launchBtn.type = "button";
+    launchBtn.className = "app-action-btn open";
+    launchBtn.textContent = "Open";
+    launchBtn.onclick = async () => {
+      try {
+        await interact("launch_app", { bundleId: item.bundleId });
+        showToast(`Launched ${item.name}`);
+      } catch (e) {
+        showToast(e.message, 3200);
+      }
+    };
+
+    const killBtn = document.createElement("button");
+    killBtn.type = "button";
+    killBtn.className = "app-action-btn kill";
+    killBtn.textContent = "Kill";
+    killBtn.onclick = async () => {
+      try {
+        await interact("terminate_app", { bundleId: item.bundleId });
+        showToast(`Terminated ${item.name}`);
+      } catch (e) {
+        showToast(e.message, 3200);
+      }
+    };
+
+    btns.append(launchBtn, killBtn);
+    row.append(meta, btns);
+    els.appsList.appendChild(row);
+  }
+}
+
+function syncFpsSegment() {
+  if (!els.fpsSegment) return;
+  const target = String(state.targetFps || 60);
+  for (const btn of els.fpsSegment.querySelectorAll(".seg-btn[data-fps]")) {
+    const active = btn.dataset.fps === target;
+    btn.setAttribute("aria-checked", active ? "true" : "false");
+  }
+}
+
+function syncThemeButton() {
+  const isDark = state.appearance === "dark";
+  if (els.themeDarkIcon) els.themeDarkIcon.classList.toggle("hidden", !isDark);
+  if (els.themeLightIcon) els.themeLightIcon.classList.toggle("hidden", isDark);
+  if (els.themeLabel) els.themeLabel.textContent = isDark ? "Dark Mode" : "Light Mode";
+  if (els.btnTheme) {
+    els.btnTheme.dataset.tip = isDark
+      ? "iOS Appearance: Dark"
+      : "iOS Appearance: Light";
+  }
+}
+
+function syncMuteButton() {
+  if (els.muteRingIcon) els.muteRingIcon.classList.toggle("hidden", state.muted);
+  if (els.muteSilentIcon) els.muteSilentIcon.classList.toggle("hidden", !state.muted);
+  if (els.muteLabel) els.muteLabel.textContent = state.muted ? "Silent Mode" : "Ring / Silent";
+  if (els.btnMute) {
+    els.btnMute.classList.toggle("active", state.muted);
+    els.btnMute.dataset.tip = state.muted ? "Silent Mode ON (click to unmute)" : "Ring / Silent";
+  }
+}
+
+function renderState() {
+  renderDeviceSelect();
+  renderAppsList();
+  syncFpsSegment();
+  syncThemeButton();
+  syncMuteButton();
+
+  const dev = state.activeDevice;
+  const isBooted = dev && dev.state === "Booted";
+
+  els.statusDot.className = "status-dot";
+  if (state.booting) {
+    els.statusDot.classList.add("booting");
+  } else if (isBooted && state.streaming) {
+    els.statusDot.classList.add("live");
+  } else if (isBooted) {
+    els.statusDot.classList.add("paused");
+  }
+
+  const powerTip = isBooted ? "Shutdown simulator" : "Boot simulator";
+  els.powerBtn.dataset.tip = powerTip;
+  els.powerBtn.setAttribute("aria-label", powerTip);
+  els.powerBtn.classList.toggle("danger", Boolean(isBooted));
+
+  const streamTip = state.streaming ? "Pause live stream" : "Resume live stream";
+  els.streamToggleBtn.dataset.tip = streamTip;
+  els.streamToggleBtn.setAttribute("aria-label", streamTip);
+  els.pauseIcon.classList.toggle("hidden", !state.streaming);
+  els.playIcon.classList.toggle("hidden", state.streaming);
+
+  if (isBooted) {
+    els.emptyState.classList.add("hidden");
+    els.deviceShell.classList.remove("hidden");
+    fitViewport();
+    if (state.streaming) {
+      startActiveStream();
+    }
+  } else {
+    stopAllStreams();
+    els.deviceShell.classList.add("hidden");
+    els.emptyState.classList.remove("hidden");
+    els.streamMeta.textContent = dev ? dev.state : "Offline";
+    els.emptyTitle.textContent = dev ? `${dev.name} is Shutdown` : "No iOS Simulators Found";
+    els.emptySubtitle.textContent = dev
+      ? `${dev.runtime} · Click Boot to launch and stream at 60/120 FPS inside Antigravity.`
+      : "Install an iOS Simulator runtime in Xcode Settings → Components.";
+    els.bootPrimaryBtn.disabled = !dev || state.booting;
+    els.bootPrimaryBtn.textContent = state.booting ? "Booting..." : dev ? `Boot ${dev.name}` : "Boot Simulator";
+  }
+
+  const canCtx = Boolean(state.capabilities?.updateModelContext);
+  els.btnAttachCtx.classList.toggle("hidden", !canCtx);
+  updateDockVisibility();
+  updateInspectorBar(state.hoveredElement || state.selectedElement);
+}
+
+function applyServerState(data) {
+  if (!data) return;
+  if (Array.isArray(data.devices)) state.devices = data.devices;
+  if (data.activeDevice !== undefined) state.activeDevice = data.activeDevice;
+  if (data.display) state.display = data.display;
+  if (Array.isArray(data.apps)) state.apps = data.apps;
+  if (data.axeReady !== undefined) state.axeReady = data.axeReady;
+  if (data.stream !== undefined) state.streamInfo = data.stream;
+  renderState();
+}
+
+async function refreshState(udid) {
+  try {
+    const data = await callServer("app_get_state", udid ? { udid } : {});
+    applyServerState(data);
+  } catch (err) {
+    showToast(err.message, 3200);
+  }
+}
+
+// =============================================================================
+// High-FPS Hardware H.264 WebCodecs Stream (60 FPS & 120 FPS) + Direct WS Input
+// =============================================================================
+const wsState = {
+  socket: null,
+  udid: null,
+  decoder: null,
+  configuredCodec: null,
+  awaitingKeyframe: true,
+  lastFrameMs: 0,
+  motionDeltas: [],
+  burstCount: 0,
+  burstStartMs: 0,
+  isActiveMotion: false,
+  displayedFps: null,
+  lastRenderedMeta: "",
+  lastMetaUpdate: 0,
+  idleMetaTimer: null,
+  pendingAcks: new Map(),
+  nextReqId: 1,
+  connectTimeout: null,
+  reconnectTimer: null,
+  gotFirstFrame: false,
+};
+
+function updateStreamMetaLabel(fpsValue) {
+  const dim = state.display ? `${state.display.width}×${state.display.height}` : "";
+  const rateLabel = fpsValue ? `${fpsValue} FPS` : "Idle";
+  const key = `${rateLabel}|${dim}`;
+  if (wsState.lastRenderedMeta === key) return;
+  wsState.lastRenderedMeta = key;
+  els.streamMeta.innerHTML = `<span class="meta-rate">${rateLabel}</span><span class="meta-codec"> · H.264</span>${dim ? `<span class="meta-dim"> · ${dim}</span>` : ""}`;
+  els.streamMeta.dataset.tip = `${rateLabel} · H.264${dim ? ` · ${dim}pt` : ""}`;
+}
+
+function resetMotionMetrics() {
+  if (wsState.idleMetaTimer) {
+    clearTimeout(wsState.idleMetaTimer);
+    wsState.idleMetaTimer = null;
+  }
+  wsState.lastFrameMs = 0;
+  wsState.motionDeltas = [];
+  wsState.burstCount = 0;
+  wsState.burstStartMs = 0;
+  wsState.isActiveMotion = false;
+  wsState.displayedFps = null;
+  wsState.lastRenderedMeta = "";
+}
+
+function computeActiveFps(now) {
+  while (wsState.motionDeltas.length > 0 && now - wsState.motionDeltas[0].t > 700) {
+    wsState.motionDeltas.shift();
+  }
+  if (wsState.motionDeltas.length < 4) return null;
+  const recent = wsState.motionDeltas.slice(-15).map((s) => s.dt).sort((a, b) => a - b);
+  const mid = Math.floor(recent.length / 2);
+  const medianDt =
+    recent.length % 2 === 1 ? recent[mid] : (recent[mid - 1] + recent[mid]) / 2;
+  if (medianDt <= 0) return null;
+  return clamp(Math.round(1000 / medianDt), 1, state.targetFps);
+}
+
+function hex2(n) {
+  return (n & 0xff).toString(16).padStart(2, "0");
+}
+
+function teardownDecoder() {
+  if (wsState.decoder) {
+    try {
+      if (wsState.decoder.state !== "closed") wsState.decoder.close();
+    } catch {
+      // ignore
+    }
+    wsState.decoder = null;
+  }
+  wsState.configuredCodec = null;
+  wsState.awaitingKeyframe = true;
+}
+
+function drawVideoFrameToCanvas(videoFrame) {
+  const fw = videoFrame.displayWidth || videoFrame.codedWidth;
+  const fh = videoFrame.displayHeight || videoFrame.codedHeight;
+  if (fw <= 0 || fh <= 0) return;
+
+  const rot = (((state.display?.rotation || 0) % 360) + 360) % 360;
+  const chrome = state.activeDevice?.chrome;
+  const nativeLandscape =
+    chrome?.nativeWidth && chrome?.nativeHeight
+      ? chrome.nativeWidth > chrome.nativeHeight
+      : false;
+  const frameLandscape = fw > fh;
+  // CoreSimulator IOSurface streams in native physical orientation (portrait on iPhone/iPad);
+  // rotate on GPU canvas by `display.rotation` clockwise so landscape & upside-down fill upright!
+  const applyRot = frameLandscape === nativeLandscape ? rot : 0;
+  const swap = applyRot === 90 || applyRot === 270;
+  const cw = swap ? fh : fw;
+  const ch = swap ? fw : fh;
+
+  if (els.liveCanvas.width !== cw || els.liveCanvas.height !== ch) {
+    els.liveCanvas.width = cw;
+    els.liveCanvas.height = ch;
+  }
+
+  canvasCtx.save();
+  if (applyRot === 90) {
+    canvasCtx.translate(cw, 0);
+    canvasCtx.rotate(Math.PI / 2);
+  } else if (applyRot === 180) {
+    canvasCtx.translate(cw, ch);
+    canvasCtx.rotate(Math.PI);
+  } else if (applyRot === 270) {
+    canvasCtx.translate(0, ch);
+    canvasCtx.rotate(-Math.PI / 2);
+  }
+  canvasCtx.drawImage(videoFrame, 0, 0, fw, fh);
+  canvasCtx.restore();
+}
+
+function applyDisplayUpdate(nextDisplay) {
+  if (!nextDisplay) return;
+  const prevRot = (((state.display?.rotation || 0) % 360) + 360) % 360;
+  const nextRot = (((nextDisplay.rotation || 0) % 360) + 360) % 360;
+  state.display = nextDisplay;
+  wsState.lastRenderedMeta = "";
+  if (wsState.gotFirstFrame) {
+    updateStreamMetaLabel(wsState.isActiveMotion ? wsState.displayedFps : null);
+  }
+  fitViewport();
+  if (prevRot !== nextRot && wsState.socket && wsState.socket.readyState === WebSocket.OPEN) {
+    wsState.socket.send(JSON.stringify({ type: "keyframe" }));
+  }
+  if (state.inspectorOpen && prevRot !== nextRot) {
+    setTimeout(loadInspector, 280);
+  }
+}
+
+function createVideoDecoder() {
+  teardownDecoder();
+  wsState.decoder = new VideoDecoder({
+    output: (videoFrame) => {
+      try {
+        // Never waste GPU time drawing an already-obsolete frame if a newer frame is queued
+        if (wsState.decoder && wsState.decoder.decodeQueueSize > 0) {
+          return;
+        }
+        drawVideoFrameToCanvas(videoFrame);
+      } finally {
+        videoFrame.close();
+      }
+
+      const wasFirstFrame = !wsState.gotFirstFrame;
+      wsState.gotFirstFrame = true;
+      const now = performance.now();
+      const dt = wsState.lastFrameMs > 0 ? now - wsState.lastFrameMs : 0;
+      wsState.lastFrameMs = now;
+
+      if (wasFirstFrame) {
+        wsState.lastMetaUpdate = now;
+        updateStreamMetaLabel(null);
+      }
+
+      // Hysteresis: require sustained continuous motion (>= 10 consecutive frames over >= 260ms)
+      // so short micro-bursts like a blinking text cursor caret never flicker the badge to FPS.
+      if (dt >= 3 && dt <= 105) {
+        if (wsState.burstCount === 0) wsState.burstStartMs = now;
+        wsState.burstCount += 1;
+        wsState.motionDeltas.push({ t: now, dt });
+
+        const justActivated =
+          !wsState.isActiveMotion &&
+          wsState.burstCount >= 10 &&
+          now - wsState.burstStartMs >= 260;
+        if (justActivated) {
+          wsState.isActiveMotion = true;
+        }
+
+        if (wsState.isActiveMotion) {
+          if (wsState.idleMetaTimer) clearTimeout(wsState.idleMetaTimer);
+          wsState.idleMetaTimer = setTimeout(() => {
+            wsState.idleMetaTimer = null;
+            wsState.isActiveMotion = false;
+            wsState.burstCount = 0;
+            wsState.burstStartMs = 0;
+            wsState.motionDeltas = [];
+            wsState.displayedFps = null;
+            if (state.transportMode === "h264-ws" && wsState.gotFirstFrame) {
+              updateStreamMetaLabel(null);
+            }
+          }, 1000);
+
+          if (justActivated || now - wsState.lastMetaUpdate > 220) {
+            wsState.lastMetaUpdate = now;
+            const rawFps = computeActiveFps(now);
+            if (rawFps) {
+              wsState.displayedFps =
+                wsState.displayedFps == null
+                  ? rawFps
+                  : clamp(Math.round(rawFps * 0.65 + wsState.displayedFps * 0.35), 1, state.targetFps);
+              updateStreamMetaLabel(wsState.displayedFps);
+            }
+          }
+        }
+      } else if (dt > 105) {
+        wsState.burstCount = 0;
+        wsState.burstStartMs = 0;
+        if (!wsState.isActiveMotion) {
+          wsState.motionDeltas = [];
+        }
+      }
+    },
+    error: () => {
+      // Recover automatically on decoder hiccup
+      wsState.awaitingKeyframe = true;
+      if (wsState.socket && wsState.socket.readyState === WebSocket.OPEN) {
+        wsState.socket.send(JSON.stringify({ type: "keyframe" }));
+      }
+    },
+  });
+}
+
+function handleBinaryPacket(arrayBuf) {
+  if (arrayBuf.byteLength < 17) return;
+  const view = new DataView(arrayBuf);
+  const payloadLen = view.getUint32(0, false);
+  if (17 + payloadLen > arrayBuf.byteLength) return;
+  const flags = view.getUint8(4);
+  const encW = view.getUint16(5, false);
+  const encH = view.getUint16(7, false);
+  const tsUs = Number(view.getBigUint64(9, false));
+  const payload = new Uint8Array(arrayBuf, 17, payloadLen);
+
+  if (!wsState.decoder || wsState.decoder.state === "closed") {
+    createVideoDecoder();
+  }
+
+  if (flags & FLAG_CONFIG) {
+    if (payload.length < 4) return;
+    const codec = `avc1.${hex2(payload[1])}${hex2(payload[2])}${hex2(payload[3])}`;
+    const configKey = `${codec}:${encW}x${encH}:${payload.length}`;
+    if (wsState.configuredCodec !== configKey || wsState.decoder.state !== "configured") {
+      try {
+        wsState.decoder.configure({
+          codec,
+          codedWidth: encW,
+          codedHeight: encH,
+          description: payload,
+          hardwareAcceleration: "prefer-hardware",
+          optimizeForLatency: true,
+        });
+        wsState.configuredCodec = configKey;
+        wsState.awaitingKeyframe = true;
+      } catch {
+        // Retry with default software/auto hardware acceleration
+        try {
+          wsState.decoder.configure({
+            codec,
+            codedWidth: encW,
+            codedHeight: encH,
+            description: payload,
+            optimizeForLatency: true,
+          });
+          wsState.configuredCodec = configKey;
+          wsState.awaitingKeyframe = true;
+        } catch (err) {
+          console.error("[ios-sim] VideoDecoder configure failed:", err);
+          fallbackToJpeg("WebCodecs H.264 unavailable");
+        }
+      }
+    }
+    return;
+  }
+
+  if (wsState.decoder.state !== "configured") return;
+
+  const isKey = Boolean(flags & FLAG_KEYFRAME);
+  if (wsState.awaitingKeyframe && !isKey) return;
+
+  // Keep glass-to-glass latency locked under 1 frame if browser tab temporarily stalls
+  if (wsState.decoder.decodeQueueSize > 2 && !isKey) {
+    wsState.awaitingKeyframe = true;
+    if (wsState.socket && wsState.socket.readyState === WebSocket.OPEN) {
+      wsState.socket.send(JSON.stringify({ type: "keyframe" }));
+    }
+    return;
+  }
+
+  try {
+    wsState.awaitingKeyframe = false;
+    wsState.decoder.decode(
+      new EncodedVideoChunk({
+        type: isKey ? "key" : "delta",
+        timestamp: tsUs,
+        data: payload,
+      })
+    );
+  } catch {
+    wsState.awaitingKeyframe = true;
+    if (wsState.socket && wsState.socket.readyState === WebSocket.OPEN) {
+      wsState.socket.send(JSON.stringify({ type: "keyframe" }));
+    }
+  }
+}
+
+function stopNativeStream() {
+  releaseAllLiveKeys();
+  if (wsState.connectTimeout) {
+    clearTimeout(wsState.connectTimeout);
+    wsState.connectTimeout = null;
+  }
+  if (wsState.reconnectTimer) {
+    clearTimeout(wsState.reconnectTimer);
+    wsState.reconnectTimer = null;
+  }
+  if (wsState.idleMetaTimer) {
+    clearTimeout(wsState.idleMetaTimer);
+    wsState.idleMetaTimer = null;
+  }
+  for (const [, p] of wsState.pendingAcks) {
+    p.reject(new Error("WebSocket closed"));
+  }
+  wsState.pendingAcks.clear();
+
+  if (wsState.socket) {
+    try {
+      wsState.socket.onopen = null;
+      wsState.socket.onmessage = null;
+      wsState.socket.onerror = null;
+      wsState.socket.onclose = null;
+      wsState.socket.close();
+    } catch {
+      // ignore
+    }
+    wsState.socket = null;
+  }
+  wsState.udid = null;
+  resetMotionMetrics();
+  wsState.gotFirstFrame = false;
+  teardownDecoder();
+}
+
+function stopAllStreams() {
+  if (typeof endWheelTouch === "function") endWheelTouch();
+  if (typeof endTrackpadPinch === "function") endTrackpadPinch();
+  state.streamLoopId += 1;
+  stopNativeStream();
+  state.transportMode = "idle";
+  if (typeof renderTouchIndicators === "function") renderTouchIndicators();
+}
+
+function startActiveStream() {
+  if (!state.activeDevice || state.activeDevice.state !== "Booted" || !state.streaming) return;
+  const udid = state.activeDevice.udid;
+
+  // If already connected to same UDID over native WS, just ensure FPS is synced
+  if (
+    state.transportMode === "h264-ws" &&
+    wsState.socket &&
+    wsState.socket.readyState === WebSocket.OPEN &&
+    wsState.udid === udid
+  ) {
+    wsState.socket.send(JSON.stringify({ type: "setFps", fps: state.targetFps }));
+    return;
+  }
+
+  const canWebCodecs = typeof VideoDecoder !== "undefined" && typeof EncodedVideoChunk !== "undefined";
+  const canWs = Boolean(state.streamInfo?.wsUrl && state.streamInfo?.wsToken);
+
+  if (canWebCodecs && canWs) {
+    startNativeWsStream(udid);
+  } else {
+    fallbackToJpeg(!canWebCodecs ? "WebCodecs unavailable" : "Native stream unavailable");
+  }
+}
+
+function startNativeWsStream(udid) {
+  stopAllStreams();
+  state.transportMode = "h264-ws";
+  els.liveCanvas.classList.remove("hidden");
+  els.liveImg.classList.add("hidden");
+  els.streamMeta.textContent = `Connecting ${state.targetFps} FPS…`;
+
+  const { wsUrl, wsToken } = state.streamInfo;
+  const url = `${wsUrl}/?token=${encodeURIComponent(wsToken)}&udid=${encodeURIComponent(udid)}&fps=${state.targetFps}&scale=${state.streamScale}`;
+
+  let ws;
+  try {
+    ws = new WebSocket(url);
+  } catch (err) {
+    fallbackToJpeg(`WebSocket blocked (${err.message})`);
+    return;
+  }
+
+  ws.binaryType = "arraybuffer";
+  wsState.socket = ws;
+  wsState.udid = udid;
+  wsState.gotFirstFrame = false;
+  wsState.frameTimes = [];
+  createVideoDecoder();
+
+  // If WS is blocked by CSP or fails to deliver a frame within 2.8s, fall back seamlessly
+  wsState.connectTimeout = setTimeout(() => {
+    if (wsState.socket === ws && !wsState.gotFirstFrame) {
+      fallbackToJpeg("Switching to compatibility stream");
+    }
+  }, 2800);
+
+  ws.onopen = () => {
+    if (wsState.socket !== ws) return;
+    wsState.lastRenderedMeta = "";
+    updateStreamMetaLabel(null);
+  };
+
+  ws.onmessage = (evt) => {
+    if (wsState.socket !== ws) return;
+    if (evt.data instanceof ArrayBuffer) {
+      handleBinaryPacket(evt.data);
+      return;
+    }
+    if (typeof evt.data === "string") {
+      try {
+        const msg = JSON.parse(evt.data);
+        if (msg.type === "meta" && msg.display) {
+          applyDisplayUpdate(msg.display);
+        } else if (msg.type === "ack" && msg.reqId && wsState.pendingAcks.has(msg.reqId)) {
+          const pending = wsState.pendingAcks.get(msg.reqId);
+          wsState.pendingAcks.delete(msg.reqId);
+          if (msg.ok) pending.resolve({ ok: true, result: msg.result });
+          else pending.reject(new Error(msg.error || "Action failed"));
+        } else if (msg.type === "error") {
+          showToast(msg.message, 3000);
+        }
+      } catch {
+        // ignore
+      }
+    }
+  };
+
+  ws.onerror = () => {
+    if (wsState.socket !== ws) return;
+    if (!wsState.gotFirstFrame) {
+      fallbackToJpeg("Direct stream blocked — using fallback");
+    }
+  };
+
+  ws.onclose = () => {
+    if (wsState.socket !== ws) return;
+    const hadFrames = wsState.gotFirstFrame;
+    stopNativeStream();
+    if (!state.streaming || !state.activeDevice || state.activeDevice.state !== "Booted") return;
+    if (hadFrames) {
+      els.streamMeta.textContent = "Reconnecting…";
+      wsState.reconnectTimer = setTimeout(() => {
+        if (state.streaming && state.activeDevice?.state === "Booted") {
+          startNativeWsStream(state.activeDevice.udid);
+        }
+      }, 600);
+    } else {
+      fallbackToJpeg("Fallback JPEG stream");
+    }
+  };
+}
+
+function fallbackToJpeg(reason) {
+  stopNativeStream();
+  if (state.transportMode === "jpeg-fallback") return;
+  state.transportMode = "jpeg-fallback";
+  els.liveCanvas.classList.add("hidden");
+  els.liveImg.classList.remove("hidden");
+  if (reason) showToast(reason, 2200);
+  startFallbackJpegLoop();
+}
+
+async function startFallbackJpegLoop() {
+  if (!state.activeDevice || state.activeDevice.state !== "Booted" || !state.streaming) return;
+  const udid = state.activeDevice.udid;
+  const myLoopId = ++state.streamLoopId;
+  state.lastSeq = 0;
+
+  while (myLoopId === state.streamLoopId && state.streaming && state.activeDevice?.udid === udid) {
+    try {
+      const frame = await callServer("app_get_frame", {
+        udid,
+        sinceSeq: state.lastSeq,
+        fps: Math.min(24, state.targetFps),
+        quality: 74,
+        scale: 0.48,
+      });
+      if (myLoopId !== state.streamLoopId) break;
+      if (frame?.display) {
+        const changed =
+          frame.display.width !== state.display?.width ||
+          frame.display.height !== state.display?.height;
+        state.display = frame.display;
+        if (changed) fitViewport();
+      }
+      if (frame?.dataUrl) els.liveImg.src = frame.dataUrl;
+      if (frame?.seq) state.lastSeq = frame.seq;
+      if (state.display) {
+        const fpsLabel = frame?.fps ? `${frame.fps} FPS` : "LIVE";
+        els.streamMeta.textContent = `${fpsLabel} · JPEG · ${state.display.width}×${state.display.height}`;
+      }
+      await new Promise((r) => setTimeout(r, 8));
+    } catch {
+      if (myLoopId !== state.streamLoopId) break;
+      els.streamMeta.textContent = "Reconnecting…";
+      await new Promise((r) => setTimeout(r, 900));
+    }
+  }
+}
+
+// Fast WS input helper (sub-10ms touch/swipe/key) with seamless MCP fallback
+const WS_FAST_ACTIONS = new Set([
+  "tap",
+  "swipe",
+  "type",
+  "key",
+  "button",
+  "rotate",
+  "appearance",
+  "clipboard",
+]);
+
+function canLiveTouch() {
+  return Boolean(
+    state.activeDevice &&
+      state.activeDevice.state === "Booted" &&
+      wsState.socket &&
+      wsState.socket.readyState === WebSocket.OPEN &&
+      wsState.udid === state.activeDevice.udid
+  );
+}
+
+// Pre-allocated zero-GC binary buffers for sub-millisecond WebSocket touch & keyboard frames
+const t1Buf = new ArrayBuffer(12);
+const t1U8 = new Uint8Array(t1Buf);
+const t1View = new DataView(t1Buf);
+const t2Buf = new ArrayBuffer(20);
+const t2U8 = new Uint8Array(t2Buf);
+const t2View = new DataView(t2Buf);
+const kBuf = new ArrayBuffer(4);
+const kU8 = new Uint8Array(kBuf);
+
+// Physical Mac keyboard KeyboardEvent.code -> USB HID Page 0x07 usage code (matches Simulator.app)
+const DOM_CODE_TO_HID = {
+  KeyA: 4, KeyB: 5, KeyC: 6, KeyD: 7, KeyE: 8, KeyF: 9, KeyG: 10, KeyH: 11,
+  KeyI: 12, KeyJ: 13, KeyK: 14, KeyL: 15, KeyM: 16, KeyN: 17, KeyO: 18, KeyP: 19,
+  KeyQ: 20, KeyR: 21, KeyS: 22, KeyT: 23, KeyU: 24, KeyV: 25, KeyW: 26, KeyX: 27,
+  KeyY: 28, KeyZ: 29,
+  Digit1: 30, Digit2: 31, Digit3: 32, Digit4: 33, Digit5: 34,
+  Digit6: 35, Digit7: 36, Digit8: 37, Digit9: 38, Digit0: 39,
+  Enter: 40, Escape: 41, Backspace: 42, Tab: 43, Space: 44,
+  Minus: 45, Equal: 46, BracketLeft: 47, BracketRight: 48, Backslash: 49,
+  Semicolon: 51, Quote: 52, Backquote: 53, Comma: 54, Period: 55, Slash: 56,
+  CapsLock: 57,
+  Home: 74, PageUp: 75, Delete: 76, End: 77, PageDown: 78,
+  ArrowRight: 79, ArrowLeft: 80, ArrowDown: 81, ArrowUp: 82,
+  NumpadDivide: 84, NumpadMultiply: 85, NumpadSubtract: 86, NumpadAdd: 87, NumpadEnter: 88,
+  Numpad1: 89, Numpad2: 90, Numpad3: 91, Numpad4: 92, Numpad5: 93,
+  Numpad6: 94, Numpad7: 95, Numpad8: 96, Numpad9: 97, Numpad0: 98, NumpadDecimal: 99,
+  ControlLeft: 224, ShiftLeft: 225, AltLeft: 226,
+  ControlRight: 228, ShiftRight: 229, AltRight: 230,
+};
+
+const pressedHidKeys = new Set();
+
+function sendLiveKey(op, keycode) {
+  if (!canLiveTouch()) return false;
+  kU8[0] = 0x03;
+  kU8[1] = op & 0xff; // 1=down, 0=up, 2=tap
+  kU8[2] = keycode & 0xff;
+  kU8[3] = 0;
+  wsState.socket.send(kBuf);
+  return true;
+}
+
+function sendLiveKeyCombo(keycode, modifiers = []) {
+  if (!canLiveTouch()) return false;
+  for (const m of modifiers) sendLiveKey(1, m);
+  sendLiveKey(1, keycode);
+  sendLiveKey(0, keycode);
+  for (let i = modifiers.length - 1; i >= 0; i--) sendLiveKey(0, modifiers[i]);
+  return true;
+}
+
+function releaseAllLiveKeys() {
+  if (pressedHidKeys.size === 0) return;
+  for (const code of pressedHidKeys) {
+    sendLiveKey(0, code);
+  }
+  pressedHidKeys.clear();
+}
+
+function sendLiveTouch1(phase, rx, ry, edge = 0) {
+  if (!canLiveTouch()) return false;
+  t1U8[0] = 0x01;
+  t1U8[1] = phase === "d" ? 0 : phase === "u" ? 2 : 1;
+  t1U8[2] = edge & 0xff;
+  t1U8[3] = (Math.round((state.display?.rotation || 0) / 90) & 0x03);
+  t1View.setFloat32(4, rx, true);
+  t1View.setFloat32(8, ry, true);
+  wsState.socket.send(t1Buf);
+  return true;
+}
+
+function sendLiveTouch2(phase, rx1, ry1, rx2, ry2) {
+  if (!canLiveTouch()) return false;
+  t2U8[0] = 0x02;
+  t2U8[1] = phase === "d" ? 0 : phase === "u" ? 2 : 1;
+  t2U8[2] = 0;
+  t2U8[3] = (Math.round((state.display?.rotation || 0) / 90) & 0x03);
+  t2View.setFloat32(4, rx1, true);
+  t2View.setFloat32(8, ry1, true);
+  t2View.setFloat32(12, rx2, true);
+  t2View.setFloat32(16, ry2, true);
+  wsState.socket.send(t2Buf);
+  return true;
+}
+
+function sendInstantButton(button, holdMs) {
+  if (canLiveTouch()) {
+    const payload = { type: "hidButton", button };
+    if (holdMs) payload.holdMs = holdMs;
+    wsState.socket.send(JSON.stringify(payload));
+    return Promise.resolve();
+  }
+  return interact("button", { button, ...(holdMs ? { duration: holdMs / 1000 } : {}) });
+}
+
+function sendInstantButtonState(button, btnState) {
+  if (canLiveTouch()) {
+    wsState.socket.send(JSON.stringify({ type: "hidButton", button, state: btnState }));
+    return true;
+  }
+  if (btnState === "down" || btnState === "on" || btnState === "off") {
+    interact("button", { button, state: btnState }).catch(() => {});
+    return true;
+  }
+  return false;
+}
+
+function toggleRingerMute() {
+  if (!state.activeDevice || state.activeDevice.state !== "Booted") return;
+  const chrome = resolveDeviceChrome(state.activeDevice, state.display);
+  state.muted = !state.muted;
+  syncMuteButton();
+  if (chrome.hasRingerSwitch && !chrome.hasActionButton) {
+    sendInstantButtonState("mute", state.muted ? "on" : "off");
+  } else {
+    // Modern iPhone Action Button toggles Silent/Ring when held ~700ms
+    sendInstantButton("action", 700).catch((e) => showToast(e.message, 2500));
+  }
+  showToast(state.muted ? "Silent mode toggled" : "Ring mode toggled", 1400);
+}
+
+async function performRotate(direction = "left") {
+  if (state.rotating || !state.activeDevice || state.activeDevice.state !== "Booted") return;
+  state.rotating = true;
+  els.btnRotate.classList.add("active");
+  try {
+    const res = await interact("rotate", { direction });
+    const nextDisplay = res?.result?.display || res?.display;
+    if (nextDisplay) {
+      applyDisplayUpdate(nextDisplay);
+    }
+  } catch (e) {
+    showToast(e.message, 3200);
+  } finally {
+    state.rotating = false;
+    els.btnRotate.classList.remove("active");
+  }
+}
+
+async function interact(action, extra = {}) {
+  if (!state.activeDevice) throw new Error("No simulator selected");
+
+  if (
+    WS_FAST_ACTIONS.has(action) &&
+    wsState.socket &&
+    wsState.socket.readyState === WebSocket.OPEN &&
+    wsState.udid === state.activeDevice.udid
+  ) {
+    const reqId = wsState.nextReqId++;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        wsState.pendingAcks.delete(reqId);
+        reject(new Error("Input timed out"));
+      }, 10_000);
+      wsState.pendingAcks.set(reqId, {
+        resolve: (val) => {
+          clearTimeout(timer);
+          resolve(val);
+        },
+        reject: (err) => {
+          clearTimeout(timer);
+          reject(err);
+        },
+      });
+      wsState.socket.send(JSON.stringify({ type: "interact", reqId, action, ...extra }));
+    });
+  }
+
+  return callServer("app_interact", {
+    udid: state.activeDevice.udid,
+    action,
+    ...extra,
+  });
+}
+
+// =============================================================================
+// Simulator.app-Native Real-Time Mouse, Trackpad, Edge Swipe & Pinch Engine
+// =============================================================================
+function clamp(v, min, max) {
+  return v < min ? min : v > max ? max : v;
+}
+
+function toScreenPoint(clientX, clientY) {
+  const rect = els.screenFrame.getBoundingClientRect();
+  const w = Math.max(1, rect.width);
+  const h = Math.max(1, rect.height);
+  const rawRx = (clientX - rect.left) / w;
+  const rawRy = (clientY - rect.top) / h;
+  const rx = clamp(rawRx, 0, 1);
+  const ry = clamp(rawRy, 0, 1);
+  const x = Math.round(rx * (state.display?.width || 402));
+  const y = Math.round(ry * (state.display?.height || 874));
+  return { x, y, rx, ry, rawRx, rawRy, px: rx * w, py: ry * h, rect };
+}
+
+function detectEdge(rawRx, rawRy) {
+  // Bottom Home Indicator / App Switcher (generous hit zone + bezel grab)
+  if (rawRy >= 0.955) return 3;
+  // Top Control Center / Notification Center
+  if (rawRy <= 0.048) return 1;
+  // Left iOS Back Swipe
+  if (rawRx <= 0.036) return 2;
+  // Right Edge Swipe
+  if (rawRx >= 0.964) return 4;
+  return 0;
+}
+
+function showRipple(px, py) {
+  const dot = document.createElement("div");
+  dot.className = "touch-ripple";
+  dot.style.left = `${px}px`;
+  dot.style.top = `${py}px`;
+  els.fxLayer.appendChild(dot);
+  setTimeout(() => dot.remove(), 420);
+}
+
+function positionDot(el, px, py, pressed) {
+  el.style.transform = `translate3d(${px}px, ${py}px, 0)`;
+  el.classList.toggle("pressed", Boolean(pressed));
+  el.classList.remove("hidden");
+}
+
+// Two-finger Option pinch/zoom + Option+Shift pan state (matching Simulator.app)
+const pinchState = {
+  optionHeld: false,
+  shiftHeld: false,
+  pointerOver: false,
+  anchor: { rx: 0.5, ry: 0.5 },
+  lastPtr: { rx: 0.62, ry: 0.5 },
+};
+
+let pointerState = null;
+
+const trackpadPinch = {
+  active: false,
+  anchorRx: 0.5,
+  anchorRy: 0.5,
+  radius: 0.14,
+  endTimer: null,
+  lastSendMs: 0,
+  moveTimer: 0,
+};
+
+function getPinchFingers() {
+  const f1 = {
+    rx: clamp(pinchState.lastPtr.rx, 0.005, 0.995),
+    ry: clamp(pinchState.lastPtr.ry, 0.005, 0.995),
+  };
+  const f2 = {
+    rx: clamp(2 * pinchState.anchor.rx - f1.rx, 0.005, 0.995),
+    ry: clamp(2 * pinchState.anchor.ry - f1.ry, 0.005, 0.995),
+  };
+  return { f1, f2 };
+}
+
+function renderTouchIndicators() {
+  const rect = els.screenFrame.getBoundingClientRect();
+  const w = rect.width;
+  const h = rect.height;
+
+  if (state.inspectorOpen || w < 10 || h < 10) {
+    els.touchDot1.classList.add("hidden");
+    els.touchDot2.classList.add("hidden");
+    els.pinchCenter.classList.add("hidden");
+    els.deviceShell.classList.remove("pinch-mode");
+    return;
+  }
+
+  // Trackpad two-finger pinch visualization
+  if (trackpadPinch.active) {
+    const x1 = clamp(trackpadPinch.anchorRx - trackpadPinch.radius, 0.01, 0.99);
+    const x2 = clamp(trackpadPinch.anchorRx + trackpadPinch.radius, 0.01, 0.99);
+    const y = trackpadPinch.anchorRy;
+    positionDot(els.touchDot1, x1 * w, y * h, true);
+    positionDot(els.touchDot2, x2 * w, y * h, true);
+    els.pinchCenter.style.transform = `translate3d(${trackpadPinch.anchorRx * w}px, ${y * h}px, 0)`;
+    els.pinchCenter.classList.remove("hidden");
+    els.deviceShell.classList.remove("pinch-mode");
+    return;
+  }
+
+  // Option-key Simulator.app two-finger pinch/zoom visualization
+  const showOptionPinch =
+    (pointerState && pointerState.mode === "touch2") ||
+    (pinchState.optionHeld && pinchState.pointerOver && (!pointerState || pointerState.mode === "touch2"));
+
+  if (showOptionPinch) {
+    const { f1, f2 } = getPinchFingers();
+    const pressed = Boolean(pointerState && pointerState.mode === "touch2");
+    positionDot(els.touchDot1, f1.rx * w, f1.ry * h, pressed);
+    positionDot(els.touchDot2, f2.rx * w, f2.ry * h, pressed);
+    els.pinchCenter.style.transform = `translate3d(${pinchState.anchor.rx * w}px, ${pinchState.anchor.ry * h}px, 0)`;
+    els.pinchCenter.classList.remove("hidden");
+    els.deviceShell.classList.add("pinch-mode");
+    return;
+  }
+
+  els.deviceShell.classList.remove("pinch-mode");
+  els.touchDot2.classList.add("hidden");
+  els.pinchCenter.classList.add("hidden");
+
+  // Active single-finger live touch ring (subtle tactile feedback while pressed)
+  if (pointerState && pointerState.mode === "touch1") {
+    positionDot(els.touchDot1, pointerState.curPx, pointerState.curPy, true);
+  } else {
+    els.touchDot1.classList.add("hidden");
+  }
+}
+
+function flushPointerMove() {
+  if (!pointerState) return;
+  if (pointerState.moveTimer) {
+    clearTimeout(pointerState.moveTimer);
+    pointerState.moveTimer = 0;
+  }
+  pointerState.lastSendMs = performance.now();
+  if (pointerState.mode === "touch1") {
+    if (
+      Math.abs(pointerState.lastRx - pointerState.sentRx) > 0.0002 ||
+      Math.abs(pointerState.lastRy - pointerState.sentRy) > 0.0002
+    ) {
+      sendLiveTouch1("m", pointerState.lastRx, pointerState.lastRy, pointerState.edge);
+      pointerState.sentRx = pointerState.lastRx;
+      pointerState.sentRy = pointerState.lastRy;
+    }
+  } else if (pointerState.mode === "touch2") {
+    const { f1, f2 } = getPinchFingers();
+    sendLiveTouch2("m", f1.rx, f1.ry, f2.rx, f2.ry);
+    pointerState.sentF1 = f1;
+    pointerState.sentF2 = f2;
+  }
+}
+
+function scheduleImmediatePointerMove() {
+  if (!pointerState) return;
+  // Send immediately with 0ms delay (capped at 250Hz / 4ms) instead of waiting for next rAF!
+  const elapsed = performance.now() - (pointerState.lastSendMs || 0);
+  if (elapsed >= 4) {
+    flushPointerMove();
+  } else if (!pointerState.moveTimer) {
+    pointerState.moveTimer = setTimeout(flushPointerMove, Math.max(1, Math.ceil(4 - elapsed)));
+  }
+}
+
+function endPointerTouch(clientX, clientY) {
+  if (!pointerState) return;
+  const ps = pointerState;
+  pointerState = null;
+
+  if (ps.moveTimer) {
+    clearTimeout(ps.moveTimer);
+    ps.moveTimer = 0;
+  }
+
+  try {
+    els.deviceShell.releasePointerCapture(ps.pointerId);
+  } catch {
+    // ignore
+  }
+
+  const end =
+    typeof clientX === "number" && typeof clientY === "number"
+      ? toScreenPoint(clientX, clientY)
+      : {
+          rx: ps.lastRx,
+          ry: ps.lastRy,
+          px: ps.curPx,
+          py: ps.curPy,
+          x: Math.round(ps.lastRx * (state.display?.width || 402)),
+          y: Math.round(ps.lastRy * (state.display?.height || 874)),
+        };
+
+  if (ps.mode === "touch1") {
+    if (
+      Math.abs(end.rx - ps.sentRx) > 0.0005 ||
+      Math.abs(end.ry - ps.sentRy) > 0.0005
+    ) {
+      sendLiveTouch1("m", end.rx, end.ry, ps.edge);
+    }
+    sendLiveTouch1("u", end.rx, end.ry, ps.edge);
+  } else if (ps.mode === "touch2") {
+    pinchState.lastPtr = { rx: end.rx, ry: end.ry };
+    const { f1, f2 } = getPinchFingers();
+    sendLiveTouch2("u", f1.rx, f1.ry, f2.rx, f2.ry);
+  } else if (ps.mode === "fallback") {
+    const elapsed = (Date.now() - ps.startTime) / 1000;
+    (async () => {
+      try {
+        if (ps.moved) {
+          const duration = clamp(elapsed, 0.12, 1.2);
+          await interact("swipe", {
+            startX: ps.startX,
+            startY: ps.startY,
+            endX: end.x,
+            endY: end.y,
+            duration,
+          });
+        } else if (elapsed >= 0.55) {
+          showRipple(end.px, end.py);
+          await interact("tap", { x: end.x, y: end.y, hold: Math.min(2.5, elapsed) });
+        } else {
+          showRipple(end.px, end.py);
+          await interact("tap", { x: end.x, y: end.y });
+        }
+      } catch (err) {
+        showToast(err.message, 2800);
+      }
+    })();
+  }
+
+  renderTouchIndicators();
+}
+
+// Live continuous trackpad / mouse-wheel touch state
+const wheelTouch = {
+  active: false,
+  anchorX: 0.5,
+  anchorY: 0.5,
+  curX: 0.5,
+  curY: 0.5,
+  lastSendMs: 0,
+  moveTimer: 0,
+  endTimer: null,
+};
+
+function flushWheelMove() {
+  if (wheelTouch.moveTimer) {
+    clearTimeout(wheelTouch.moveTimer);
+    wheelTouch.moveTimer = 0;
+  }
+  if (wheelTouch.active) {
+    wheelTouch.lastSendMs = performance.now();
+    sendLiveTouch1("m", wheelTouch.curX, wheelTouch.curY, 0);
+  }
+}
+
+function endWheelTouch() {
+  if (wheelTouch.endTimer) {
+    clearTimeout(wheelTouch.endTimer);
+    wheelTouch.endTimer = null;
+  }
+  if (wheelTouch.moveTimer) {
+    clearTimeout(wheelTouch.moveTimer);
+    wheelTouch.moveTimer = 0;
+  }
+  if (wheelTouch.active) {
+    wheelTouch.active = false;
+    sendLiveTouch1("u", wheelTouch.curX, wheelTouch.curY, 0);
+  }
+}
+
+function flushTrackpadPinchMove() {
+  if (trackpadPinch.moveTimer) {
+    clearTimeout(trackpadPinch.moveTimer);
+    trackpadPinch.moveTimer = 0;
+  }
+  if (trackpadPinch.active) {
+    trackpadPinch.lastSendMs = performance.now();
+    const x1 = clamp(trackpadPinch.anchorRx - trackpadPinch.radius, 0.01, 0.99);
+    const x2 = clamp(trackpadPinch.anchorRx + trackpadPinch.radius, 0.01, 0.99);
+    sendLiveTouch2("m", x1, trackpadPinch.anchorRy, x2, trackpadPinch.anchorRy);
+  }
+}
+
+function endTrackpadPinch() {
+  if (trackpadPinch.endTimer) {
+    clearTimeout(trackpadPinch.endTimer);
+    trackpadPinch.endTimer = null;
+  }
+  if (trackpadPinch.moveTimer) {
+    clearTimeout(trackpadPinch.moveTimer);
+    trackpadPinch.moveTimer = 0;
+  }
+  if (trackpadPinch.active) {
+    const x1 = clamp(trackpadPinch.anchorRx - trackpadPinch.radius, 0.01, 0.99);
+    const x2 = clamp(trackpadPinch.anchorRx + trackpadPinch.radius, 0.01, 0.99);
+    const y = trackpadPinch.anchorRy;
+    trackpadPinch.active = false;
+    sendLiveTouch2("u", x1, y, x2, y);
+    renderTouchIndicators();
+  }
+}
+
+els.deviceShell.addEventListener("contextmenu", (e) => {
+  e.preventDefault();
+});
+
+els.deviceShell.addEventListener("pointerenter", (e) => {
+  pinchState.pointerOver = true;
+  pinchState.optionHeld = e.altKey;
+  pinchState.shiftHeld = e.shiftKey;
+  const pt = toScreenPoint(e.clientX, e.clientY);
+  pinchState.lastPtr = { rx: pt.rx, ry: pt.ry };
+  renderTouchIndicators();
+});
+
+els.deviceShell.addEventListener("pointerleave", () => {
+  pinchState.pointerOver = false;
+  els.coordBadge.classList.add("hidden");
+  if (state.hoveredElement) {
+    inspectorHit.hits = [];
+    inspectorHit.stackIdx = 0;
+    inspectorHit.hitsSig = "";
+    setHoveredElement(null);
+  }
+  if (!pointerState) {
+    renderTouchIndicators();
+  }
+});
+
+els.deviceShell.addEventListener("pointerdown", (e) => {
+  if (e.target.closest?.(".hw-btn")) return;
+  if (state.inspectorOpen || e.button !== 0) return;
+  if (!state.activeDevice || state.activeDevice.state !== "Booted") return;
+
+  endWheelTouch();
+  endTrackpadPinch();
+
+  els.deviceShell.focus({ preventScroll: true });
+  try {
+    els.deviceShell.setPointerCapture(e.pointerId);
+  } catch {
+    // ignore
+  }
+
+  const pt = toScreenPoint(e.clientX, e.clientY);
+  pinchState.pointerOver = true;
+  pinchState.optionHeld = e.altKey;
+  pinchState.shiftHeld = e.shiftKey;
+  pinchState.lastPtr = { rx: pt.rx, ry: pt.ry };
+
+  if (canLiveTouch()) {
+    if (e.altKey) {
+      const { f1, f2 } = getPinchFingers();
+      sendLiveTouch2("d", f1.rx, f1.ry, f2.rx, f2.ry);
+      pointerState = {
+        mode: "touch2",
+        pointerId: e.pointerId,
+        curPx: pt.px,
+        curPy: pt.py,
+        lastRx: pt.rx,
+        lastRy: pt.ry,
+        sentF1: f1,
+        sentF2: f2,
+        lastSendMs: 0,
+        moveTimer: 0,
+      };
+    } else {
+      const edge = detectEdge(pt.rawRx, pt.rawRy);
+      sendLiveTouch1("d", pt.rx, pt.ry, edge);
+      pointerState = {
+        mode: "touch1",
+        pointerId: e.pointerId,
+        edge,
+        curPx: pt.px,
+        curPy: pt.py,
+        lastRx: pt.rx,
+        lastRy: pt.ry,
+        sentRx: pt.rx,
+        sentRy: pt.ry,
+        lastSendMs: 0,
+        moveTimer: 0,
+      };
+    }
+    renderTouchIndicators();
+  } else {
+    pointerState = {
+      mode: "fallback",
+      pointerId: e.pointerId,
+      startX: pt.x,
+      startY: pt.y,
+      startPx: pt.px,
+      startPy: pt.py,
+      curPx: pt.px,
+      curPy: pt.py,
+      lastRx: pt.rx,
+      lastRy: pt.ry,
+      startTime: Date.now(),
+      moved: false,
+      lastSendMs: 0,
+      moveTimer: 0,
+    };
+  }
+});
+
+els.deviceShell.addEventListener("pointermove", (e) => {
+  const pt = toScreenPoint(e.clientX, e.clientY);
+
+  if (state.inspectorOpen) {
+    els.coordBadge.textContent = `${pt.x}, ${pt.y}`;
+    els.coordBadge.classList.remove("hidden");
+    return;
+  }
+  els.coordBadge.classList.add("hidden");
+
+  // Option+Shift shifts the two-finger pinch center together with the cursor (just like Simulator.app)
+  const shiftingPinch =
+    (e.shiftKey || pinchState.shiftHeld) &&
+    (pinchState.optionHeld || pointerState?.mode === "touch2");
+  if (shiftingPinch) {
+    const drx = pt.rx - pinchState.lastPtr.rx;
+    const dry = pt.ry - pinchState.lastPtr.ry;
+    pinchState.anchor.rx = clamp(pinchState.anchor.rx + drx, 0.06, 0.94);
+    pinchState.anchor.ry = clamp(pinchState.anchor.ry + dry, 0.06, 0.94);
+  }
+  pinchState.lastPtr = { rx: pt.rx, ry: pt.ry };
+
+  if (pointerState && pointerState.pointerId === e.pointerId) {
+    pointerState.curPx = pt.px;
+    pointerState.curPy = pt.py;
+    pointerState.lastRx = pt.rx;
+    pointerState.lastRy = pt.ry;
+
+    if (pointerState.mode === "touch1" || pointerState.mode === "touch2") {
+      scheduleImmediatePointerMove();
+      renderTouchIndicators();
+    } else if (pointerState.mode === "fallback") {
+      const dist = Math.hypot(pt.px - pointerState.startPx, pt.py - pointerState.startPy);
+      if (dist > 10) pointerState.moved = true;
+    }
+  } else if (pinchState.optionHeld && pinchState.pointerOver) {
+    renderTouchIndicators();
+  }
+});
+
+els.deviceShell.addEventListener("pointerup", (e) => {
+  if (!pointerState || pointerState.pointerId !== e.pointerId) return;
+  endPointerTouch(e.clientX, e.clientY);
+});
+
+els.deviceShell.addEventListener("pointercancel", (e) => {
+  if (!pointerState || pointerState.pointerId !== e.pointerId) return;
+  endPointerTouch(e.clientX, e.clientY);
+});
+
+// Fallback wheel accumulator (only used when WS live touch is unavailable)
+let wheelAccumY = 0;
+let wheelAccumX = 0;
+let wheelPoint = null;
+let wheelTimer = null;
+
+els.deviceShell.addEventListener(
+  "wheel",
+  (e) => {
+    if (!state.activeDevice || state.activeDevice.state !== "Booted" || state.inspectorOpen) return;
+    e.preventDefault();
+
+    const pt = toScreenPoint(e.clientX, e.clientY);
+
+    // 1) Native MacBook trackpad pinch-to-zoom (ctrlKey + wheel) -> live two-finger touch2!
+    if (e.ctrlKey && canLiveTouch()) {
+      endWheelTouch();
+      if (!trackpadPinch.active) {
+        trackpadPinch.active = true;
+        trackpadPinch.anchorRx = clamp(pt.rx, 0.18, 0.82);
+        trackpadPinch.anchorRy = clamp(pt.ry, 0.18, 0.82);
+        trackpadPinch.radius = 0.14;
+        const x1 = clamp(trackpadPinch.anchorRx - trackpadPinch.radius, 0.01, 0.99);
+        const x2 = clamp(trackpadPinch.anchorRx + trackpadPinch.radius, 0.01, 0.99);
+        sendLiveTouch2("d", x1, trackpadPinch.anchorRy, x2, trackpadPinch.anchorRy);
+      }
+      const zoomFactor = Math.exp(-clamp(e.deltaY, -40, 40) * 0.012);
+      trackpadPinch.radius = clamp(trackpadPinch.radius * zoomFactor, 0.035, 0.45);
+
+      const elapsed = performance.now() - (trackpadPinch.lastSendMs || 0);
+      if (elapsed >= 4) {
+        flushTrackpadPinchMove();
+      } else if (!trackpadPinch.moveTimer) {
+        trackpadPinch.moveTimer = setTimeout(flushTrackpadPinchMove, Math.max(1, Math.ceil(4 - elapsed)));
+      }
+      renderTouchIndicators();
+
+      if (trackpadPinch.endTimer) clearTimeout(trackpadPinch.endTimer);
+      trackpadPinch.endTimer = setTimeout(endTrackpadPinch, 130);
+      return;
+    }
+
+    // 2) Native live continuous trackpad & mouse-wheel scrolling via IndigoHID touch stream
+    if (canLiveTouch()) {
+      endTrackpadPinch();
+      if (pointerState) return; // Don't interfere with active click-drag
+
+      let rawDx = e.deltaX;
+      let rawDy = e.deltaY;
+      if (e.deltaMode === 1) {
+        rawDx *= 28;
+        rawDy *= 28;
+      } else if (e.deltaMode === 2) {
+        rawDx *= pt.rect.width * 0.8;
+        rawDy *= pt.rect.height * 0.8;
+      }
+      if (Math.abs(rawDx) < 0.2 && Math.abs(rawDy) < 0.2) return;
+
+      if (!wheelTouch.active) {
+        wheelTouch.anchorX = clamp(pt.rx, 0.18, 0.82);
+        wheelTouch.anchorY = clamp(pt.ry, 0.2, 0.8);
+        wheelTouch.curX = wheelTouch.anchorX;
+        wheelTouch.curY = wheelTouch.anchorY;
+        wheelTouch.lastSendMs = 0;
+        wheelTouch.active = true;
+        sendLiveTouch1("d", wheelTouch.curX, wheelTouch.curY, 0);
+      }
+
+      const gain = 1.15;
+      const dx = clamp((-rawDx / Math.max(120, pt.rect.width)) * gain, -0.15, 0.15);
+      const dy = clamp((-rawDy / Math.max(200, pt.rect.height)) * gain, -0.15, 0.15);
+
+      let nextX = wheelTouch.curX + dx;
+      let nextY = wheelTouch.curY + dy;
+
+      // Seamlessly lift & re-anchor when approaching screen edges for endless scrolling
+      if (nextY < 0.1 || nextY > 0.9 || nextX < 0.08 || nextX > 0.92) {
+        sendLiveTouch1("u", wheelTouch.curX, wheelTouch.curY, 0);
+        wheelTouch.curX = wheelTouch.anchorX;
+        wheelTouch.curY = wheelTouch.anchorY;
+        sendLiveTouch1("d", wheelTouch.curX, wheelTouch.curY, 0);
+        nextX = clamp(wheelTouch.curX + dx, 0.1, 0.9);
+        nextY = clamp(wheelTouch.curY + dy, 0.1, 0.9);
+      }
+
+      wheelTouch.curX = nextX;
+      wheelTouch.curY = nextY;
+
+      const elapsed = performance.now() - (wheelTouch.lastSendMs || 0);
+      if (elapsed >= 4) {
+        flushWheelMove();
+      } else if (!wheelTouch.moveTimer) {
+        wheelTouch.moveTimer = setTimeout(flushWheelMove, Math.max(1, Math.ceil(4 - elapsed)));
+      }
+
+      if (wheelTouch.endTimer) clearTimeout(wheelTouch.endTimer);
+      wheelTouch.endTimer = setTimeout(endWheelTouch, 115);
+      return;
+    }
+
+    // 3) Fallback JPEG mode scroll
+    wheelAccumY += e.deltaY;
+    wheelAccumX += e.deltaX;
+    wheelPoint = pt;
+
+    if (!wheelTimer) {
+      wheelTimer = setTimeout(async () => {
+        const dy = wheelAccumY;
+        const dx = wheelAccumX;
+        const p = wheelPoint;
+        wheelAccumY = 0;
+        wheelAccumX = 0;
+        wheelTimer = null;
+        if (!p || (Math.abs(dy) < 6 && Math.abs(dx) < 6)) return;
+
+        const w = state.display?.width || 402;
+        const h = state.display?.height || 874;
+        const clampedDy = clamp(dy * 1.4, -280, 280);
+        const clampedDx = clamp(dx * 1.4, -200, 200);
+        const endX = clamp(Math.round(p.x - clampedDx), 12, w - 12);
+        const endY = clamp(Math.round(p.y - clampedDy), 40, h - 40);
+        try {
+          await interact("swipe", {
+            startX: p.x,
+            startY: p.y,
+            endX,
+            endY,
+            duration: 0.2,
+          });
+        } catch {
+          // ignore rapid wheel overlaps
+        }
+      }, 90);
+    }
+  },
+  { passive: false }
+);
+
+// Track Option & Shift keys globally for Simulator.app pinch-zoom & pan indicators
+window.addEventListener("keydown", (e) => {
+  if (e.key === "Alt") {
+    pinchState.optionHeld = true;
+    // Reset pinch center to screen middle on fresh Option press (matches Simulator.app)
+    if (!pointerState) {
+      pinchState.anchor = { rx: 0.5, ry: 0.5 };
+    }
+    renderTouchIndicators();
+  } else if (e.key === "Shift") {
+    pinchState.shiftHeld = true;
+  }
+
+  // Native Simulator.app shortcuts (active unless typing inside an <input> / <select>)
+  const tag = (document.activeElement?.tagName || "").toUpperCase();
+  const inTextField = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+  if (!inTextField && state.inspectorOpen) {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      els.btnInspector.click();
+      return;
+    }
+    if (!e.metaKey && !e.ctrlKey && !e.altKey) {
+      if (e.key === "ArrowUp" && state.selectedElement?.parentIndex != null) {
+        e.preventDefault();
+        els.inspParentBtn.click();
+        return;
+      }
+      if (e.key === "ArrowDown" && state.selectedElement && getDirectChildren(state.selectedElement).length > 0) {
+        e.preventDefault();
+        els.inspChildBtn.click();
+        return;
+      }
+      if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && state.selectedElement) {
+        const siblings = state.inspectorElements.filter(
+          (cand) => cand.parentIndex === state.selectedElement.parentIndex
+        );
+        if (siblings.length > 1) {
+          e.preventDefault();
+          const curIdx = siblings.indexOf(state.selectedElement);
+          const nextIdx =
+            e.key === "ArrowRight"
+              ? (curIdx + 1) % siblings.length
+              : (curIdx - 1 + siblings.length) % siblings.length;
+          selectInspectorElement(siblings[nextIdx]);
+          return;
+        }
+      }
+    }
+  }
+  if (!inTextField && state.activeDevice?.state === "Booted" && e.metaKey && !e.ctrlKey && !e.altKey) {
+    const k = e.key.toLowerCase();
+    if (e.shiftKey && k === "c") {
+      e.preventDefault();
+      els.btnInspector.click();
+      return;
+    }
+    if (e.shiftKey && k === "h") {
+      e.preventDefault();
+      sendInstantButton("home").catch((err) => showToast(err.message));
+      return;
+    }
+    if (!e.shiftKey && k === "l") {
+      e.preventDefault();
+      sendInstantButton("lock").catch((err) => showToast(err.message));
+      return;
+    }
+    if (!e.shiftKey && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+      e.preventDefault();
+      performRotate(e.key === "ArrowLeft" ? "left" : "right");
+      return;
+    }
+    if (e.shiftKey && k === "a") {
+      e.preventDefault();
+      els.btnTheme.click();
+      return;
+    }
+    if (!e.shiftKey && k === "s") {
+      e.preventDefault();
+      els.btnShot.click();
+      return;
+    }
+  }
+});
+
+window.addEventListener("keyup", (e) => {
+  const hidCode = DOM_CODE_TO_HID[e.code];
+  if (hidCode !== undefined && pressedHidKeys.has(hidCode)) {
+    pressedHidKeys.delete(hidCode);
+    sendLiveKey(0, hidCode);
+  }
+  if (e.key === "Alt") {
+    pinchState.optionHeld = false;
+    if (pointerState?.mode === "touch2") {
+      endPointerTouch();
+    } else {
+      renderTouchIndicators();
+    }
+  } else if (e.key === "Shift") {
+    pinchState.shiftHeld = false;
+  }
+});
+
+window.addEventListener("blur", () => {
+  pinchState.optionHeld = false;
+  pinchState.shiftHeld = false;
+  pinchState.pointerOver = false;
+  releaseAllLiveKeys();
+  if (pointerState) endPointerTouch();
+  endWheelTouch();
+  endTrackpadPinch();
+  renderTouchIndicators();
+});
+
+els.deviceShell.addEventListener("focus", () => els.deviceShell.classList.add("kbd-active"));
+els.deviceShell.addEventListener("blur", () => {
+  els.deviceShell.classList.remove("kbd-active");
+  releaseAllLiveKeys();
+});
+
+// Direct Cmd+V paste onto simulator screen (great for URLs & Vietnamese Unicode text!)
+els.deviceShell.addEventListener("paste", async (e) => {
+  if (!state.activeDevice || state.activeDevice.state !== "Booted") return;
+  const text = e.clipboardData?.getData("text/plain");
+  if (!text) return;
+  e.preventDefault();
+  try {
+    await interact("clipboard", { text });
+    if (!sendLiveKeyCombo(25, [227])) {
+      await interact("key", { keycode: 25, modifiers: [227] });
+    }
+    showToast("Pasted into simulator", 1500);
+  } catch (err) {
+    showToast(err.message, 2600);
+  }
+});
+
+els.deviceShell.addEventListener("keydown", (e) => {
+  if (!state.activeDevice || state.activeDevice.state !== "Booted" || state.inspectorOpen) return;
+  if (e.isComposing || e.key === "Process" || e.key === "Dead") return;
+
+  // Native iOS text-editing shortcuts on focused simulator screen (⌘A / ⌘C / ⌘X / ⌘Z)
+  if (e.metaKey && !e.ctrlKey && !e.altKey) {
+    const k = e.key.toLowerCase();
+    const cmdCodes = { a: 4, c: 6, x: 27, z: 29 };
+    if (cmdCodes[k] !== undefined) {
+      e.preventDefault();
+      const mods = e.shiftKey ? [227, 225] : [227];
+      if (!sendLiveKeyCombo(cmdCodes[k], mods)) {
+        interact("key", { keycode: cmdCodes[k], modifiers: mods }).catch((err) => showToast(err.message));
+      }
+    }
+    return;
+  }
+
+  // Non-ASCII Unicode characters (e.g. Vietnamese IME like EVKey/OpenKey) -> clipboard paste
+  if (e.key.length === 1 && /[^\x00-\x7f]/.test(e.key) && !e.ctrlKey && !e.altKey) {
+    e.preventDefault();
+    interact("type", { text: e.key }).catch((err) => showToast(err.message));
+    return;
+  }
+
+  // Zero-latency Simulator.app-native raw USB HID keyDown/keyUp over 4-byte binary WS frame
+  const hidCode = DOM_CODE_TO_HID[e.code];
+  if (hidCode !== undefined && canLiveTouch()) {
+    e.preventDefault();
+    const isModifier = hidCode >= 224 && hidCode <= 231;
+
+    // Keep iOS Shift state aligned even if Shift was pressed before focusing the simulator screen
+    if (!isModifier) {
+      const shiftDown = pressedHidKeys.has(225) || pressedHidKeys.has(229);
+      if (e.shiftKey && !shiftDown) {
+        pressedHidKeys.add(225);
+        sendLiveKey(1, 225);
+      } else if (!e.shiftKey && shiftDown) {
+        if (pressedHidKeys.delete(225)) sendLiveKey(0, 225);
+        if (pressedHidKeys.delete(229)) sendLiveKey(0, 229);
+      }
+    }
+
+    // Deduplicate OS repeat (matches Apple SimKeyStateTracking): iOS repeats held keys natively with zero queue buildup!
+    if (e.repeat && pressedHidKeys.has(hidCode)) {
+      return;
+    }
+
+    if (!pressedHidKeys.has(hidCode)) {
+      pressedHidKeys.add(hidCode);
+      sendLiveKey(1, hidCode);
+    }
+    return;
+  }
+
+  // Fallback path when native WS stream is unavailable (JPEG mode)
+  const specialMap = {
+    Enter: "return",
+    Backspace: "backspace",
+    Delete: "forwarddelete",
+    Escape: "escape",
+    Tab: "tab",
+    ArrowUp: "up",
+    ArrowDown: "down",
+    ArrowLeft: "left",
+    ArrowRight: "right",
+  };
+
+  if (specialMap[e.key]) {
+    e.preventDefault();
+    interact("key", { key: specialMap[e.key] }).catch((err) => showToast(err.message));
+    return;
+  }
+
+  if (e.key.length === 1 && !e.ctrlKey && !e.altKey) {
+    e.preventDefault();
+    interact("type", { text: e.key }).catch((err) => showToast(err.message));
+  }
+});
+
+// =============================================================================
+// Accessibility UI Inspector & 1-Click Attach-to-Chat
+// =============================================================================
+function shortRole(role) {
+  return String(role || "Element").replace(/^AX/, "");
+}
+
+function truncateText(str, max = 34) {
+  const clean = String(str || "").replace(/\s+/g, " ").trim();
+  return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean;
+}
+
+function elementDisplayName(el) {
+  if (!el) return "Element";
+  if (el.label) return truncateText(el.label, 42);
+  if (el.id) return `#${truncateText(el.id, 38)}`;
+  if (el.value) return truncateText(el.value, 42);
+  if (Array.isArray(el.childTexts) && el.childTexts.length > 0) {
+    return truncateText(el.childTexts.slice(0, 2).join(" · "), 42);
+  }
+  return el.roleDescription || shortRole(el.role);
+}
+
+function elementKey(el) {
+  if (!el || !el.frame) return "";
+  return `${el.role || ""}|${el.id || ""}|${el.label || ""}|${el.value || ""}|${el.frame.x},${el.frame.y},${el.frame.width},${el.frame.height}`;
+}
+
+function findAttachedIndex(el) {
+  const key = elementKey(el);
+  if (!key) return -1;
+  return state.attachedElements.findIndex((item) => item.key === key);
+}
+
+function captureComponentCrop(el) {
+  if (!el?.frame) return null;
+  const w = state.display?.width || 402;
+  const h = state.display?.height || 874;
+  let srcEl = null;
+  let srcW = 0;
+  let srcH = 0;
+
+  if (state.transportMode === "h264-ws" && els.liveCanvas.width > 0 && els.liveCanvas.height > 0) {
+    srcEl = els.liveCanvas;
+    srcW = els.liveCanvas.width;
+    srcH = els.liveCanvas.height;
+  } else if (!els.liveImg.classList.contains("hidden") && els.liveImg.naturalWidth > 0) {
+    srcEl = els.liveImg;
+    srcW = els.liveImg.naturalWidth;
+    srcH = els.liveImg.naturalHeight;
+  }
+  if (!srcEl || !srcW || !srcH) return null;
+
+  const padPt = 10;
+  const x0 = clamp(el.frame.x - padPt, 0, w);
+  const y0 = clamp(el.frame.y - padPt, 0, h);
+  const x1 = clamp(el.frame.x + el.frame.width + padPt, 0, w);
+  const y1 = clamp(el.frame.y + el.frame.height + padPt, 0, h);
+  const cwPt = Math.max(4, x1 - x0);
+  const chPt = Math.max(4, y1 - y0);
+
+  const sx = Math.floor((x0 / w) * srcW);
+  const sy = Math.floor((y0 / h) * srcH);
+  const sw = Math.max(2, Math.min(srcW - sx, Math.ceil((cwPt / w) * srcW)));
+  const sh = Math.max(2, Math.min(srcH - sy, Math.ceil((chPt / h) * srcH)));
+
+  const maxDim = 640;
+  const scale = Math.min(1, maxDim / Math.max(sw, sh));
+  const outW = Math.max(2, Math.round(sw * scale));
+  const outH = Math.max(2, Math.round(sh * scale));
+
+  try {
+    const c = document.createElement("canvas");
+    c.width = outW;
+    c.height = outH;
+    const ctx = c.getContext("2d");
+    ctx.drawImage(srcEl, sx, sy, sw, sh, 0, 0, outW, outH);
+    const dataUrl = c.toDataURL("image/png");
+    return {
+      dataUrl,
+      base64: dataUrl.replace(/^data:image\/png;base64,/, ""),
+      width: outW,
+      height: outH,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function buildComponentMarkdown(item, ordinal) {
+  const el = item.el;
+  const dev = state.activeDevice;
+  const lines = [`### Attached iOS UI Component (#${ordinal})`];
+  if (dev) {
+    lines.push(
+      `- **Device**: ${dev.name} (${dev.runtime}, UDID: \`${dev.udid}\`, screen ${state.display?.width}×${state.display?.height}pt)`
+    );
+  }
+  const appBits = [item.appName, item.screenTitle].filter(Boolean);
+  if (appBits.length > 0) {
+    lines.push(`- **App / Screen**: ${appBits.join(" · ")}`);
+  }
+  const roleParts = [`\`${el.role || "Element"}\``];
+  if (el.subrole) roleParts.push(`subrole: \`${el.subrole}\``);
+  if (el.roleDescription) roleParts.push(`"${el.roleDescription}"`);
+  lines.push(`- **Element**: ${roleParts.join(" · ")}`);
+  if (el.label) lines.push(`- **Label**: \`${el.label}\``);
+  if (el.id) lines.push(`- **Accessibility ID**: \`${el.id}\``);
+  if (el.value !== undefined && el.value !== null && el.value !== el.label) {
+    lines.push(`- **Value**: \`${el.value}\``);
+  }
+  if (el.help) lines.push(`- **Help / Hint**: ${el.help}`);
+  if (Array.isArray(el.traits) && el.traits.length > 0) {
+    lines.push(`- **Traits**: ${el.traits.map((t) => `\`${t}\``).join(", ")}`);
+  }
+  if (Array.isArray(el.customActions) && el.customActions.length > 0) {
+    lines.push(`- **Custom Actions**: ${el.customActions.join(", ")}`);
+  }
+  lines.push(`- **Enabled**: ${el.enabled !== false ? "true" : "false"}`);
+  lines.push(
+    `- **Frame (logical pt)**: \`x=${el.frame.x}, y=${el.frame.y}, width=${el.frame.width}, height=${el.frame.height}\` (center: \`${el.cx}, ${el.cy}\`)`
+  );
+  if (Array.isArray(el.path) && el.path.length > 0) {
+    lines.push(`- **Hierarchy**: \`${el.path.join(" › ")}\``);
+  }
+  if (Array.isArray(el.childTexts) && el.childTexts.length > 0) {
+    lines.push(`- **Visible Child Texts**: ${el.childTexts.map((t) => `"${t}"`).join(", ")}`);
+  }
+  if (item.snapshotUri) {
+    lines.push(
+      `- **Cropped Screenshot Resource**: \`${item.snapshotUri}\` (read via MCP resource to visually inspect this component)`
+    );
+  }
+  const tapHint = el.id
+    ? `tap(id="${el.id}")`
+    : el.label
+    ? `tap(label="${el.label}")`
+    : `tap(x=${el.cx}, y=${el.cy})`;
+  lines.push(`- **Simulator Action Hint**: \`${tapHint}\` or \`tap(x=${el.cx}, y=${el.cy})\``);
+  return lines.join("\n");
+}
+
+async function copyTextToClipboard(text) {
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // fallback below
+  }
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand("copy");
+    document.body.removeChild(ta);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+async function syncAttachedToChat() {
+  const canCtx = Boolean(state.capabilities?.updateModelContext);
+  if (!canCtx) return { supported: false };
+
+  if (state.attachedElements.length === 0) {
+    await app.updateModelContext({ content: [] });
+    return { supported: true, count: 0 };
+  }
+
+  const totalBlocks = state.attachedElements.reduce(
+    (sum, item) => sum + 1 + (item.snapshotUri ? 1 : 0),
+    0
+  );
+  const groupLabel =
+    state.attachedElements.length === 1
+      ? state.attachedElements[0].pillLabel
+      : `iOS UI (${state.attachedElements.length} components)`;
+
+  const content = [];
+  state.attachedElements.forEach((item, idx) => {
+    const markdown = buildComponentMarkdown(item, idx + 1);
+    const uiMeta = {
+      label: item.pillLabel,
+      description: item.pillDesc,
+      ...(totalBlocks >= 2 ? { group: { label: groupLabel } } : {}),
+    };
+    content.push({
+      type: "text",
+      text: markdown,
+      _meta: { "com.google.antigravity/ui": uiMeta },
+    });
+
+    if (item.snapshotUri) {
+      content.push({
+        type: "resource_link",
+        uri: item.snapshotUri,
+        name: `ios-component-${item.snapshotId || idx + 1}.png`,
+        title: `Preview: ${item.pillLabel}`,
+        description: `Cropped PNG screenshot of ${item.pillLabel}`,
+        mimeType: "image/png",
+        _meta: {
+          "com.google.antigravity/ui": {
+            label: `Preview: ${item.pillLabel}`,
+            ...(totalBlocks >= 2 ? { group: { label: groupLabel } } : {}),
+          },
+        },
+      });
+    }
+  });
+
+  await app.updateModelContext({ content });
+  return { supported: true, count: state.attachedElements.length };
+}
+
+function updateDockVisibility() {
+  const count = state.attachedElements.length;
+  const showBar = state.inspectorOpen;
+  const showTray = count > 0;
+  els.inspectorBar.classList.toggle("hidden", !showBar);
+  els.attachedTray.classList.toggle("hidden", !showTray);
+  els.inspectorDock.classList.toggle("hidden", !showBar && !showTray);
+  els.inspectCountBadge.textContent = String(count);
+  els.inspectCountBadge.classList.toggle("hidden", count === 0);
+}
+
+function renderAttachedTray() {
+  els.attachedList.innerHTML = "";
+  const canCtx = Boolean(state.capabilities?.updateModelContext);
+  const trayLabel = els.attachedTray.querySelector(".attached-tray-label");
+  if (trayLabel) {
+    trayLabel.textContent = canCtx ? "Chat" : "Picked";
+  }
+
+  state.attachedElements.forEach((item, idx) => {
+    const chip = document.createElement("div");
+    chip.className = "attached-chip";
+    chip.dataset.tip = `${item.pillLabel} — ${item.pillDesc}`;
+
+    const num = document.createElement("span");
+    num.className = "attached-chip-num";
+    num.textContent = String(idx + 1);
+    chip.appendChild(num);
+
+    if (item.thumbDataUrl) {
+      const img = document.createElement("img");
+      img.className = "attached-chip-thumb";
+      img.src = item.thumbDataUrl;
+      img.alt = "";
+      chip.appendChild(img);
+    }
+
+    const txt = document.createElement("span");
+    txt.className = "attached-chip-text";
+    txt.textContent = `${shortRole(item.el.role)} · ${elementDisplayName(item.el)}`;
+    chip.appendChild(txt);
+
+    const removeBtn = document.createElement("button");
+    removeBtn.className = "attached-chip-x";
+    removeBtn.type = "button";
+    removeBtn.dataset.tip = "Remove from chat";
+    removeBtn.setAttribute("aria-label", "Remove component");
+    removeBtn.textContent = "×";
+    removeBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      detachElementAt(idx);
+    });
+    chip.appendChild(removeBtn);
+
+    chip.addEventListener("click", () => {
+      const match = state.inspectorElements.find((candidate) => elementKey(candidate) === item.key);
+      if (match) {
+        state.selectedElement = match;
+        if (state.inspectorOpen) {
+          renderInspectorBoxes();
+          updateInspectorBar(match);
+          showInspectorTooltip(match);
+        }
+      } else if (!canCtx) {
+        copyTextToClipboard(buildComponentMarkdown(item, idx + 1)).then((ok) => {
+          if (ok) showToast("Copied component context to clipboard", 1800);
+        });
+      }
+    });
+
+    els.attachedList.appendChild(chip);
+  });
+
+  updateDockVisibility();
+  fitViewport();
+}
+
+async function attachElement(el) {
+  if (!el) return;
+  const existingIdx = findAttachedIndex(el);
+  if (existingIdx !== -1) return;
+
+  const roleName = shortRole(el.role);
+  const displayName = elementDisplayName(el);
+  const pillLabel =
+    displayName === roleName
+      ? `iOS ${roleName}`
+      : `iOS ${roleName}: ${el.label ? `"${truncateText(el.label, 28)}"` : truncateText(displayName, 28)}`;
+  const appPrefix = state.inspectorMeta.appName ? `${state.inspectorMeta.appName} · ` : "";
+  const pillDesc = `${appPrefix}${el.frame.width}×${el.frame.height}pt @ (${el.cx}, ${el.cy})`;
+
+  // Capture crisp component crop from live canvas/img & register as MCP resource (best-effort)
+  const crop = captureComponentCrop(el);
+  let snapshotId = null;
+  let snapshotUri = null;
+  if (crop && crop.base64) {
+    try {
+      const saved = await callServer("app_save_component_snapshot", {
+        base64: crop.base64,
+        mimeType: "image/png",
+        label: pillLabel,
+      });
+      if (saved?.uri) {
+        snapshotId = saved.id;
+        snapshotUri = saved.uri;
+      }
+    } catch {
+      // Non-fatal: still attach rich structured metadata text
+    }
+  }
+
+  const item = {
+    key: elementKey(el),
+    el,
+    appName: state.inspectorMeta.appName,
+    screenTitle: state.inspectorMeta.screenTitle,
+    snapshotId,
+    snapshotUri,
+    thumbDataUrl: crop?.dataUrl || null,
+    pillLabel,
+    pillDesc,
+  };
+
+  state.attachedElements.push(item);
+  renderAttachedTray();
+  renderInspectorBoxes();
+  updateInspectorBar(state.hoveredElement || state.selectedElement);
+
+  const canCtx = Boolean(state.capabilities?.updateModelContext);
+  if (canCtx) {
+    try {
+      await syncAttachedToChat();
+      showToast(`Attached #${state.attachedElements.length} · ${pillLabel} to chat`, 2000);
+    } catch (err) {
+      showToast(`Attach failed: ${err.message}`, 3000);
+    }
+  } else {
+    const md = state.attachedElements.map((it, i) => buildComponentMarkdown(it, i + 1)).join("\n\n");
+    const copied = await copyTextToClipboard(md);
+    showToast(
+      copied
+        ? "Copied component — open iOS Simulator in the chat side pane to attach pills directly"
+        : "Open iOS Simulator in the chat side pane to attach directly to chat",
+      3200
+    );
+  }
+}
+
+async function detachElementAt(idx) {
+  if (idx < 0 || idx >= state.attachedElements.length) return;
+  const [removed] = state.attachedElements.splice(idx, 1);
+  renderAttachedTray();
+  renderInspectorBoxes();
+  updateInspectorBar(state.hoveredElement || state.selectedElement);
+
+  if (state.capabilities?.updateModelContext) {
+    try {
+      await syncAttachedToChat();
+      showToast(`Removed ${removed.pillLabel} from chat`, 1600);
+    } catch (err) {
+      showToast(err.message, 2500);
+    }
+  }
+}
+
+async function clearAttachedElements(silent = false) {
+  if (state.attachedElements.length === 0) return;
+  state.attachedElements = [];
+  renderAttachedTray();
+  if (state.inspectorOpen) {
+    renderInspectorBoxes();
+    updateInspectorBar(state.hoveredElement || state.selectedElement);
+  }
+  if (state.capabilities?.updateModelContext) {
+    try {
+      await syncAttachedToChat();
+      if (!silent) showToast("Cleared attached components from chat", 1600);
+    } catch (err) {
+      if (!silent) showToast(err.message, 2500);
+    }
+  }
+}
+
+const inspectorHit = {
+  boxByElement: new Map(),
+  hits: [],
+  stackIdx: 0,
+  hitsSig: "",
+  lastWheelMs: 0,
+};
+
+function getDirectChildren(el) {
+  if (!el) return [];
+  return state.inspectorElements.filter((cand) => cand.parentIndex === el.index);
+}
+
+function hitTestElements(lx, ly) {
+  const candidates = [];
+  const tol = 1.5;
+  for (const el of state.inspectorElements) {
+    const f = el.frame;
+    if (!f || f.width <= 0 || f.height <= 0) continue;
+    const strict = lx >= f.x && lx <= f.x + f.width && ly >= f.y && ly <= f.y + f.height;
+    const loose =
+      strict ||
+      (lx >= f.x - tol && lx <= f.x + f.width + tol && ly >= f.y - tol && ly <= f.y + f.height + tol);
+    if (loose) {
+      candidates.push({ el, strict, area: f.width * f.height });
+    }
+  }
+
+  candidates.sort((a, b) => {
+    if (a.strict !== b.strict) return a.strict ? -1 : 1;
+    const areaDiff = a.area - b.area;
+    if (Math.abs(areaDiff) > 16) return areaDiff;
+    const depthDiff = (b.el.depth || 0) - (a.el.depth || 0);
+    if (depthDiff !== 0) return depthDiff;
+    const aHasInfo = Boolean(a.el.label || a.el.id || a.el.value);
+    const bHasInfo = Boolean(b.el.label || b.el.id || b.el.value);
+    if (aHasInfo !== bHasInfo) return aHasInfo ? -1 : 1;
+    const aIsGroup = /^AX?Group$/i.test(a.el.role || "");
+    const bIsGroup = /^AX?Group$/i.test(b.el.role || "");
+    if (aIsGroup !== bIsGroup) return aIsGroup ? 1 : -1;
+    return a.area - b.area;
+  });
+
+  return candidates.map((c) => c.el);
+}
+
+function setHoveredElement(el, stackInfo = null) {
+  const prev = state.hoveredElement;
+  if (prev && prev !== el) {
+    const prevBox = inspectorHit.boxByElement.get(prev);
+    if (prevBox) prevBox.classList.remove("hovered");
+  }
+  state.hoveredElement = el || null;
+  if (el) {
+    const box = inspectorHit.boxByElement.get(el);
+    if (box) box.classList.add("hovered");
+    updateInspectorBar(el);
+    showInspectorTooltip(el, stackInfo);
+  } else {
+    updateInspectorBar(state.selectedElement);
+    hideInspectorTooltip();
+  }
+}
+
+function selectInspectorElement(el) {
+  state.selectedElement = el || null;
+  if (state.hoveredElement) {
+    const hb = inspectorHit.boxByElement.get(state.hoveredElement);
+    if (hb) hb.classList.remove("hovered");
+    state.hoveredElement = null;
+  }
+  renderInspectorBoxes();
+  updateInspectorBar(state.selectedElement);
+  if (state.selectedElement) {
+    showInspectorTooltip(state.selectedElement);
+  } else {
+    hideInspectorTooltip();
+  }
+}
+
+function hideInspectorTooltip() {
+  els.inspTooltip.classList.add("hidden");
+}
+
+function showInspectorTooltip(el, stackInfo = null) {
+  if (!el || !state.inspectorOpen) {
+    hideInspectorTooltip();
+    return;
+  }
+  const w = state.display?.width || 402;
+  const h = state.display?.height || 874;
+  const frameRect = els.screenFrame.getBoundingClientRect();
+  if (!frameRect.width || !frameRect.height) return;
+
+  const attachedIdx = findAttachedIndex(el);
+  const roleStr = shortRole(el.role);
+  const nameStr = elementDisplayName(el);
+  const hintText = attachedIdx !== -1 ? `✓ #${attachedIdx + 1}` : "+ Chat";
+
+  els.inspTooltip.innerHTML = "";
+  const rSpan = document.createElement("span");
+  rSpan.className = "tt-role";
+  rSpan.textContent = roleStr;
+  els.inspTooltip.appendChild(rSpan);
+
+  if (nameStr && nameStr !== roleStr) {
+    const lSpan = document.createElement("span");
+    lSpan.className = "tt-label";
+    lSpan.textContent = el.label ? `"${truncateText(el.label, 22)}"` : truncateText(nameStr, 22);
+    els.inspTooltip.appendChild(lSpan);
+  }
+
+  const sSpan = document.createElement("span");
+  sSpan.className = "tt-size";
+  sSpan.textContent =
+    stackInfo && stackInfo.total > 1
+      ? `${el.frame.width}×${el.frame.height} · ↕${stackInfo.pos}/${stackInfo.total}`
+      : `${el.frame.width}×${el.frame.height}`;
+  els.inspTooltip.appendChild(sSpan);
+
+  const hSpan = document.createElement("span");
+  hSpan.className = "tt-hint";
+  hSpan.textContent = hintText;
+  els.inspTooltip.appendChild(hSpan);
+
+  els.inspTooltip.classList.remove("hidden");
+
+  const tipW = els.inspTooltip.offsetWidth || 160;
+  const tipH = els.inspTooltip.offsetHeight || 22;
+  const boxLeft = (el.frame.x / w) * frameRect.width;
+  const boxTop = (el.frame.y / h) * frameRect.height;
+  const boxBottom = ((el.frame.y + el.frame.height) / h) * frameRect.height;
+
+  let top = boxTop - tipH - 5;
+  if (top < 6) {
+    top = boxBottom + 5;
+  }
+  if (top + tipH > frameRect.height - 6) {
+    top = Math.max(6, boxTop + 5);
+  }
+  const left = clamp(boxLeft, 6, Math.max(6, frameRect.width - tipW - 6));
+
+  els.inspTooltip.style.transform = `translate3d(${Math.round(left)}px, ${Math.round(top)}px, 0)`;
+}
+
+async function loadInspector() {
+  if (!state.activeDevice || state.activeDevice.state !== "Booted") return;
+  els.inspRole.textContent = "Inspect";
+  els.inspLabel.textContent = "Scanning UI components…";
+  els.inspMeta.textContent = "";
+  els.inspPath.classList.add("hidden");
+  hideInspectorTooltip();
+  try {
+    const res = await interact("describe_ui");
+    const payload = res.result || res;
+    if (payload.display?.width && payload.display?.height) {
+      const changed =
+        state.display?.width !== payload.display.width ||
+        state.display?.height !== payload.display.height;
+      state.display = { ...state.display, ...payload.display };
+      if (changed) fitViewport();
+    }
+    state.inspectorMeta = {
+      appName: payload.appName || null,
+      screenTitle: payload.screenTitle || null,
+    };
+    state.inspectorElements = payload.elements || [];
+    state.hoveredElement = null;
+    inspectorHit.hits = [];
+    inspectorHit.stackIdx = 0;
+    inspectorHit.hitsSig = "";
+    if (state.selectedElement) {
+      const prevKey = elementKey(state.selectedElement);
+      state.selectedElement =
+        state.inspectorElements.find((candidate) => elementKey(candidate) === prevKey) || null;
+    }
+    renderInspectorBoxes();
+    updateInspectorBar(state.selectedElement);
+  } catch (err) {
+    showToast(err.message, 3200);
+  }
+}
+
+function renderInspectorBoxes() {
+  els.inspectorLayer.innerHTML = "";
+  inspectorHit.boxByElement.clear();
+  const w = state.display?.width || 402;
+  const h = state.display?.height || 874;
+
+  // Render largest/shallowest containers first, smallest/deepest elements on top visually.
+  // All .ax-box elements use pointer-events: none; exact deepest hit-testing runs on inspectorLayer.
+  const sorted = [...state.inspectorElements].sort((a, b) => {
+    const areaDiff = b.frame.width * b.frame.height - a.frame.width * a.frame.height;
+    if (Math.abs(areaDiff) > 16) return areaDiff;
+    return (a.depth || 0) - (b.depth || 0);
+  });
+
+  for (const el of sorted) {
+    const box = document.createElement("div");
+    box.className = "ax-box";
+    const attachedIdx = findAttachedIndex(el);
+    if (attachedIdx !== -1) {
+      box.classList.add("attached");
+      const badge = document.createElement("span");
+      badge.className = "ax-num";
+      badge.textContent = String(attachedIdx + 1);
+      box.appendChild(badge);
+    }
+    if (state.selectedElement === el) box.classList.add("selected");
+    if (state.hoveredElement === el) box.classList.add("hovered");
+
+    box.style.left = `${(el.frame.x / w) * 100}%`;
+    box.style.top = `${(el.frame.y / h) * 100}%`;
+    box.style.width = `${(el.frame.width / w) * 100}%`;
+    box.style.height = `${(el.frame.height / h) * 100}%`;
+
+    inspectorHit.boxByElement.set(el, box);
+    els.inspectorLayer.appendChild(box);
+  }
+}
+
+function updateInspectorBar(el) {
+  if (!el) {
+    els.inspRole.textContent = state.inspectorMeta.appName
+      ? truncateText(state.inspectorMeta.appName, 16)
+      : "Inspect";
+    const count = state.inspectorElements.length;
+    els.inspLabel.textContent =
+      count > 0
+        ? `${count} components · click to attach · scroll to switch layer`
+        : "Click any component to attach to chat";
+    els.inspMeta.textContent = "";
+    els.inspPath.classList.add("hidden");
+    els.inspParentBtn.classList.add("hidden");
+    els.inspChildBtn.classList.add("hidden");
+    els.inspTapBtn.classList.add("hidden");
+    els.inspAttachBtn.classList.add("hidden");
+    return;
+  }
+
+  els.inspRole.textContent = shortRole(el.role);
+  const parts = [];
+  if (el.label) parts.push(`"${el.label}"`);
+  if (el.id) parts.push(`#${el.id}`);
+  if (el.value && el.value !== el.label) parts.push(`=${el.value}`);
+  if (parts.length === 0 && Array.isArray(el.childTexts) && el.childTexts.length > 0) {
+    parts.push(el.childTexts.slice(0, 3).join(" · "));
+  }
+  els.inspLabel.textContent = parts.join(" ") || el.roleDescription || "Unnamed component";
+  els.inspMeta.textContent = `${el.frame.width}×${el.frame.height} (${el.cx}, ${el.cy})`;
+
+  if (Array.isArray(el.path) && el.path.length > 1) {
+    els.inspPath.textContent = el.path.join(" › ");
+    els.inspPath.classList.remove("hidden");
+  } else {
+    els.inspPath.classList.add("hidden");
+  }
+
+  const hasParent =
+    el.parentIndex !== null &&
+    el.parentIndex !== undefined &&
+    Boolean(state.inspectorElements[el.parentIndex]);
+  const hasChild = getDirectChildren(el).length > 0;
+  els.inspParentBtn.classList.toggle("hidden", !hasParent);
+  els.inspChildBtn.classList.toggle("hidden", !hasChild);
+  els.inspTapBtn.classList.remove("hidden");
+
+  const canCtx = Boolean(state.capabilities?.updateModelContext);
+  const attachedIdx = findAttachedIndex(el);
+  els.inspAttachBtn.classList.remove("hidden");
+  if (canCtx) {
+    if (attachedIdx !== -1) {
+      els.inspAttachBtn.textContent = `✓ #${attachedIdx + 1}`;
+      els.inspAttachBtn.dataset.tip = "Click to remove this component from chat";
+      els.inspAttachBtn.classList.remove("accent");
+      els.inspAttachBtn.classList.add("attached-btn");
+    } else {
+      els.inspAttachBtn.textContent = "+ Chat";
+      els.inspAttachBtn.dataset.tip = "Attach this component to chat";
+      els.inspAttachBtn.classList.add("accent");
+      els.inspAttachBtn.classList.remove("attached-btn");
+    }
+  } else {
+    els.inspAttachBtn.textContent = "Copy";
+    els.inspAttachBtn.dataset.tip = "Copy component context for chat (side pane supports direct pills)";
+    els.inspAttachBtn.classList.add("accent");
+    els.inspAttachBtn.classList.remove("attached-btn");
+  }
+}
+
+// =============================================================================
+// Button & Control Event Handlers
+// =============================================================================
+els.devicePickerBtn.addEventListener("click", (e) => {
+  e.stopPropagation();
+  setDeviceMenuOpen(!deviceMenuState.open);
+});
+
+els.deviceSearchInput.addEventListener("input", () => {
+  deviceMenuState.focusedIdx = -1;
+  renderDeviceMenuList();
+});
+
+els.deviceSearchInput.addEventListener("keydown", (e) => {
+  const opts = [...els.deviceMenuList.querySelectorAll(".device-option")];
+  if (e.key === "Escape") {
+    e.preventDefault();
+    setDeviceMenuOpen(false);
+    els.devicePickerBtn.focus();
+    return;
+  }
+  if (opts.length === 0) return;
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault();
+    const step = e.key === "ArrowDown" ? 1 : -1;
+    deviceMenuState.focusedIdx =
+      deviceMenuState.focusedIdx < 0
+        ? step > 0
+          ? 0
+          : opts.length - 1
+        : (deviceMenuState.focusedIdx + step + opts.length) % opts.length;
+    opts.forEach((o, i) => o.classList.toggle("focused", i === deviceMenuState.focusedIdx));
+    opts[deviceMenuState.focusedIdx]?.scrollIntoView({ block: "nearest" });
+  } else if (e.key === "Enter") {
+    e.preventDefault();
+    const target = opts[Math.max(0, deviceMenuState.focusedIdx)];
+    if (target?.dataset.udid) selectDeviceByUdid(target.dataset.udid);
+  }
+});
+
+document.addEventListener("pointerdown", (e) => {
+  if (!deviceMenuState.open) return;
+  if (els.devicePicker.contains(e.target)) return;
+  setDeviceMenuOpen(false);
+});
+
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && deviceMenuState.open) {
+    setDeviceMenuOpen(false);
+    els.devicePickerBtn.focus();
+  }
+});
+
+window.addEventListener("resize", () => {
+  if (deviceMenuState.open) positionDeviceMenu();
+});
+
+els.refreshBtn.addEventListener("click", () => refreshState(state.activeDevice?.udid));
+
+function setTargetFps(nextFps) {
+  const fps = Number(nextFps) || 60;
+  if (fps === state.targetFps) return;
+  state.targetFps = fps;
+  syncFpsSegment();
+  if (wsState.socket && wsState.socket.readyState === WebSocket.OPEN) {
+    resetMotionMetrics();
+    updateStreamMetaLabel(null);
+    wsState.socket.send(JSON.stringify({ type: "setFps", fps: state.targetFps }));
+    showToast(`Max FPS: ${state.targetFps} FPS`, 1400);
+  } else if (state.streaming && state.activeDevice?.state === "Booted") {
+    startActiveStream();
+  }
+}
+
+els.fpsSegment.addEventListener("click", (e) => {
+  const btn = e.target.closest(".seg-btn[data-fps]");
+  if (!btn) return;
+  setTargetFps(btn.dataset.fps);
+});
+
+els.fpsSegment.addEventListener("keydown", (e) => {
+  if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+  const btns = [...els.fpsSegment.querySelectorAll(".seg-btn[data-fps]")];
+  const idx = btns.findIndex((b) => b.dataset.fps === String(state.targetFps));
+  if (idx === -1) return;
+  e.preventDefault();
+  const next = btns[(idx + (e.key === "ArrowRight" ? 1 : -1) + btns.length) % btns.length];
+  next.focus();
+  setTargetFps(next.dataset.fps);
+});
+
+els.streamToggleBtn.addEventListener("click", async () => {
+  state.streaming = !state.streaming;
+  if (!state.streaming) {
+    stopAllStreams();
+    await callServer("app_stop_stream", { udid: state.activeDevice?.udid }).catch(() => {});
+  }
+  renderState();
+});
+
+async function handleBoot() {
+  if (!state.activeDevice || state.booting) return;
+  state.booting = true;
+  renderState();
+  showToast(`Booting ${state.activeDevice.name}...`, 5000);
+  try {
+    await interact("boot");
+    state.booting = false;
+    state.streaming = true;
+    await refreshState(state.activeDevice.udid);
+    showToast(`${state.activeDevice.name} booted`);
+  } catch (err) {
+    state.booting = false;
+    renderState();
+    showToast(err.message, 3500);
+  }
+}
+
+els.bootPrimaryBtn.addEventListener("click", handleBoot);
+
+els.powerBtn.addEventListener("click", async () => {
+  if (!state.activeDevice) return;
+  if (state.activeDevice.state === "Booted") {
+    stopAllStreams();
+    showToast(`Shutting down ${state.activeDevice.name}...`);
+    try {
+      await interact("shutdown");
+      await refreshState(state.activeDevice.udid);
+      showToast("Simulator shut down");
+    } catch (err) {
+      showToast(err.message, 3200);
+    }
+  } else {
+    await handleBoot();
+  }
+});
+
+els.btnHome.addEventListener("click", () =>
+  sendInstantButton("home").catch((e) => showToast(e.message))
+);
+
+els.btnLock.addEventListener("click", () =>
+  sendInstantButton("lock").catch((e) => showToast(e.message))
+);
+
+els.btnRotate.addEventListener("click", (e) => {
+  performRotate(e.shiftKey ? "right" : "left");
+});
+
+els.btnVolUp.addEventListener("click", () => {
+  sendInstantButton("volume-up", 70).catch((e) => showToast(e.message, 2500));
+});
+
+els.btnVolDown.addEventListener("click", () => {
+  sendInstantButton("volume-down", 70).catch((e) => showToast(e.message, 2500));
+});
+
+els.btnMute.addEventListener("click", () => {
+  toggleRingerMute();
+});
+
+// =============================================================================
+// Resizable Action Toolbar (Drag Left Border or Toggle Compact <-> Expanded)
+// =============================================================================
+const RAIL_COMPACT_W = 44;
+const RAIL_SNAP_THRESHOLD = 88;
+const RAIL_MIN_EXPANDED_W = 124;
+const RAIL_MAX_W = 224;
+
+function applyRailWidth(widthPx, expanded) {
+  const isExpanded = Boolean(expanded);
+  const finalW = isExpanded
+    ? clamp(Math.round(widthPx), RAIL_MIN_EXPANDED_W, RAIL_MAX_W)
+    : RAIL_COMPACT_W;
+  state.railExpanded = isExpanded;
+  state.railWidth = finalW;
+  if (isExpanded) {
+    state.lastExpandedRailWidth = finalW;
+  }
+  els.root.style.setProperty("--rail-w", `${finalW}px`);
+  els.actionRail.classList.toggle("expanded", isExpanded);
+  els.actionRail.classList.toggle("show-kbd", isExpanded && finalW >= 160);
+  if (els.btnToggleRail) {
+    els.btnToggleRail.dataset.tip = isExpanded ? "Collapse toolbar" : "Expand toolbar";
+    els.btnToggleRail.setAttribute("aria-label", els.btnToggleRail.dataset.tip);
+  }
+}
+
+function toggleRailExpanded() {
+  if (state.railExpanded) {
+    applyRailWidth(RAIL_COMPACT_W, false);
+  } else {
+    applyRailWidth(state.lastExpandedRailWidth || 168, true);
+  }
+}
+
+(() => {
+  if (!els.railResizer) return;
+  let dragging = false;
+  let startX = 0;
+  let startW = RAIL_COMPACT_W;
+
+  els.railResizer.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    dragging = true;
+    startX = e.clientX;
+    startW = state.railWidth;
+    els.root.classList.add("resizing");
+    els.railResizer.classList.add("dragging");
+    try {
+      els.railResizer.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
+  });
+
+  els.railResizer.addEventListener("pointermove", (e) => {
+    if (!dragging) return;
+    const rawW = startW + (startX - e.clientX);
+    if (rawW < RAIL_SNAP_THRESHOLD) {
+      applyRailWidth(RAIL_COMPACT_W, false);
+    } else {
+      applyRailWidth(rawW, true);
+    }
+  });
+
+  const endDrag = () => {
+    if (!dragging) return;
+    dragging = false;
+    els.root.classList.remove("resizing");
+    els.railResizer.classList.remove("dragging");
+    fitViewport();
+  };
+
+  els.railResizer.addEventListener("pointerup", endDrag);
+  els.railResizer.addEventListener("pointercancel", endDrag);
+  els.railResizer.addEventListener("dblclick", toggleRailExpanded);
+})();
+
+els.btnToggleRail?.addEventListener("click", toggleRailExpanded);
+
+els.btnTheme.addEventListener("click", async () => {
+  state.appearance = state.appearance === "dark" ? "light" : "dark";
+  syncThemeButton();
+  try {
+    await interact("appearance", { appearance: state.appearance });
+    showToast(`iOS appearance: ${state.appearance}`);
+  } catch (e) {
+    showToast(e.message);
+  }
+});
+
+els.btnInspector.addEventListener("click", async () => {
+  state.inspectorOpen = !state.inspectorOpen;
+  state.hoveredElement = null;
+  hideInspectorTooltip();
+  endWheelTouch();
+  endTrackpadPinch();
+  if (pointerState) endPointerTouch();
+  renderTouchIndicators();
+  els.btnInspector.classList.toggle("active", state.inspectorOpen);
+  els.inspectorLayer.classList.toggle("hidden", !state.inspectorOpen);
+  if (!state.inspectorOpen) {
+    state.selectedElement = null;
+    els.coordBadge.classList.add("hidden");
+  }
+  updateDockVisibility();
+  fitViewport();
+  if (state.inspectorOpen) {
+    await loadInspector();
+  }
+});
+
+els.inspectorLayer.addEventListener("pointermove", (e) => {
+  if (!state.inspectorOpen) return;
+  const pt = toScreenPoint(e.clientX, e.clientY);
+  const w = state.display?.width || 402;
+  const h = state.display?.height || 874;
+  const hits = hitTestElements(pt.rx * w, pt.ry * h);
+  const sig = hits.map((el) => el.index).join(",");
+
+  if (sig !== inspectorHit.hitsSig) {
+    inspectorHit.hitsSig = sig;
+    inspectorHit.hits = hits;
+    inspectorHit.stackIdx = 0;
+  }
+
+  const target = inspectorHit.hits[inspectorHit.stackIdx] || null;
+  const stackInfo =
+    inspectorHit.hits.length > 1
+      ? { pos: inspectorHit.stackIdx + 1, total: inspectorHit.hits.length }
+      : null;
+
+  if (target !== state.hoveredElement) {
+    setHoveredElement(target, stackInfo);
+  } else if (target && stackInfo) {
+    showInspectorTooltip(target, stackInfo);
+  }
+});
+
+els.inspectorLayer.addEventListener("pointerleave", () => {
+  inspectorHit.hits = [];
+  inspectorHit.stackIdx = 0;
+  inspectorHit.hitsSig = "";
+  setHoveredElement(null);
+});
+
+els.inspectorLayer.addEventListener(
+  "wheel",
+  (e) => {
+    if (!state.inspectorOpen || inspectorHit.hits.length <= 1) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const now = performance.now();
+    if (now - inspectorHit.lastWheelMs < 110) return;
+    if (Math.abs(e.deltaY) < 4 && Math.abs(e.deltaX) < 4) return;
+    inspectorHit.lastWheelMs = now;
+    const dir = e.deltaY >= 0 ? 1 : -1;
+    const n = inspectorHit.hits.length;
+    inspectorHit.stackIdx = (inspectorHit.stackIdx + dir + n) % n;
+    const target = inspectorHit.hits[inspectorHit.stackIdx];
+    setHoveredElement(target, { pos: inspectorHit.stackIdx + 1, total: n });
+  },
+  { passive: false }
+);
+
+els.inspectorLayer.addEventListener("click", async (e) => {
+  if (!state.inspectorOpen) return;
+  e.stopPropagation();
+  const pt = toScreenPoint(e.clientX, e.clientY);
+  const w = state.display?.width || 402;
+  const h = state.display?.height || 874;
+  const target = state.hoveredElement || hitTestElements(pt.rx * w, pt.ry * h)[0] || null;
+
+  if (!target) {
+    if (state.selectedElement) {
+      selectInspectorElement(null);
+    }
+    return;
+  }
+
+  const idx = findAttachedIndex(target);
+  if (idx === -1) {
+    state.selectedElement = target;
+    await attachElement(target);
+  } else if (state.selectedElement !== target) {
+    state.selectedElement = target;
+    renderInspectorBoxes();
+    updateInspectorBar(target);
+    showInspectorTooltip(target);
+  } else {
+    await detachElementAt(idx);
+  }
+});
+
+els.inspRefreshBtn.addEventListener("click", loadInspector);
+
+els.inspParentBtn.addEventListener("click", () => {
+  const cur = state.selectedElement;
+  if (!cur || cur.parentIndex === null || cur.parentIndex === undefined) return;
+  const parent = state.inspectorElements[cur.parentIndex];
+  if (!parent) return;
+  selectInspectorElement(parent);
+});
+
+els.inspChildBtn.addEventListener("click", () => {
+  const cur = state.selectedElement;
+  if (!cur) return;
+  const children = getDirectChildren(cur);
+  if (children.length === 0) return;
+  selectInspectorElement(children[0]);
+});
+
+els.inspTapBtn.addEventListener("click", async () => {
+  if (!state.selectedElement) return;
+  const el = state.selectedElement;
+  try {
+    await interact("tap", { x: el.cx, y: el.cy });
+    showToast(`Tapped ${elementDisplayName(el)}`);
+    setTimeout(loadInspector, 450);
+  } catch (e) {
+    showToast(e.message);
+  }
+});
+
+els.inspAttachBtn.addEventListener("click", async () => {
+  const el = state.selectedElement;
+  if (!el) return;
+  const canCtx = Boolean(state.capabilities?.updateModelContext);
+  if (!canCtx) {
+    const md = buildComponentMarkdown(
+      {
+        el,
+        appName: state.inspectorMeta.appName,
+        screenTitle: state.inspectorMeta.screenTitle,
+      },
+      1
+    );
+    const ok = await copyTextToClipboard(md);
+    showToast(
+      ok
+        ? "Copied component — open iOS Simulator in chat side pane to attach pills directly"
+        : "Copy failed",
+      2800
+    );
+    return;
+  }
+
+  const idx = findAttachedIndex(el);
+  if (idx !== -1) {
+    await detachElementAt(idx);
+  } else {
+    await attachElement(el);
+  }
+});
+
+els.inspClearBtn.addEventListener("click", () => clearAttachedElements(false));
+
+function setAppsDrawerOpen(open) {
+  if (open && deviceMenuState.open) setDeviceMenuOpen(false);
+  els.appsDrawer.classList.toggle("hidden", !open);
+  els.btnApps.classList.toggle("active", open);
+}
+
+els.btnApps.addEventListener("click", () => {
+  const opening = els.appsDrawer.classList.contains("hidden");
+  setAppsDrawerOpen(opening);
+});
+
+els.closeDrawerBtn.addEventListener("click", () => {
+  setAppsDrawerOpen(false);
+});
+
+els.appsFilterInput?.addEventListener("input", renderAppsList);
+
+document.addEventListener("pointerdown", (e) => {
+  if (els.appsDrawer.classList.contains("hidden")) return;
+  if (els.appsDrawer.contains(e.target) || els.btnApps.contains(e.target)) return;
+  setAppsDrawerOpen(false);
+});
+
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !els.appsDrawer.classList.contains("hidden")) {
+    setAppsDrawerOpen(false);
+  }
+});
+
+els.reloadAppsBtn.addEventListener("click", () => refreshState(state.activeDevice?.udid));
+
+els.openUrlBtn.addEventListener("click", async () => {
+  const url = els.deepLinkInput.value.trim();
+  if (!url) return;
+  try {
+    await interact("open_url", { url });
+    showToast(`Opened ${url}`);
+    els.deepLinkInput.value = "";
+  } catch (e) {
+    showToast(e.message, 3200);
+  }
+});
+
+els.deepLinkInput.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") els.openUrlBtn.click();
+});
+
+els.btnShot.addEventListener("click", async () => {
+  try {
+    const res = await interact("save_screenshot");
+    const saved = res.result?.savedPath || "Desktop";
+    showToast(`Saved: ${saved.split("/").pop()}`, 3000);
+  } catch (e) {
+    showToast(e.message, 3000);
+  }
+});
+
+els.btnStatusBar.addEventListener("click", async () => {
+  state.statusBarClean = !state.statusBarClean;
+  els.btnStatusBar.classList.toggle("active", state.statusBarClean);
+  try {
+    await interact(state.statusBarClean ? "status_bar_screenshot" : "status_bar_clear");
+    showToast(state.statusBarClean ? "Status bar set to 9:41 · 100%" : "Status bar restored");
+  } catch (e) {
+    showToast(e.message);
+  }
+});
+
+els.btnAttachCtx.addEventListener("click", async () => {
+  if (!state.activeDevice || !state.capabilities?.updateModelContext) return;
+  const dev = state.activeDevice;
+  const ctxText = `Active iOS Simulator: ${dev.name} (${dev.runtime}, state=${dev.state}, udid=${dev.udid}, screen=${state.display?.width}x${state.display?.height}pt ${state.display?.orientation}).`;
+  try {
+    const blocks = [];
+    const deviceLabel = `Simulator: ${dev.name}`;
+    const hasComponents = state.attachedElements.length > 0;
+    const groupLabel = hasComponents
+      ? `iOS Simulator + ${state.attachedElements.length} component${state.attachedElements.length > 1 ? "s" : ""}`
+      : deviceLabel;
+
+    blocks.push({
+      type: "text",
+      text: ctxText,
+      _meta: {
+        "com.google.antigravity/ui": {
+          label: deviceLabel,
+          description: `${dev.runtime} · ${state.display?.width}×${state.display?.height}pt`,
+          ...(hasComponents ? { group: { label: groupLabel } } : {}),
+        },
+      },
+    });
+
+    state.attachedElements.forEach((item, idx) => {
+      blocks.push({
+        type: "text",
+        text: buildComponentMarkdown(item, idx + 1),
+        _meta: {
+          "com.google.antigravity/ui": {
+            label: item.pillLabel,
+            description: item.pillDesc,
+            group: { label: groupLabel },
+          },
+        },
+      });
+      if (item.snapshotUri) {
+        blocks.push({
+          type: "resource_link",
+          uri: item.snapshotUri,
+          name: `ios-component-${item.snapshotId || idx + 1}.png`,
+          title: `Preview: ${item.pillLabel}`,
+          description: `Cropped PNG screenshot of ${item.pillLabel}`,
+          mimeType: "image/png",
+          _meta: {
+            "com.google.antigravity/ui": {
+              label: `Preview: ${item.pillLabel}`,
+              group: { label: groupLabel },
+            },
+          },
+        });
+      }
+    });
+
+    await app.updateModelContext({ content: blocks });
+    showToast(
+      hasComponents
+        ? `Attached simulator + ${state.attachedElements.length} component(s) to chat`
+        : "Attached simulator context to chat"
+    );
+  } catch (e) {
+    showToast(e.message);
+  }
+});
+
+async function sendInputText() {
+  const txt = els.typeInput.value;
+  if (!txt) return;
+  els.typeInput.value = "";
+  try {
+    await interact("type", { text: txt });
+  } catch (e) {
+    try {
+      await interact("clipboard", { text: txt });
+      await interact("key", { keycode: 25, modifiers: [227] });
+      showToast("Pasted via iOS clipboard");
+    } catch (e2) {
+      showToast(e2.message || e.message, 3200);
+    }
+  }
+}
+
+els.typeInput.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") {
+    e.preventDefault();
+    sendInputText();
+  }
+});
+
+els.btnPasteSim.addEventListener("click", async () => {
+  const txt = els.typeInput.value;
+  if (!txt) {
+    showToast("Enter text in the input bar first");
+    return;
+  }
+  els.typeInput.value = "";
+  try {
+    await interact("clipboard", { text: txt });
+    await interact("key", { keycode: 25, modifiers: [227] });
+    showToast("Pasted into simulator");
+  } catch (e) {
+    showToast(e.message, 3000);
+  }
+});
+
+els.btnBackspace.addEventListener("click", () => {
+  if (sendLiveKey(2, 42)) return;
+  interact("key", { key: "backspace" }).catch((e) => showToast(e.message));
+});
+
+els.btnReturn.addEventListener("click", async () => {
+  if (els.typeInput.value) {
+    await sendInputText();
+  }
+  if (sendLiveKey(2, 40)) return;
+  await interact("key", { key: "return" }).catch((e) => showToast(e.message));
+});
+
+window.addEventListener("resize", fitViewport);
+if (typeof ResizeObserver !== "undefined" && els.stageCanvasArea) {
+  const ro = new ResizeObserver(() => fitViewport());
+  ro.observe(els.stageCanvasArea);
+}
+
+// =============================================================================
+// Floating Minimal Tooltip (agy-powertools .pt-tip-pop style)
+// =============================================================================
+(() => {
+  const pop = els.uiTipPop;
+  if (!pop) return;
+
+  let activeTarget = null;
+  let showTimer = null;
+  let lastHideTs = 0;
+
+  function hideTip() {
+    if (showTimer) {
+      clearTimeout(showTimer);
+      showTimer = null;
+    }
+    if (pop.dataset.open === "true") {
+      pop.removeAttribute("data-open");
+      pop.setAttribute("aria-hidden", "true");
+      lastHideTs = performance.now();
+    }
+    activeTarget = null;
+  }
+
+  function positionTip(target) {
+    const tipText = target.dataset.tip;
+    if (!tipText) {
+      hideTip();
+      return;
+    }
+
+    pop.textContent = "";
+    const textSpan = document.createElement("span");
+    textSpan.textContent = tipText;
+    pop.appendChild(textSpan);
+
+    const kbd = target.dataset.kbd;
+    if (kbd) {
+      const kbdSpan = document.createElement("span");
+      kbdSpan.className = "ui-tip-kbd";
+      kbdSpan.textContent = kbd;
+      pop.appendChild(kbdSpan);
+    }
+
+    const r = target.getBoundingClientRect();
+    const tr = pop.getBoundingClientRect();
+    const pad = 8;
+    const gap = 8;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+
+    let x;
+    let y;
+
+    if (target.closest(".action-rail")) {
+      x = r.left - tr.width - gap;
+      y = r.top + (r.height - tr.height) / 2;
+    } else if (target.closest(".topbar")) {
+      x = r.left + (r.width - tr.width) / 2;
+      y = r.bottom + gap;
+    } else if (target.closest(".input-bar") || target.closest(".inspector-dock")) {
+      x = r.left + (r.width - tr.width) / 2;
+      y = r.top - tr.height - gap;
+    } else if (r.top > tr.height + gap + pad) {
+      x = r.left + (r.width - tr.width) / 2;
+      y = r.top - tr.height - gap;
+    } else {
+      x = r.left + (r.width - tr.width) / 2;
+      y = r.bottom + gap;
+    }
+
+    x = Math.max(pad, Math.min(vw - tr.width - pad, x));
+    y = Math.max(pad, Math.min(vh - tr.height - pad, y));
+
+    pop.style.left = `${Math.round(x)}px`;
+    pop.style.top = `${Math.round(y)}px`;
+    pop.dataset.open = "true";
+    pop.setAttribute("aria-hidden", "false");
+  }
+
+  function scheduleTip(target, immediate = false) {
+    if (!target || !target.dataset?.tip) {
+      hideTip();
+      return;
+    }
+    if (activeTarget === target && pop.dataset.open === "true") {
+      positionTip(target);
+      return;
+    }
+    activeTarget = target;
+    if (showTimer) {
+      clearTimeout(showTimer);
+      showTimer = null;
+    }
+    const warm = immediate || pop.dataset.open === "true" || performance.now() - lastHideTs < 240;
+    if (warm) {
+      positionTip(target);
+    } else {
+      showTimer = setTimeout(() => {
+        showTimer = null;
+        if (activeTarget === target && target.isConnected) {
+          positionTip(target);
+        }
+      }, 170);
+    }
+  }
+
+  document.addEventListener("pointerover", (e) => {
+    const target = e.target instanceof Element ? e.target.closest("[data-tip]") : null;
+    if (!target || (target.closest(".action-rail.expanded") && target.classList.contains("rail-btn"))) {
+      hideTip();
+      return;
+    }
+    scheduleTip(target);
+  });
+
+  document.addEventListener("pointerout", (e) => {
+    if (!activeTarget) return;
+    const related = e.relatedTarget instanceof Element ? e.relatedTarget.closest("[data-tip]") : null;
+    if (related === activeTarget) return;
+    if (related && !(related.closest(".action-rail.expanded") && related.classList.contains("rail-btn"))) {
+      scheduleTip(related, true);
+    } else {
+      hideTip();
+    }
+  });
+
+  document.addEventListener("focusin", (e) => {
+    const target = e.target instanceof Element ? e.target.closest("[data-tip]") : null;
+    if (target && target.matches(":focus-visible")) {
+      scheduleTip(target, true);
+    }
+  });
+
+  document.addEventListener("focusout", hideTip);
+  document.addEventListener("pointerdown", hideTip, true);
+  document.addEventListener("scroll", hideTip, true);
+  window.addEventListener("blur", hideTip);
+  window.addEventListener("resize", hideTip);
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") hideTip();
+  });
+})();
+
+// =============================================================================
+// MCP App SDK Lifecycle (Register handlers BEFORE connect!)
+// =============================================================================
+app.ontoolinput = () => {
+  els.streamMeta.textContent = "Loading…";
+};
+
+app.ontoolresult = (result) => {
+  if (result?.structuredContent) {
+    applyServerState(result.structuredContent);
+  }
+};
+
+app.onhostcontextchanged = (ctx) => {
+  applyTheme(ctx);
+};
+
+async function init() {
+  applyRailWidth(RAIL_COMPACT_W, false);
+  syncFpsSegment();
+  syncThemeButton();
+  syncMuteButton();
+  await app.connect();
+  state.capabilities = app.getHostCapabilities() || {};
+  applyTheme(app.getHostContext());
+
+  if (!state.activeDevice) {
+    await refreshState();
+  } else {
+    renderState();
+  }
+}
+
+init().catch((err) => {
+  els.streamMeta.textContent = "Disconnected";
+  showToast(`Init failed: ${err?.message || err}`, 5000);
+});

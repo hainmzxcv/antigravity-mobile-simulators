@@ -1,0 +1,249 @@
+<div align="center">
+
+# Antigravity Mobile Simulators
+
+**Live 60/120fps iOS Simulator & Android Emulator plugins built natively for Google Antigravity.**
+
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
+[![Platform](https://img.shields.io/badge/Platform-macOS%20%7C%20Linux-1f2328.svg)](#platform-support)
+[![Antigravity](https://img.shields.io/badge/Antigravity-MCP%20Apps-6366f1.svg)](#architecture)
+[![Streaming](https://img.shields.io/badge/Streaming-60%20%2F%20120%20FPS%20H.264-22c55e.svg)](#highlights)
+[![MCP Tools](https://img.shields.io/badge/MCP%20Tools-26%20Tools-f59e0b.svg)](#mcp-tools-reference)
+
+**English** · [Tiếng Việt](./README.vi.md) · [Installation Guide](./docs/INSTALL.md) · [AI Install Prompts](./docs/AI_INSTALL_PROMPTS.md)
+
+</div>
+
+<p align="center">
+  <img src="./assets/hero-showcase.png" alt="Antigravity Mobile Simulators — iOS Simulator & Android Emulator live inside Antigravity" width="100%" />
+</p>
+
+---
+
+## Why Antigravity Mobile Simulators?
+
+Switch less. Ship mobile apps faster. **Antigravity Mobile Simulators** brings both **iOS Simulator** and **Android Emulator** directly into Antigravity's **Side Pane** and **Global Sidebar** — with a unified **AGY Minimal** dark interface, hardware-accelerated **60/120fps H.264** streaming, click-to-attach **UI Inspectors**, and **26 agent-callable MCP tools** so your AI coding agent can see, tap, type, inspect, mock sensors, and debug mobile apps right alongside your code.
+
+- **Zero floating windows** — Boot iOS Simulators headless via CoreSimulator or Android AVDs embedded (`-no-window`), rendered natively inside Antigravity.
+- **Native-feeling 60/120fps interactivity** — Hardware VideoToolbox H.264 on iOS (`sim-streamer`) and `scrcpy-server` H.264 on Android, decoded directly on GPU via WebCodecs (`VideoDecoder` + `<canvas>`).
+- **Point & Attach UI Inspector** — Hover over any UI element, inspect its accessibility/view hierarchy, and attach a cropped screenshot + component metadata straight into your Antigravity chat prompt.
+- **Synchronized Multi-Pane Sessions** — Open simulators simultaneously in the Global Sidebar and any conversation Side Pane with instant real-time state sync (boot, stop, switch device, rotate, settings).
+- **Autonomous AI QA & Debugging** — 13 iOS MCP tools + 13 Android MCP tools with companion `SKILL.md` guides and `AGENTS.md` rules so Antigravity agents operate simulators accurately out of the box.
+
+---
+
+## Highlights & Feature Matrix
+
+| Capability | iOS Simulator (`plugins/ios-simulator`) | Android Emulator (`plugins/android-emulator`) |
+| :--- | :--- | :--- |
+| **Platform Support** | macOS (Apple Silicon & Intel, Xcode required) | macOS & Linux (Android SDK + Emulator or USB device) |
+| **Video Streaming** | **60 / 120 FPS H.264** via native VideoToolbox `sim-streamer` (`FBSimulatorControl`) + auto fallback | **60 / 120 FPS H.264** via `scrcpy-server` + WebCodecs GPU canvas + automatic `adb screencap` fallback |
+| **Direct Input** | Click/tap, long-press, drag/swipe, mouse/trackpad scroll, `⌥`+drag pinch, full keyboard + Vietnamese/Unicode paste | Click/tap, long-press, drag/swipe, scroll wheel, multi-touch pinch (`⌥`+drag / trackpad), keyboard + Unicode paste |
+| **Device Controls** | Home, Lock/Wake, Rotate, Dark/Light Mode, Volume Up/Down, Ring/Silent, Clean `9:41` Status Bar | Power, Volume Up/Down/Mute, Rotate L/R, Back/Home/Recents, Notifications, Dark Mode, Screenshot, Screen Record |
+| **Resizable Action Rail** | Compact icon bar ↔ expandable labeled toolbar with keyboard shortcuts | Compact icon bar ↔ expandable labeled toolbar (Android Studio Running Devices parity) |
+| **UI Inspector → Chat** | Live Accessibility overlay (`AXLabel`, `AXUniqueId`, `AXValue`, logical pt) + **Attach to Chat** | Live Android View Hierarchy overlay (`resource-id`, `content-desc`, `text`, px bounds) + **Attach to Chat** |
+| **Extended Controls** | Apps & Deep Links drawer, simulated GPS, privacy grants, clipboard, simulated APNs push | Full **Extended Controls** drawer: **GPS (Quick + Custom Presets)**, Battery, Cellular/Network, Phone/SMS, Fingerprint, Snapshots, Dev Toggles |
+| **Logs & Diagnostics** | Unified simulator logs (`read_logs` with process/predicate filter) | Interactive **Logcat Viewer** (level filter, noise suppressor, search, one-click attach to chat) + `read_logs` MCP tool |
+| **Headless / Embedded Boot** | Works even with `Simulator.app` closed or minimized | **Boot Embedded** (`-no-window`), Cold Boot, Windowed Boot, Wipe Data, Stop AVD |
+| **Multi-Pane Sync** | Seamless Side Pane & Global Sidebar state updates | Real-time WebSocket Event Sync Bus across Side Pane & Global Sidebar |
+
+---
+
+## Visual Tour
+
+### iOS Simulator & Android Emulator Side Panes (AGY Minimal UI)
+
+<table>
+  <tr>
+    <td width="50%">
+      <img src="./assets/ios-simulator-preview.png" alt="iOS Simulator Plugin with expanded AGY Minimal action rail" />
+      <p align="center"><sub><b>iOS Simulator</b> — Rounded Dynamic Island bezel, 60/120fps VideoToolbox H.264, expandable toolbar with audio & hardware controls.</sub></p>
+    </td>
+    <td width="50%">
+      <img src="./assets/android-emulator-preview.png" alt="Android Emulator Plugin with expanded AGY Minimal action rail" />
+      <p align="center"><sub><b>Android Emulator</b> — Embedded Pixel bezel, 60/120fps scrcpy H.264, full Android Studio Running Devices controls.</sub></p>
+    </td>
+  </tr>
+</table>
+
+### Android Extended Controls & Structured Logcat Viewer
+
+<table>
+  <tr>
+    <td width="50%">
+      <img src="./assets/android-extended-controls.png" alt="Android Extended Controls Drawer — GPS Quick Presets and Custom Locations" />
+      <p align="center"><sub><b>Extended Controls</b> — GPS Quick & Custom Saved Presets, Battery, Network, Phone/SMS, Fingerprint, Snapshots & Dev Toggles.</sub></p>
+    </td>
+    <td width="50%">
+      <img src="./assets/android-logcat.png" alt="Android Logcat Viewer with level filter and noise suppression" />
+      <p align="center"><sub><b>Structured Logcat</b> — Level pills (E/W/I/D), automatic emulator noise filtering, search, and one-click Attach to Chat.</sub></p>
+    </td>
+  </tr>
+</table>
+
+---
+
+## 30-Second Quick Start
+
+### Prerequisites
+
+- **Node.js 20+** and **npm**
+- **Google Antigravity** installed
+- **For iOS Simulator (macOS)**: Xcode + at least one iOS Simulator runtime (`xcrun simctl`), and [AXe](https://github.com/cameroncooke/axe) (`brew install cameroncooke/axe/axe`)
+- **For Android Emulator (macOS / Linux)**: Android SDK (`adb`, `emulator`) with at least one AVD (or a connected USB device), and [scrcpy](https://github.com/Genymobile/scrcpy) (`brew install scrcpy` or `sudo apt install scrcpy`)
+
+### Option A — One-Command Install (Recommended)
+
+```bash
+git clone https://github.com/hainmzxcv/antigravity-mobile-simulators.git
+cd antigravity-mobile-simulators
+
+# Install both plugins + auto-install Homebrew deps (axe, scrcpy) + build UI & native streamer
+./scripts/install.sh --all --install-deps -y
+
+# Verify your environment and plugin installation
+./scripts/doctor.sh
+```
+
+Want to install only one platform?
+
+```bash
+./scripts/install.sh --ios --install-deps -y      # macOS iOS Simulator only
+./scripts/install.sh --android --install-deps -y  # macOS / Linux Android Emulator only
+```
+
+After installation, reload or restart **Antigravity** — both **iOS Simulator** and **Android Emulator** will appear automatically in your sidebar and plugin list.
+
+### Option B — Let Your AI Agent Install It (1-Prompt Setup)
+
+Copy and paste this prompt directly into **Antigravity**:
+
+```text
+Clone https://github.com/hainmzxcv/antigravity-mobile-simulators.git into ~/workspace/antigravity-mobile-simulators, run `./scripts/install.sh --all --install-deps -y` (or `--android` if not on macOS), verify everything passes with `./scripts/doctor.sh`, fix any warnings, and open the simulator side pane once ready.
+```
+
+> See **[docs/AI_INSTALL_PROMPTS.md](./docs/AI_INSTALL_PROMPTS.md)** for ready-to-use English & Vietnamese prompts covering single-platform installs, upgrades, diagnostics, and AI-driven mobile QA workflows.
+> See **[docs/INSTALL.md](./docs/INSTALL.md)** for full manual installation, upgrade, uninstall, and troubleshooting instructions.
+
+---
+
+## Architecture
+
+Each plugin runs as an independent, self-contained **Antigravity MCP Plugin** (`plugin.json` + `mcp_config.json` + `skills/` + `rules/AGENTS.md`) pairing a stdio MCP Server with a local loopback streaming bridge (`127.0.0.1`) for zero-copy binary H.264 delivery:
+
+```mermaid
+flowchart LR
+    subgraph AGY["Google Antigravity"]
+        Agent["AI Agent\n(26 MCP Tools + Skills + Rules)"]
+        Pane["Side Pane & Global Sidebar\n(AGY Minimal · WebCodecs Canvas)"]
+    end
+
+    subgraph IOS["ios-simulator Plugin (macOS)"]
+        IosMcp["MCP Server\n(Node.js · stdio)"]
+        SimStream["sim-streamer\n(ObjC · VideoToolbox H.264)"]
+        SimCtl["AXe CLI + xcrun simctl\n(HID Touch · Accessibility)"]
+    end
+
+    subgraph AND["android-emulator Plugin (macOS / Linux)"]
+        AndMcp["MCP Server\n(Node.js · stdio + Sync Bus)"]
+        Scrcpy["scrcpy-server\n(H.264 Stream + Control)"]
+        Adb["adb + Emulator Console\n(AVD · Extended Controls · Logcat)"]
+    end
+
+    Agent <-->|"JSON-RPC (stdio)"| IosMcp
+    Agent <-->|"JSON-RPC (stdio)"| AndMcp
+    Pane <-->|"MCP App + Local WS (H.264)"| IosMcp
+    Pane <-->|"MCP App + Local WS (H.264 + Sync)"| AndMcp
+    IosMcp --> SimStream
+    IosMcp --> SimCtl
+    AndMcp --> Scrcpy
+    AndMcp --> Adb
+```
+
+---
+
+## MCP Tools Reference
+
+Both plugins expose a clean, symmetric set of **13 agent-callable MCP tools each (26 tools total)** so AI agents can drive iOS and Android using consistent mental models:
+
+| Tool Category | iOS Simulator (`ios-simulator_sim`) | Android Emulator (`android-emulator_emu`) | Key Capabilities |
+| :--- | :--- | :--- | :--- |
+| **Interactive Pane** | `open_simulator` | `open_emulator` | Opens live interactive side pane / sidebar view |
+| **Lifecycle** | `list_simulators`<br>`boot_simulator`<br>`shutdown_simulator` | `list_emulators`<br>`boot_emulator`<br>`shutdown_emulator` | Discover runtimes/AVDs, headless/embedded boot, cold boot, wipe data, stop |
+| **Vision & Inspect** | `screenshot`<br>`describe_ui` | `screenshot`<br>`describe_ui` | Capture crisp PNGs; query full/compact/point accessibility & Android view trees |
+| **Touch & Gestures** | `tap`<br>`swipe` | `tap`<br>`swipe` | Tap by coordinates or semantic `label`/`id`/`text`; swipe, scroll, `untilLabel`/`untilText` |
+| **Input & Hardware** | `type_text`<br>`press_button` | `type_text`<br>`press_button` | Fast keyboard input (ASCII + Unicode), Home/Back/Recents/Lock/Power/Volume/Rotate |
+| **Apps & Links** | `app_control` | `app_control` | List, install (`.app`/`.apk`), uninstall, launch, terminate, deep links (`open_url`) |
+| **Environment** | `device_settings` | `device_settings` | Dark/light mode, mock GPS, battery, cellular, SMS/call, fingerprint, clipboard, push, snapshots, status bar |
+| **Diagnostics** | `read_logs` | `read_logs` | Filtered iOS unified logs & Android Logcat by tag, process, priority, or pattern |
+
+---
+
+## Repository Structure
+
+```text
+antigravity-mobile-simulators/
+├── assets/                          # 2x Retina screenshots for documentation
+├── docs/
+│   ├── INSTALL.md                   # Detailed installation & troubleshooting guide (EN)
+│   ├── INSTALL.vi.md                # Hướng dẫn cài đặt & xử lý lỗi chi tiết (VI)
+│   └── AI_INSTALL_PROMPTS.md        # Copy-paste AI agent install & QA prompts (EN + VI)
+├── plugins/
+│   ├── ios-simulator/               # Standalone iOS Simulator Antigravity plugin
+│   │   ├── bin/                     # Portable Node launcher (sim-streamer built locally)
+│   │   ├── native/                  # Objective-C VideoToolbox H.264 streamer (sim_streamer.m)
+│   │   ├── rules/                   # AGENTS.md behavioral guidance
+│   │   ├── scripts/                 # build-native.sh (auto-detects AXe frameworks)
+│   │   ├── server/                  # MCP server, AXe/simctl wrappers, WS streamer
+│   │   ├── skills/                  # Antigravity skill definition (SKILL.md)
+│   │   ├── ui/                      # AGY Minimal WebCodecs single-file bundle + sources
+│   │   └── plugin.json              # Antigravity plugin manifest
+│   └── android-emulator/            # Standalone Android Emulator Antigravity plugin
+│       ├── bin/                     # Portable Node + ANDROID_HOME auto-detect launcher
+│       ├── rules/                   # AGENTS.md behavioral guidance
+│       ├── server/                  # MCP server, adb/emulator/scrcpy bridge, WS Sync Bus
+│       ├── skills/                  # Antigravity skill definition (SKILL.md)
+│       ├── ui/                      # AGY Minimal WebCodecs single-file bundle + sources
+│       └── plugin.json              # Antigravity plugin manifest
+├── scripts/
+│   ├── install.sh                   # Unified installer (--all, --ios, --android, --symlink, --install-deps)
+│   ├── doctor.sh                    # Environment & installation health checker
+│   └── uninstall.sh                 # Clean uninstaller
+├── LICENSE                          # MIT License
+├── README.md                        # English README
+└── README.vi.md                     # Vietnamese README
+```
+
+---
+
+## Development & Contributing
+
+Use `--symlink` mode so edits in this repository take effect immediately inside Antigravity without re-copying files:
+
+```bash
+./scripts/install.sh --all --symlink -y
+```
+
+### Rebuilding Plugin Bundles
+
+```bash
+# Rebuild iOS Simulator UI bundle & native VideoToolbox H.264 streamer
+cd plugins/ios-simulator
+npm run build:ui
+npm run build:native
+
+# Rebuild Android Emulator UI bundle
+cd ../android-emulator
+npm run build:ui
+```
+
+Contributions, bug reports, and pull requests are welcome! Before opening a PR, please run `./scripts/doctor.sh` and ensure neither plugin contains hardcoded user paths or machine-specific binaries.
+
+---
+
+## Credits & License
+
+- iOS HID interaction & CoreSimulator frameworks powered by [AXe](https://github.com/cameroncooke/axe) / [idb / FBSimulatorControl](https://github.com/facebook/idb).
+- Android hardware H.264 screen streaming powered by [scrcpy](https://github.com/Genymobile/scrcpy).
+- Built with the **AGY Minimal** UI design system for [Google Antigravity](https://antigravity.google).
+- Released under the **[MIT License](./LICENSE)**.

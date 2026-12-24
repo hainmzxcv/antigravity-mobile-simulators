@@ -1,0 +1,68 @@
+#!/bin/bash
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PLUGIN_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+
+# Auto-detect Android SDK on macOS and Linux
+if [ -n "${ANDROID_HOME:-}" ]; then
+  ANDROID_SDK="$ANDROID_HOME"
+elif [ -n "${ANDROID_SDK_ROOT:-}" ]; then
+  ANDROID_SDK="$ANDROID_SDK_ROOT"
+elif [ -d "$HOME/Library/Android/sdk" ]; then
+  ANDROID_SDK="$HOME/Library/Android/sdk"
+elif [ -d "$HOME/Android/Sdk" ]; then
+  ANDROID_SDK="$HOME/Android/Sdk"
+else
+  ANDROID_SDK="$HOME/Library/Android/sdk"
+fi
+
+export ANDROID_HOME="$ANDROID_SDK"
+export ANDROID_SDK_ROOT="$ANDROID_SDK"
+export PATH="${ANDROID_SDK}/platform-tools:${ANDROID_SDK}/emulator:${ANDROID_SDK}/cmdline-tools/latest/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:${PATH:-}"
+
+find_node() {
+  if command -v node >/dev/null 2>&1; then
+    command -v node
+    return 0
+  fi
+
+  local candidates=(
+    "$HOME/.volta/bin/node"
+    "$HOME/.asdf/shims/node"
+    "$HOME/.local/share/mise/shims/node"
+    "/opt/homebrew/bin/node"
+    "/usr/local/bin/node"
+  )
+  for c in "${candidates[@]}"; do
+    if [ -x "$c" ]; then
+      echo "$c"
+      return 0
+    fi
+  done
+
+  local nvm_latest=""
+  nvm_latest="$(ls -1d "$HOME"/.nvm/versions/node/*/bin/node 2>/dev/null | sort -V | tail -n 1 || true)"
+  if [ -n "$nvm_latest" ] && [ -x "$nvm_latest" ]; then
+    echo "$nvm_latest"
+    return 0
+  fi
+
+  local fnm_latest=""
+  fnm_latest="$(ls -1d "$HOME"/.local/share/fnm/node-versions/*/installation/bin/node "$HOME"/Library/Application\ Support/fnm/node-versions/*/installation/bin/node 2>/dev/null | sort -V | tail -n 1 || true)"
+  if [ -n "$fnm_latest" ] && [ -x "$fnm_latest" ]; then
+    echo "$fnm_latest"
+    return 0
+  fi
+
+  return 1
+}
+
+NODE_BIN="$(find_node || true)"
+if [ -z "$NODE_BIN" ]; then
+  echo "Error: Node.js 20+ not found in PATH, Homebrew, nvm, fnm, volta, asdf, or mise." >&2
+  exit 1
+fi
+
+export PATH="$(dirname "$NODE_BIN"):${PATH}"
+exec "$NODE_BIN" "${PLUGIN_ROOT}/server/index.mjs" "$@"

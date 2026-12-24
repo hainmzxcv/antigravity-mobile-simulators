@@ -1,0 +1,249 @@
+<div align="center">
+
+# Antigravity Mobile Simulators
+
+**Bộ plugin iOS Simulator & Android Emulator 60/120fps tích hợp trực tiếp vào Google Antigravity.**
+
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
+[![Platform](https://img.shields.io/badge/Platform-macOS%20%7C%20Linux-1f2328.svg)](#tính-năng-nổi-bật)
+[![Antigravity](https://img.shields.io/badge/Antigravity-MCP%20Apps-6366f1.svg)](#kiến-trúc-hệ-thống)
+[![Streaming](https://img.shields.io/badge/Streaming-60%20%2F%20120%20FPS%20H.264-22c55e.svg)](#tính-năng-nổi-bật)
+[![MCP Tools](https://img.shields.io/badge/MCP%20Tools-26%20Tools-f59e0b.svg)](#danh-sách-26-mcp-tools)
+
+[English](./README.md) · **Tiếng Việt** · [Hướng dẫn cài đặt](./docs/INSTALL.vi.md) · [Prompt cho AI](./docs/AI_INSTALL_PROMPTS.md)
+
+</div>
+
+<p align="center">
+  <img src="./assets/hero-showcase.png" alt="Antigravity Mobile Simulators — iOS Simulator & Android Emulator chạy trực tiếp trong Antigravity" width="100%" />
+</p>
+
+---
+
+## Giới thiệu
+
+**Antigravity Mobile Simulators** mang cả **iOS Simulator** và **Android Emulator** vào trực tiếp **Side Pane** và **Global Sidebar** của Google Antigravity — giúp bạn lập trình, kiểm thử và để AI tương tác trực tiếp với ứng dụng mobile trên cùng một cửa sổ mà không cần chuyển qua lại với Simulator.app hay Android Studio.
+
+- **Không cửa sổ nổi (Embedded / Headless)** — Chạy iOS Simulator ngay cả khi tắt `Simulator.app` và khởi động Android AVD ở chế độ nhúng (`-no-window`) ngay trong giao diện Antigravity.
+- **Mượt 60/120fps chuẩn native** — Stream phần cứng H.264 bằng VideoToolbox trên iOS (`sim-streamer`) và `scrcpy-server` trên Android, giải mã trực tiếp bằng GPU qua WebCodecs (`VideoDecoder` + `<canvas>`).
+- **UI Inspector → Đính kèm thẳng vào Chat** — Di chuột soi từng thành phần giao diện (`AXLabel`/`AXUniqueId` trên iOS, `resource-id`/`content-desc` trên Android) và gửi ảnh cắt kèm metadata component vào khung chat để AI sửa code chính xác.
+- **Đồng bộ đa cửa sổ theo thời gian thực** — Mở đồng thời ở Global Sidebar và Side Pane trong cuộc hội thoại, tự động đồng bộ trạng thái boot, tắt máy, đổi thiết bị và cài đặt ngay lập tức.
+- **26 MCP Tools cho AI tự động hóa** — Kèm sẵn `SKILL.md` và `AGENTS.md` để AI Agent trong Antigravity tự chụp màn hình, đọc cây giao diện, bấm, cuộn, nhập liệu, giả lập GPS/Pin/Mạng và đọc Logcat.
+
+---
+
+## Tính năng nổi bật
+
+| Tính năng | iOS Simulator (`plugins/ios-simulator`) | Android Emulator (`plugins/android-emulator`) |
+| :--- | :--- | :--- |
+| **Hệ điều hành** | macOS (Apple Silicon & Intel, yêu cầu Xcode) | macOS & Linux (Android SDK + Emulator hoặc máy thật USB) |
+| **Stream màn hình** | **60 / 120 FPS H.264** qua native VideoToolbox `sim-streamer` (`FBSimulatorControl`) + tự fallback | **60 / 120 FPS H.264** qua `scrcpy-server` + WebCodecs GPU canvas + tự fallback `adb screencap` |
+| **Thao tác chuột & phím** | Chạm, nhấn giữ, kéo vuốt, cuộn chuột/trackpad, zoom 2 ngón (`⌥`+kéo), gõ phím trực tiếp + hỗ trợ tiếng Việt/Unicode | Chạm, nhấn giữ, kéo vuốt, cuộn chuột, zoom đa điểm (`⌥`+kéo / trackpad), gõ phím + hỗ trợ tiếng Việt/Unicode |
+| **Phím cứng & Thiết bị** | Home, Khóa/Mở, Xoay màn hình, Dark/Light Mode, Tăng/Giảm âm lượng, Rung/Im lặng, Status Bar `9:41` | Nguồn, Tăng/Giảm/Tắt âm lượng, Xoay trái/phải, Back/Home/Recents, Thông báo, Dark Mode, Chụp ảnh, Quay video |
+| **Thanh công cụ kéo giãn** | Thu gọn icon ↔ Kéo mở rộng hiện đầy đủ nhãn & phím tắt (AGY Minimal UI) | Thu gọn icon ↔ Kéo mở rộng hiện đầy đủ nhãn (chuẩn Android Studio Running Devices) |
+| **UI Inspector → Chat** | Soi cây Accessibility trực tiếp trên màn hình + **Attach to Chat** | Soi Android View Hierarchy trực tiếp trên màn hình + **Attach to Chat** |
+| **Extended Controls** | Trình quản lý Apps & Deep Links, giả lập GPS, quyền riêng tư, clipboard, gửi Push APNs | Đầy đủ **Extended Controls**: **GPS (Quick + Custom Presets)**, Pin, Mạng di động, Cuộc gọi/SMS, Vân tay, Snapshots, Dev Toggles |
+| **Log & Chẩn đoán** | Đọc unified simulator logs (`read_logs` theo process/predicate) | Trình xem **Logcat trực quan** (lọc mức độ E/W/I/D, tự ẩn log rác, tìm kiếm, Attach to Chat) + tool `read_logs` |
+| **Chế độ khởi động** | Chạy ngầm không cần mở cửa sổ `Simulator.app` | **Boot Embedded** (`-no-window`), Cold Boot, Windowed Boot, Wipe Data, Stop AVD |
+| **Đồng bộ giao diện** | Tự động đồng bộ giữa Side Pane & Global Sidebar | WebSocket Event Sync Bus đồng bộ tức thời giữa mọi phiên đang mở |
+
+---
+
+## Hình ảnh thực tế
+
+### Giao diện iOS Simulator & Android Emulator (AGY Minimal UI)
+
+<table>
+  <tr>
+    <td width="50%">
+      <img src="./assets/ios-simulator-preview.png" alt="Plugin iOS Simulator với thanh công cụ kéo mở rộng chuẩn AGY Minimal" />
+      <p align="center"><sub><b>iOS Simulator</b> — Khung viền bo tròn Dynamic Island, stream H.264 60/120fps, thanh công cụ mở rộng đầy đủ nút âm lượng & phím cứng.</sub></p>
+    </td>
+    <td width="50%">
+      <img src="./assets/android-emulator-preview.png" alt="Plugin Android Emulator với thanh công cụ kéo mở rộng chuẩn AGY Minimal" />
+      <p align="center"><sub><b>Android Emulator</b> — Khung Pixel nhúng trực tiếp, stream scrcpy H.264 60/120fps, đầy đủ tính năng như Android Studio.</sub></p>
+    </td>
+  </tr>
+</table>
+
+### Android Extended Controls & Trình xem Logcat
+
+<table>
+  <tr>
+    <td width="50%">
+      <img src="./assets/android-extended-controls.png" alt="Extended Controls trên Android Emulator — GPS Quick Presets và Custom Locations" />
+      <p align="center"><sub><b>Extended Controls</b> — Giả lập GPS (Quick Presets & Custom Presets lưu riêng), Pin, Mạng, Cuộc gọi/SMS, Vân tay, Snapshots & Dev Toggles.</sub></p>
+    </td>
+    <td width="50%">
+      <img src="./assets/android-logcat.png" alt="Trình xem Logcat phân cấp màu rõ ràng và tự lọc nhiễu" />
+      <p align="center"><sub><b>Logcat trực quan</b> — Lọc theo mức độ (E/W/I/D), tự động ẩn log rác từ emulator, tìm kiếm nhanh và đính kèm ngay vào Chat.</sub></p>
+    </td>
+  </tr>
+</table>
+
+---
+
+## Cài đặt nhanh trong 30 giây
+
+### Yêu cầu môi trường
+
+- **Node.js 20+** và **npm**
+- Đã cài đặt **Google Antigravity**
+- **Cho iOS Simulator (macOS)**: Xcode + iOS Simulator runtime (`xcrun simctl`) và [AXe](https://github.com/cameroncooke/axe) (`brew install cameroncooke/axe/axe`)
+- **Cho Android Emulator (macOS / Linux)**: Android SDK (`adb`, `emulator`) + ít nhất 1 AVD (hoặc điện thoại cắm cáp USB), và [scrcpy](https://github.com/Genymobile/scrcpy) (`brew install scrcpy` hoặc `sudo apt install scrcpy`)
+
+### Cách 1 — Cài đặt tự động bằng Script (Khuyên dùng)
+
+```bash
+git clone https://github.com/hainmzxcv/antigravity-mobile-simulators.git
+cd antigravity-mobile-simulators
+
+# Cài cả 2 plugin + tự cài dependency qua Homebrew (axe, scrcpy) + build UI & native streamer
+./scripts/install.sh --all --install-deps -y
+
+# Kiểm tra sức khỏe môi trường & xác nhận cài đặt thành công
+./scripts/doctor.sh
+```
+
+Chỉ muốn cài riêng từng nền tảng?
+
+```bash
+./scripts/install.sh --ios --install-deps -y      # Chỉ cài iOS Simulator (macOS)
+./scripts/install.sh --android --install-deps -y  # Chỉ cài Android Emulator (macOS / Linux)
+```
+
+Sau khi script hoàn tất, khởi động lại **Antigravity** (nếu cần) — **iOS Simulator** và **Android Emulator** sẽ tự động xuất hiện ở thanh Sidebar bên trái.
+
+### Cách 2 — Giao cho AI Agent tự cài đặt (1 Prompt)
+
+Sao chép và dán đoạn prompt sau trực tiếp vào **Antigravity**:
+
+```text
+Hãy clone repo https://github.com/hainmzxcv/antigravity-mobile-simulators.git về ~/workspace/antigravity-mobile-simulators, chạy `./scripts/install.sh --all --install-deps -y` (hoặc `--android` nếu không phải macOS), chạy `./scripts/doctor.sh` để kiểm tra và xử lý mọi cảnh báo, sau đó mở thử Side Pane của simulator cho tôi kiểm tra.
+```
+
+> Xem thêm bộ prompt đầy đủ (cài riêng từng nền tảng, cập nhật, tự chẩn đoán lỗi, và các prompt kiểm thử mobile với AI) tại **[docs/AI_INSTALL_PROMPTS.md](./docs/AI_INSTALL_PROMPTS.md)**.
+> Xem hướng dẫn cài đặt thủ công, nâng cấp, gỡ cài đặt và xử lý lỗi chi tiết tại **[docs/INSTALL.vi.md](./docs/INSTALL.vi.md)**.
+
+---
+
+## Kiến trúc hệ thống
+
+Mỗi plugin hoạt động độc lập theo chuẩn **Antigravity MCP Plugin** (`plugin.json`, `mcp_config.json`, `skills/`, `rules/AGENTS.md`), kết hợp MCP Server qua `stdio` và kênh stream nhị phân H.264 nội bộ qua `127.0.0.1` cho độ trễ tối thiểu:
+
+```mermaid
+flowchart LR
+    subgraph AGY["Google Antigravity"]
+        Agent["AI Agent\n(26 MCP Tools + Skills + Rules)"]
+        Pane["Side Pane & Global Sidebar\n(AGY Minimal · WebCodecs Canvas)"]
+    end
+
+    subgraph IOS["Plugin ios-simulator (macOS)"]
+        IosMcp["MCP Server\n(Node.js · stdio)"]
+        SimStream["sim-streamer\n(ObjC · VideoToolbox H.264)"]
+        SimCtl["AXe CLI + xcrun simctl\n(HID Touch · Accessibility)"]
+    end
+
+    subgraph AND["Plugin android-emulator (macOS / Linux)"]
+        AndMcp["MCP Server\n(Node.js · stdio + Sync Bus)"]
+        Scrcpy["scrcpy-server\n(H.264 Stream + Control)"]
+        Adb["adb + Emulator Console\n(AVD · Extended Controls · Logcat)"]
+    end
+
+    Agent <-->|"JSON-RPC (stdio)"| IosMcp
+    Agent <-->|"JSON-RPC (stdio)"| AndMcp
+    Pane <-->|"MCP App + Local WS (H.264)"| IosMcp
+    Pane <-->|"MCP App + Local WS (H.264 + Sync)"| AndMcp
+    IosMcp --> SimStream
+    IosMcp --> SimCtl
+    AndMcp --> Scrcpy
+    AndMcp --> Adb
+```
+
+---
+
+## Danh sách 26 MCP Tools
+
+Cả hai plugin cung cấp bộ **13 MCP Tools mỗi nền tảng (tổng 26 tools)** có cấu trúc đối xứng giúp AI Agent dễ dàng thao tác đa nền tảng:
+
+| Nhóm công cụ | iOS Simulator (`ios-simulator_sim`) | Android Emulator (`android-emulator_emu`) | Chức năng chính |
+| :--- | :--- | :--- | :--- |
+| **Giao diện trực tiếp** | `open_simulator` | `open_emulator` | Mở màn hình tương tác trực tiếp ở Side Pane / Sidebar |
+| **Vòng đời máy ảo** | `list_simulators`<br>`boot_simulator`<br>`shutdown_simulator` | `list_emulators`<br>`boot_emulator`<br>`shutdown_emulator` | Liệt kê máy ảo/AVD, khởi động nhúng/headless, cold boot, wipe data, tắt máy |
+| **Hình ảnh & Soi UI** | `screenshot`<br>`describe_ui` | `screenshot`<br>`describe_ui` | Chụp ảnh màn hình PNG; trích xuất cây Accessibility / Android View XML |
+| **Chạm & Cử chỉ** | `tap`<br>`swipe` | `tap`<br>`swipe` | Chạm theo tọa độ hoặc theo `label`/`id`/`text`; vuốt, cuộn đến phần tử đích |
+| **Nhập liệu & Phím cứng** | `type_text`<br>`press_button` | `type_text`<br>`press_button` | Gõ văn bản nhanh (ASCII & tiếng Việt), Home/Back/Recents/Lock/Power/Âm lượng/Xoay |
+| **Quản lý Ứng dụng** | `app_control` | `app_control` | Liệt kê, cài đặt (`.app`/`.apk`), gỡ cài đặt, mở/tắt app, mở deep link (`open_url`) |
+| **Cài đặt & Giả lập** | `device_settings` | `device_settings` | Dark/Light mode, GPS giả lập, pin, mạng, SMS/cuộc gọi, vân tay, clipboard, push, snapshots |
+| **Nhật ký hệ thống** | `read_logs` | `read_logs` | Đọc unified logs (iOS) và Logcat (Android) có lọc theo tag, process hoặc mức độ |
+
+---
+
+## Cấu trúc thư mục
+
+```text
+antigravity-mobile-simulators/
+├── assets/                          # Ảnh chụp giao diện 2x Retina
+├── docs/
+│   ├── INSTALL.md                   # Hướng dẫn cài đặt & xử lý lỗi (Tiếng Anh)
+│   ├── INSTALL.vi.md                # Hướng dẫn cài đặt & xử lý lỗi (Tiếng Việt)
+│   └── AI_INSTALL_PROMPTS.md        # Bộ prompt mẫu cho AI cài đặt & test (Anh + Việt)
+├── plugins/
+│   ├── ios-simulator/               # Plugin iOS Simulator độc lập
+│   │   ├── bin/                     # Wrapper tự tìm Node 20+ (sim-streamer được build tại máy)
+│   │   ├── native/                  # Mã nguồn Objective-C VideoToolbox H.264 (sim_streamer.m)
+│   │   ├── rules/                   # Quy tắc hướng dẫn agent (AGENTS.md)
+│   │   ├── scripts/                 # build-native.sh tự tìm framework của AXe
+│   │   ├── server/                  # MCP server, wrapper AXe/simctl, WS streamer
+│   │   ├── skills/                  # Định nghĩa Antigravity Skill (SKILL.md)
+│   │   ├── ui/                      # Giao diện AGY Minimal (WebCodecs)
+│   │   └── plugin.json              # Manifest chuẩn Antigravity
+│   └── android-emulator/            # Plugin Android Emulator độc lập
+│       ├── bin/                     # Wrapper tự tìm Node 20+ & ANDROID_HOME
+│       ├── rules/                   # Quy tắc hướng dẫn agent (AGENTS.md)
+│       ├── server/                  # MCP server, adb/emulator/scrcpy bridge, WS Sync Bus
+│       ├── skills/                  # Định nghĩa Antigravity Skill (SKILL.md)
+│       ├── ui/                      # Giao diện AGY Minimal (WebCodecs)
+│       └── plugin.json              # Manifest chuẩn Antigravity
+├── scripts/
+│   ├── install.sh                   # Script cài đặt (--all, --ios, --android, --symlink, --install-deps)
+│   ├── doctor.sh                    # Script kiểm tra môi trường & chẩn đoán lỗi
+│   └── uninstall.sh                 # Script gỡ cài đặt gọn gàng
+├── LICENSE                          # Giấy phép MIT
+├── README.md                        # Tài liệu tiếng Anh
+└── README.vi.md                     # Tài liệu tiếng Việt
+```
+
+---
+
+## Phát triển & Đóng góp
+
+Sử dụng chế độ `--symlink` khi phát triển để mọi chỉnh sửa trong repo phản ánh ngay vào Antigravity mà không cần copy lại:
+
+```bash
+./scripts/install.sh --all --symlink -y
+```
+
+### Build lại giao diện & native streamer
+
+```bash
+# Build lại UI & native VideoToolbox streamer cho iOS Simulator
+cd plugins/ios-simulator
+npm run build:ui
+npm run build:native
+
+# Build lại UI cho Android Emulator
+cd ../android-emulator
+npm run build:ui
+```
+
+Mọi đóng góp, báo lỗi (Issue) và Pull Request đều luôn được chào đón!
+
+---
+
+## Ghi nhận & Giấy phép
+
+- Tương tác HID & CoreSimulator trên iOS sử dụng [AXe](https://github.com/cameroncooke/axe) / [idb / FBSimulatorControl](https://github.com/facebook/idb).
+- Stream H.264 phần cứng trên Android sử dụng [scrcpy](https://github.com/Genymobile/scrcpy).
+- Giao diện thiết kế theo ngôn ngữ **AGY Minimal** dành cho [Google Antigravity](https://antigravity.google).
+- Phát hành theo giấy phép **[MIT License](./LICENSE)**.

@@ -1,0 +1,1681 @@
+import { execFile, spawn } from "node:child_process";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+
+const execFileAsync = promisify(execFile);
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const SIM_STREAMER_BIN = path.resolve(__dirname, "../bin/sim-streamer");
+
+const EXEC_ENV = {
+  ...process.env,
+  PATH: `/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:${process.env.PATH || ""}`,
+};
+
+export const HID_KEYCODES = {
+  return: 40,
+  enter: 40,
+  escape: 41,
+  esc: 41,
+  backspace: 42,
+  delete: 42,
+  tab: 43,
+  space: 44,
+  right: 79,
+  arrowright: 79,
+  left: 80,
+  arrowleft: 80,
+  down: 81,
+  arrowdown: 81,
+  up: 82,
+  arrowup: 82,
+  a: 4,
+  c: 6,
+  v: 25,
+  x: 27,
+  z: 29,
+};
+
+function runCmd(cmd, args, opts = {}) {
+  const { stdin, timeout = 30000, maxBuffer = 20 * 1024 * 1024 } = opts;
+  if (stdin !== undefined) {
+    return new Promise((resolve, reject) => {
+      const child = spawn(cmd, args, { env: EXEC_ENV, stdio: ["pipe", "pipe", "pipe"] });
+      const stdoutChunks = [];
+      const stderrChunks = [];
+      let timedOut = false;
+      const timer = setTimeout(() => {
+        timedOut = true;
+        child.kill("SIGKILL");
+        reject(new Error(`Command timed out after ${timeout}ms: ${cmd} ${args.join(" ")}`));
+      }, timeout);
+      child.stdout.on("data", (d) => stdoutChunks.push(d));
+      child.stderr.on("data", (d) => stderrChunks.push(d));
+      child.on("error", (err) => {
+        clearTimeout(timer);
+        reject(err);
+      });
+      child.on("close", (code) => {
+        clearTimeout(timer);
+        if (timedOut) return;
+        const stdout = Buffer.concat(stdoutChunks).toString("utf8");
+        const stderr = Buffer.concat(stderrChunks).toString("utf8");
+        if (code !== 0) {
+          reject(new Error(stderr.trim() || stdout.trim() || `${cmd} exited with code ${code}`));
+        } else {
+          resolve({ stdout, stderr });
+        }
+      });
+      child.stdin.end(stdin);
+    });
+  }
+  return execFileAsync(cmd, args, { env: EXEC_ENV, timeout, maxBuffer });
+}
+
+function shellQuote(arg) {
+  const s = String(arg);
+  if (/^[A-Za-z0-9_./:@,=-]+$/.test(s)) return s;
+  return "'" + s.replace(/'/g, "'\\''") + "'";
+}
+
+/**
+ * Maintains a persistent `axe serve --udid <udid>` process per booted simulator
+ * so tap, swipe, describe-ui, displays, and button commands execute in milliseconds.
+ */
+class AxeServeClient {
+  constructor(udid) {
+    this.udid = udid;
+    this.proc = null;
+    this.readyPromise = null;
+    this.queue = [];
+    this.buf = "";
+    this.idleTimer = null;
+    this.closed = false;
+  }
+
+  touchIdle() {
+    if (this.idleTimer) clearTimeout(this.idleTimer);
+    this.idleTimer = setTimeout(() => this.close(), 120_000);
+    if (this.idleTimer.unref) this.idleTimer.unref();
+  }
+
+  ensureStarted() {
+    if (this.readyPromise && this.proc && !this.proc.killed && !this.closed) {
+      this.touchIdle();
+      return this.readyPromise;
+    }
+    this.closed = false;
+    this.buf = "";
+    this.queue = [];
+
+    this.readyPromise = new Promise((resolve, reject) => {
+      const proc = spawn("axe", ["serve", "--udid", this.udid], {
+        env: EXEC_ENV,
+        stdio: ["pipe", "pipe", "pipe"],
+      });
+      proc.stdin.on("error", () => {});
+      this.proc = proc;
+      let isReady = false;
+      let stderrTail = "";
+
+      const startupTimer = setTimeout(() => {
+        if (!isReady) {
+          this.close();
+          reject(new Error(`axe serve startup timed out for ${this.udid}: ${stderrTail}`));
+        }
+      }, 15_000);
+
+      proc.stderr.on("data", (d) => {
+        stderrTail = (stderrTail + d.toString("utf8")).slice(-1000);
+      });
+
+      proc.stdout.on("data", (chunk) => {
+        this.buf += chunk.toString("utf8");
+        let idx;
+        while ((idx = this.buf.indexOf("\n")) !== -1) {
+          const line = this.buf.slice(0, idx).trim();
+          this.buf = this.buf.slice(idx + 1);
+          if (!line) continue;
+          let parsed;
+          try {
+            parsed = JSON.parse(line);
+          } catch {
+            continue;
+          }
+          if (!isReady && parsed.command === "serve") {
+            clearTimeout(startupTimer);
+            if (parsed.didError) {
+              this.close();
+              reject(new Error(parsed.error?.message || "axe serve failed to start"));
+            } else {
+              isReady = true;
+              this.touchIdle();
+              resolve();
+            }
+            continue;
+          }
+          const pending = this.queue.shift();
+          if (pending) {
+            clearTimeout(pending.timer);
+            if (parsed.didError) {
+              pending.reject(new Error(parsed.error?.message || JSON.stringify(parsed)));
+            } else {
+              pending.resolve(parsed);
+            }
+          }
+        }
+      });
+
+      proc.on("error", (err) => {
+        clearTimeout(startupTimer);
+        this.failAll(err);
+        if (!isReady) reject(err);
+      });
+
+      proc.on("close", (code) => {
+        clearTimeout(startupTimer);
+        const err = new Error(`axe serve closed (code ${code})${stderrTail ? `: ${stderrTail.trim()}` : ""}`);
+        this.proc = null;
+        this.readyPromise = null;
+        this.failAll(err);
+        if (!isReady) reject(err);
+      });
+    });
+
+    return this.readyPromise;
+  }
+
+  failAll(err) {
+    while (this.queue.length > 0) {
+      const pending = this.queue.shift();
+      clearTimeout(pending.timer);
+      pending.reject(err);
+    }
+  }
+
+  async send(commandLine, timeoutMs = 20_000) {
+    await this.ensureStarted();
+    this.touchIdle();
+    return new Promise((resolve, reject) => {
+      if (!this.proc || !this.proc.stdin.writable) {
+        reject(new Error("axe serve stdin is not writable"));
+        return;
+      }
+      const timer = setTimeout(() => {
+        const idx = this.queue.findIndex((q) => q.timer === timer);
+        if (idx !== -1) this.queue.splice(idx, 1);
+        this.close();
+        reject(new Error(`axe serve command timed out: ${commandLine}`));
+      }, timeoutMs);
+      this.queue.push({ resolve, reject, timer });
+      this.proc.stdin.write(commandLine + "\n");
+    });
+  }
+
+  close() {
+    this.closed = true;
+    if (this.idleTimer) {
+      clearTimeout(this.idleTimer);
+      this.idleTimer = null;
+    }
+    const proc = this.proc;
+    this.proc = null;
+    this.readyPromise = null;
+    this.failAll(new Error("axe serve closed"));
+    if (!proc || proc.exitCode !== null) {
+      return Promise.resolve();
+    }
+    return new Promise((resolve) => {
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(killTimer);
+        resolve();
+      };
+      const killTimer = setTimeout(() => {
+        try {
+          proc.kill("SIGKILL");
+        } catch {
+          // ignore
+        }
+        done();
+      }, 1500);
+      proc.once("close", done);
+      proc.once("exit", done);
+      try {
+        proc.stdin?.end();
+      } catch {
+        // ignore
+      }
+      try {
+        proc.kill("SIGTERM");
+      } catch {
+        done();
+      }
+    });
+  }
+}
+
+/**
+ * Streams raw length-prefixed JPEG frames from `axe stream-video --format raw`
+ * and keeps only the latest frame in memory. Automatically shuts down after
+ * idle timeout so there is zero background CPU cost when the UI pane is closed.
+ */
+class FrameStream {
+  constructor(udid, { fps = 12, quality = 72, scale = 0.5 } = {}) {
+    this.udid = udid;
+    this.fps = fps;
+    this.quality = quality;
+    this.scale = scale;
+    this.proc = null;
+    this.buf = Buffer.alloc(0);
+    this.seq = 0;
+    this.latestFrame = null;
+    this.waiters = [];
+    this.lastAccessed = Date.now();
+    this.idleTimer = null;
+    this.frameTimestamps = [];
+    this.lastError = null;
+  }
+
+  matchesConfig({ fps, quality, scale }) {
+    return this.fps === fps && this.quality === quality && this.scale === scale;
+  }
+
+  touch() {
+    this.lastAccessed = Date.now();
+    if (this.idleTimer) clearTimeout(this.idleTimer);
+    this.idleTimer = setTimeout(() => this.stop(), 6500);
+    if (this.idleTimer.unref) this.idleTimer.unref();
+  }
+
+  start() {
+    this.touch();
+    if (this.proc && !this.proc.killed) return;
+    this.buf = Buffer.alloc(0);
+    this.lastError = null;
+
+    const args = [
+      "stream-video",
+      "--udid",
+      this.udid,
+      "--format",
+      "raw",
+      "--fps",
+      String(this.fps),
+      "--quality",
+      String(this.quality),
+      "--scale",
+      String(this.scale),
+    ];
+
+    const proc = spawn("axe", args, {
+      env: EXEC_ENV,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    this.proc = proc;
+
+    proc.stderr.on("data", (d) => {
+      const msg = d.toString("utf8").trim();
+      if (msg && /error/i.test(msg)) {
+        this.lastError = msg;
+      }
+    });
+
+    proc.stdout.on("data", (chunk) => {
+      this.buf = Buffer.concat([this.buf, chunk]);
+      // Guard against corrupt buffer growth
+      if (this.buf.length > 16 * 1024 * 1024) {
+        this.buf = Buffer.alloc(0);
+        return;
+      }
+      while (this.buf.length >= 4) {
+        const len = this.buf.readUInt32BE(0);
+        if (len === 0 || len > 10 * 1024 * 1024) {
+          this.buf = Buffer.alloc(0);
+          break;
+        }
+        if (this.buf.length < 4 + len) break;
+        const jpeg = Buffer.from(this.buf.subarray(4, 4 + len));
+        this.buf = this.buf.subarray(4 + len);
+        const now = Date.now();
+        this.seq += 1;
+        this.frameTimestamps.push(now);
+        while (this.frameTimestamps.length > 0 && now - this.frameTimestamps[0] > 2000) {
+          this.frameTimestamps.shift();
+        }
+        const measuredFps =
+          this.frameTimestamps.length >= 2
+            ? Math.round(
+                ((this.frameTimestamps.length - 1) * 1000) /
+                  Math.max(1, now - this.frameTimestamps[0])
+              )
+            : this.fps;
+
+        this.latestFrame = {
+          seq: this.seq,
+          base64: jpeg.toString("base64"),
+          mimeType: "image/jpeg",
+          byteLength: len,
+          timestamp: now,
+          fps: measuredFps,
+        };
+        this.flushWaiters();
+      }
+    });
+
+    proc.on("error", (err) => {
+      this.lastError = err.message;
+      this.proc = null;
+      this.flushWaiters();
+    });
+
+    proc.on("close", () => {
+      this.proc = null;
+      this.flushWaiters();
+    });
+  }
+
+  flushWaiters() {
+    while (this.waiters.length > 0) {
+      const w = this.waiters.shift();
+      clearTimeout(w.timer);
+      w.resolve(this.latestFrame);
+    }
+  }
+
+  async nextFrame(sinceSeq = 0, timeoutMs = 450) {
+    this.start();
+    if (this.latestFrame && this.latestFrame.seq > sinceSeq) {
+      return this.latestFrame;
+    }
+    return new Promise((resolve) => {
+      const waiter = {
+        resolve,
+        timer: setTimeout(() => {
+          const idx = this.waiters.indexOf(waiter);
+          if (idx !== -1) this.waiters.splice(idx, 1);
+          resolve(this.latestFrame);
+        }, timeoutMs),
+      };
+      this.waiters.push(waiter);
+    });
+  }
+
+  stop() {
+    if (this.idleTimer) {
+      clearTimeout(this.idleTimer);
+      this.idleTimer = null;
+    }
+    if (this.proc) {
+      try {
+        this.proc.kill("SIGTERM");
+      } catch {
+        // ignore
+      }
+      this.proc = null;
+    }
+    this.buf = Buffer.alloc(0);
+    this.flushWaiters();
+  }
+}
+
+export class SimulatorManager {
+  constructor() {
+    this.servePool = new Map();
+    this.axeLocks = new Map();
+    this.streams = new Map();
+    this.displayCache = new Map();
+    this.deviceTypeBundleCache = null;
+    this.chromeCache = new Map();
+    this.activeUdid = null;
+    this.axeAvailable = null;
+    this.muteSwitchState = new Map();
+
+    const cleanup = () => this.dispose();
+    process.once("SIGINT", cleanup);
+    process.once("SIGTERM", cleanup);
+    process.once("exit", cleanup);
+  }
+
+  withAxeLock(udid, fn) {
+    const prev = this.axeLocks.get(udid) || Promise.resolve();
+    const next = prev.catch(() => {}).then(() => fn());
+    this.axeLocks.set(udid, next);
+    next.finally(() => {
+      if (this.axeLocks.get(udid) === next) {
+        this.axeLocks.delete(udid);
+      }
+    });
+    return next;
+  }
+
+  async closeServe(udid) {
+    const client = this.servePool.get(udid);
+    if (!client) return;
+    this.servePool.delete(udid);
+    await client.close();
+  }
+
+  async runStandaloneAxe(udid, args, opts = {}) {
+    return this.withAxeLock(udid, async () => {
+      // AXe holds an exclusive per-simulator lock while `axe serve` is running.
+      // Close the persistent serve daemon first so standalone `axe` never collides.
+      await this.closeServe(udid);
+      return runCmd("axe", args, opts);
+    });
+  }
+
+  dispose() {
+    for (const client of this.servePool.values()) client.close();
+    this.servePool.clear();
+    for (const stream of this.streams.values()) stream.stop();
+    this.streams.clear();
+  }
+
+  async hasAxe() {
+    if (this.axeAvailable !== null) return this.axeAvailable;
+    try {
+      await runCmd("axe", ["--version"], { timeout: 5000 });
+      this.axeAvailable = true;
+    } catch {
+      this.axeAvailable = false;
+    }
+    return this.axeAvailable;
+  }
+
+  getServe(udid) {
+    let client = this.servePool.get(udid);
+    if (!client) {
+      client = new AxeServeClient(udid);
+      this.servePool.set(udid, client);
+    }
+    return client;
+  }
+
+  stopForUdid(udid) {
+    const client = this.servePool.get(udid);
+    if (client) {
+      client.close();
+      this.servePool.delete(udid);
+    }
+    const stream = this.streams.get(udid);
+    if (stream) {
+      stream.stop();
+      this.streams.delete(udid);
+    }
+    this.displayCache.delete(udid);
+  }
+
+  async listSimulators({ onlyBooted = false } = {}) {
+    const { stdout } = await runCmd("xcrun", ["simctl", "list", "devices", "available", "-j"]);
+    const raw = JSON.parse(stdout);
+    const devices = [];
+    for (const [runtimeId, list] of Object.entries(raw.devices || {})) {
+      const runtimeMatch = runtimeId.match(/SimRuntime\.([A-Za-z]+)-([\d-]+)/);
+      const platform = runtimeMatch ? runtimeMatch[1] : "iOS";
+      const osVersion = runtimeMatch ? runtimeMatch[2].replace(/-/g, ".") : runtimeId;
+      // Focus on iOS / iPadOS / tvOS / visionOS runtimes
+      for (const dev of list) {
+        if (!dev.isAvailable) continue;
+        if (onlyBooted && dev.state !== "Booted") continue;
+        devices.push({
+          udid: dev.udid,
+          name: dev.name,
+          state: dev.state,
+          platform,
+          osVersion,
+          runtime: `${platform} ${osVersion}`,
+          deviceType: (dev.deviceTypeIdentifier || "").split(".").pop() || "",
+          deviceTypeIdentifier: dev.deviceTypeIdentifier || "",
+        });
+      }
+    }
+
+    // Sort: Booted first, iOS before others, higher OS version first, iPhone before iPad
+    devices.sort((a, b) => {
+      if (a.state !== b.state) return a.state === "Booted" ? -1 : 1;
+      if (a.platform !== b.platform) return a.platform === "iOS" ? -1 : b.platform === "iOS" ? 1 : a.platform.localeCompare(b.platform);
+      const vCmp = b.osVersion.localeCompare(a.osVersion, undefined, { numeric: true });
+      if (vCmp !== 0) return vCmp;
+      const aPhone = a.name.startsWith("iPhone") ? 0 : 1;
+      const bPhone = b.name.startsWith("iPhone") ? 0 : 1;
+      if (aPhone !== bPhone) return aPhone - bPhone;
+      return a.name.localeCompare(b.name);
+    });
+
+    return devices;
+  }
+
+  async getDeviceTypeBundles() {
+    if (this.deviceTypeBundleCache) return this.deviceTypeBundleCache;
+    try {
+      const { stdout } = await runCmd("xcrun", ["simctl", "list", "devicetypes", "-j"], { timeout: 10_000 });
+      const parsed = JSON.parse(stdout);
+      const map = new Map();
+      for (const dt of parsed.devicetypes || []) {
+        if (dt.identifier && dt.bundlePath) {
+          map.set(dt.identifier, dt.bundlePath);
+        }
+        if (dt.name && dt.bundlePath) {
+          map.set(dt.name.toLowerCase(), dt.bundlePath);
+        }
+      }
+      this.deviceTypeBundleCache = map;
+      return map;
+    } catch {
+      return new Map();
+    }
+  }
+
+  async getDeviceChrome(deviceTypeIdentifier, fallbackName = "") {
+    const cacheKey = deviceTypeIdentifier || fallbackName || "default";
+    if (this.chromeCache.has(cacheKey)) {
+      return this.chromeCache.get(cacheKey);
+    }
+
+    const bundles = await this.getDeviceTypeBundles();
+    const bundlePath =
+      (deviceTypeIdentifier && bundles.get(deviceTypeIdentifier)) ||
+      (fallbackName && bundles.get(fallbackName.toLowerCase())) ||
+      null;
+
+    let chrome = null;
+    if (bundlePath) {
+      try {
+        const capPath = path.join(bundlePath, "Contents", "Resources", "capabilities.plist");
+        const profPath = path.join(bundlePath, "Contents", "Resources", "profile.plist");
+        const [capRes, profRes] = await Promise.all([
+          runCmd("plutil", ["-convert", "json", "-o", "-", capPath], { timeout: 4000 }).catch(() => null),
+          runCmd("plutil", ["-convert", "json", "-o", "-", profPath], { timeout: 4000 }).catch(() => null),
+        ]);
+        const caps = capRes ? JSON.parse(capRes.stdout)?.capabilities || {} : {};
+        const prof = profRes ? JSON.parse(profRes.stdout) || {} : {};
+        const scale = Number(prof.mainScreenScale) || 3;
+        const nativeWidth = prof.mainScreenWidth ? Math.round(Number(prof.mainScreenWidth) / scale) : null;
+        const nativeHeight = prof.mainScreenHeight ? Math.round(Number(prof.mainScreenHeight) / scale) : null;
+        chrome = {
+          cornerRadius: typeof caps.DeviceCornerRadius === "number" ? caps.DeviceCornerRadius : null,
+          dynamicIsland: Boolean(caps.DeviceSupportsDynamicIsland),
+          thinBezel: caps.HasThinBezel !== false,
+          homeButtonType: typeof caps.HomeButtonType === "number" ? caps.HomeButtonType : 2,
+          ringerSwitch: Boolean(caps["ringer-switch"]),
+          actionButton: Boolean(caps.RingerButtonCapability),
+          idiom: caps.idiom || (/iPad/i.test(fallbackName) ? "pad" : "phone"),
+          nativeWidth,
+          nativeHeight,
+        };
+      } catch {
+        chrome = null;
+      }
+    }
+
+    if (!chrome) {
+      const name = String(fallbackName || deviceTypeIdentifier || "");
+      const isPad = /iPad/i.test(name);
+      const isSE = /\bSE\b|iPhone\s*[678]\b/i.test(name);
+      chrome = {
+        cornerRadius: isPad ? 24 : isSE ? 0 : /17|Air/i.test(name) ? 62 : /15|16\s*Pro/i.test(name) ? 55 : 47.33,
+        dynamicIsland: !isPad && !isSE && !/16e|14\b|13\b|12\b|11\b|X/i.test(name),
+        thinBezel: !isSE,
+        homeButtonType: isSE ? 1 : 2,
+        idiom: isPad ? "pad" : "phone",
+        nativeWidth: null,
+        nativeHeight: null,
+      };
+    }
+
+    this.chromeCache.set(cacheKey, chrome);
+    return chrome;
+  }
+
+  async resolveUdid(udidOrName, { requireBooted = true } = {}) {
+    const devices = await this.listSimulators();
+    const uuidRe = /^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$/i;
+
+    if (udidOrName) {
+      if (uuidRe.test(udidOrName)) {
+        const match = devices.find((d) => d.udid.toUpperCase() === udidOrName.toUpperCase());
+        if (!match) throw new Error(`Simulator UDID not found: ${udidOrName}`);
+        if (requireBooted && match.state !== "Booted") {
+          throw new Error(`Simulator "${match.name}" (${match.udid}) is ${match.state}. Call boot_simulator first.`);
+        }
+        this.activeUdid = match.udid;
+        return match;
+      }
+      const q = udidOrName.toLowerCase();
+      const exactBooted = devices.find((d) => d.state === "Booted" && d.name.toLowerCase() === q);
+      if (exactBooted) {
+        this.activeUdid = exactBooted.udid;
+        return exactBooted;
+      }
+      const partialBooted = devices.find((d) => d.state === "Booted" && d.name.toLowerCase().includes(q));
+      if (partialBooted) {
+        this.activeUdid = partialBooted.udid;
+        return partialBooted;
+      }
+      const anyMatch =
+        devices.find((d) => d.name.toLowerCase() === q) ||
+        devices.find((d) => d.name.toLowerCase().includes(q));
+      if (!anyMatch) {
+        throw new Error(`No simulator matching "${udidOrName}". Available: ${devices.slice(0, 8).map((d) => d.name).join(", ")}`);
+      }
+      if (requireBooted && anyMatch.state !== "Booted") {
+        throw new Error(`Simulator "${anyMatch.name}" (${anyMatch.udid}) is ${anyMatch.state}. Call boot_simulator first.`);
+      }
+      this.activeUdid = anyMatch.udid;
+      return anyMatch;
+    }
+
+    // Prefer remembered activeUdid if still booted
+    if (this.activeUdid) {
+      const current = devices.find((d) => d.udid === this.activeUdid && d.state === "Booted");
+      if (current) return current;
+    }
+
+    const booted = devices.find((d) => d.state === "Booted");
+    if (booted) {
+      this.activeUdid = booted.udid;
+      return booted;
+    }
+
+    if (!requireBooted && devices.length > 0) {
+      return devices[0];
+    }
+
+    const sample = devices
+      .slice(0, 5)
+      .map((d) => `${d.name} (${d.runtime}) [${d.udid}]`)
+      .join("; ");
+    throw new Error(`No booted iOS Simulator found. Call boot_simulator first. Available devices: ${sample}`);
+  }
+
+  async bootSimulator(udidOrName) {
+    const target = await this.resolveUdid(udidOrName, { requireBooted: false });
+    if (target.state !== "Booted") {
+      try {
+        await runCmd("xcrun", ["simctl", "boot", target.udid], { timeout: 60_000 });
+      } catch (err) {
+        if (!/Unable to boot device in current state: Booted/i.test(err.message)) {
+          throw err;
+        }
+      }
+      // Wait for simulator boot to finish
+      await runCmd("xcrun", ["simctl", "bootstatus", target.udid, "-b"], { timeout: 90_000 });
+    }
+    this.activeUdid = target.udid;
+    this.displayCache.delete(target.udid);
+    const display = await this.getDisplayInfo(target.udid).catch(() => null);
+    return {
+      ...target,
+      state: "Booted",
+      display,
+    };
+  }
+
+  async shutdownSimulator(udidOrName) {
+    if (udidOrName && udidOrName.toLowerCase() === "all") {
+      this.dispose();
+      await runCmd("xcrun", ["simctl", "shutdown", "all"], { timeout: 30_000 });
+      this.activeUdid = null;
+      return { shutDown: "all" };
+    }
+    const target = await this.resolveUdid(udidOrName, { requireBooted: false });
+    this.stopForUdid(target.udid);
+    if (target.state === "Booted") {
+      await runCmd("xcrun", ["simctl", "shutdown", target.udid], { timeout: 30_000 });
+    }
+    if (this.activeUdid === target.udid) this.activeUdid = null;
+    return { ...target, state: "Shutdown" };
+  }
+
+  async getDisplayInfo(udid, { forceRefresh = false } = {}) {
+    const cached = this.displayCache.get(udid);
+    if (!forceRefresh && cached && Date.now() - cached.ts < 3000) {
+      return cached.data;
+    }
+    if (await this.hasAxe()) {
+      try {
+        const res = await this.getServe(udid).send("displays", 10_000);
+        const screen = res.data?.result?.activeScreen;
+        if (screen) {
+          const info = {
+            width: screen.width,
+            height: screen.height,
+            scale: screen.scale || 3,
+            orientation: screen.orientation || (screen.width > screen.height ? "landscape" : "portrait"),
+            rotation: screen.rotation || 0,
+            name: res.data?.result?.name || "",
+          };
+          this.displayCache.set(udid, { ts: Date.now(), data: info });
+          return info;
+        }
+      } catch {
+        // Fallback to direct axe displays (closing axe serve first to avoid lock contention)
+        try {
+          const { stdout } = await this.runStandaloneAxe(udid, ["--output", "json", "displays", "--udid", udid], { timeout: 10_000 });
+          const parsed = JSON.parse(stdout);
+          const screen = parsed.data?.result?.activeScreen;
+          if (screen) {
+            const info = {
+              width: screen.width,
+              height: screen.height,
+              scale: screen.scale || 3,
+              orientation: screen.orientation || "portrait",
+              rotation: screen.rotation || 0,
+              name: parsed.data?.result?.name || "",
+            };
+            this.displayCache.set(udid, { ts: Date.now(), data: info });
+            return info;
+          }
+        } catch {
+          // ignore
+        }
+      }
+    }
+    return { width: 393, height: 852, scale: 3, orientation: "portrait", rotation: 0, name: "" };
+  }
+
+  async getLiveFrame(udid, { sinceSeq = 0, fps = 12, quality = 72, scale = 0.48, timeoutMs = 450 } = {}) {
+    const display = await this.getDisplayInfo(udid);
+
+    if (await this.hasAxe()) {
+      let stream = this.streams.get(udid);
+      if (stream && !stream.matchesConfig({ fps, quality, scale })) {
+        stream.stop();
+        stream = null;
+      }
+      if (!stream) {
+        // Stop streams for other UDIDs to avoid unnecessary CPU load
+        for (const [otherUdid, otherStream] of this.streams.entries()) {
+          if (otherUdid !== udid) {
+            otherStream.stop();
+            this.streams.delete(otherUdid);
+          }
+        }
+        stream = new FrameStream(udid, { fps, quality, scale });
+        this.streams.set(udid, stream);
+      }
+
+      const frame = await stream.nextFrame(sinceSeq, timeoutMs);
+      if (frame) {
+        return {
+          unchanged: frame.seq === sinceSeq,
+          seq: frame.seq,
+          dataUrl: frame.seq === sinceSeq ? undefined : `data:${frame.mimeType};base64,${frame.base64}`,
+          byteLength: frame.byteLength,
+          fps: frame.fps,
+          display,
+        };
+      }
+    }
+
+    // Fallback: single simctl screenshot
+    const shot = await this.captureScreenshot(udid, { format: "jpeg" });
+    return {
+      unchanged: false,
+      seq: sinceSeq + 1,
+      dataUrl: `data:${shot.mimeType};base64,${shot.base64}`,
+      byteLength: shot.byteLength,
+      fps: 2,
+      display,
+    };
+  }
+
+  stopStream(udid) {
+    if (udid) {
+      const s = this.streams.get(udid);
+      if (s) {
+        s.stop();
+        this.streams.delete(udid);
+      }
+    } else {
+      for (const s of this.streams.values()) s.stop();
+      this.streams.clear();
+    }
+  }
+
+  async captureScreenshot(udid, { format = "jpeg", savePath, maxWidth = 760 } = {}) {
+    const display = await this.getDisplayInfo(udid);
+    const fmt = format === "png" ? "png" : "jpeg";
+    const tmpFile = path.join(os.tmpdir(), `agy-sim-shot-${Date.now()}-${Math.random().toString(36).slice(2)}.${fmt}`);
+
+    try {
+      await runCmd("xcrun", ["simctl", "io", udid, "screenshot", `--type=${fmt}`, tmpFile], { timeout: 15_000 });
+      const rot = (((Number(display?.rotation) || 0) % 360) + 360) % 360;
+      if (rot === 90 || rot === 180 || rot === 270) {
+        try {
+          let shouldRotate = rot === 180;
+          if (!shouldRotate) {
+            const { stdout: dimsOut } = await runCmd("sips", ["-g", "pixelWidth", "-g", "pixelHeight", tmpFile], {
+              timeout: 5_000,
+            });
+            const pw = Number(dimsOut.match(/pixelWidth:\s*(\d+)/)?.[1] || 0);
+            const ph = Number(dimsOut.match(/pixelHeight:\s*(\d+)/)?.[1] || 0);
+            // simctl io screenshot emits the raw physical portrait framebuffer when rotated 90/270
+            shouldRotate = pw > 0 && ph > 0 && pw < ph;
+          }
+          if (shouldRotate) {
+            await runCmd("sips", ["-r", String(rot), tmpFile], { timeout: 10_000 });
+          }
+        } catch {
+          // keep original if sips rotation fails
+        }
+      }
+      if (savePath) {
+        await fs.mkdir(path.dirname(savePath), { recursive: true });
+        await fs.copyFile(tmpFile, savePath);
+      }
+      // Resize copy for model efficiency so image payload stays crisp and fast (< 250KB)
+      let readPath = tmpFile;
+      const resizedFile = `${tmpFile}.resized.${fmt}`;
+      if (maxWidth && maxWidth > 0) {
+        try {
+          await runCmd("sips", ["-Z", String(maxWidth), tmpFile, "--out", resizedFile], { timeout: 10_000 });
+          readPath = resizedFile;
+        } catch {
+          readPath = tmpFile;
+        }
+      }
+      const data = await fs.readFile(readPath);
+      await fs.rm(resizedFile, { force: true }).catch(() => {});
+      return {
+        base64: data.toString("base64"),
+        mimeType: fmt === "png" ? "image/png" : "image/jpeg",
+        byteLength: data.length,
+        display,
+        savedPath: savePath || null,
+      };
+    } finally {
+      await fs.rm(tmpFile, { force: true }).catch(() => {});
+    }
+  }
+
+  _isScrollBarNode(node, boundsW, boundsH) {
+    const role = node.role || node.type || "";
+    const roleDesc = node.role_description || "";
+    const label = String(node.AXLabel || node.title || "");
+    const id = node.AXUniqueId;
+    const frame = node.frame || {};
+    const x = Math.round(frame.x || 0);
+    const y = Math.round(frame.y || 0);
+    const w = Math.round(frame.width || 0);
+    const h = Math.round(frame.height || 0);
+
+    if (/ScrollBar|ScrollIndicator/i.test(role)) return true;
+    if (/scroll\s*bar|scroll\s*indicator|thanh\s*cuộn/i.test(roleDesc)) return true;
+    if (/scroll\s*bar|scroll\s*indicator|thanh\s*cuộn/i.test(label)) return true;
+
+    // iOS UIKit/SwiftUI exposes ScrollView indicators as AXSlider strips along right/bottom edges
+    if (/Slider/i.test(role) && !id) {
+      if (w <= 36 && h > boundsH * 0.25 && x >= boundsW - 44) return true;
+      if (h <= 36 && w > boundsW * 0.25 && y >= boundsH - 160 && /%$/.test(String(node.AXValue || ""))) return true;
+    }
+
+    if (!label && !id && !node.AXValue) {
+      if (w <= 22 && h > boundsH * 0.22 && x >= boundsW - 30) return true;
+      if (h <= 16 && w > boundsW * 0.22 && y >= boundsH - 26) return true;
+    }
+    return false;
+  }
+
+  _collectDescendantTexts(node, out = [], limit = 6) {
+    if (!node || out.length >= limit) return out;
+    const children = Array.isArray(node.children) ? node.children : [];
+    for (const child of children) {
+      if (out.length >= limit) break;
+      if (!child || typeof child !== "object") continue;
+      const rawLabel = String(child.AXLabel || child.title || "");
+      if (/scroll\s*bar|scroll\s*indicator|thanh\s*cuộn/i.test(rawLabel)) continue;
+      const txt = rawLabel || (typeof child.AXValue === "string" ? child.AXValue : null);
+      if (txt) {
+        const clean = String(txt).replace(/\s+/g, " ").trim();
+        if (clean && !out.includes(clean)) {
+          out.push(clean.length > 60 ? clean.slice(0, 57) + "…" : clean);
+        }
+      }
+      if (out.length < limit && Array.isArray(child.children) && child.children.length > 0) {
+        this._collectDescendantTexts(child, out, limit);
+      }
+    }
+    return out;
+  }
+
+  _nodeCrumb(node) {
+    const role = (node.role || node.type || "Element").replace(/^AX/, "");
+    const rawId = node.AXUniqueId ? String(node.AXUniqueId).split("?")[0] : "";
+    const label = node.AXLabel || node.title;
+    if (rawId) return `${role}#${rawId.length > 28 ? rawId.slice(0, 25) + "…" : rawId}`;
+    if (label) {
+      const short = String(label).replace(/\s+/g, " ").trim();
+      return `${role} "${short.length > 26 ? short.slice(0, 23) + "…" : short}"`;
+    }
+    return role;
+  }
+
+  flattenAccessibilityTree(nodes, display = null) {
+    const out = [];
+    if (!Array.isArray(nodes)) {
+      return { elements: out, appName: null, screenTitle: null, treeBounds: null };
+    }
+
+    let appName = null;
+    let screenTitle = null;
+    let treeBounds = null;
+
+    // Infer root bounds and appName from top-level AXApplication node(s)
+    for (const root of nodes) {
+      if (!root || typeof root !== "object") continue;
+      if (!appName && (/Application/i.test(root.role || root.type || ""))) {
+        appName = root.AXLabel || root.title || null;
+      }
+      if (!treeBounds && root.frame?.width > 0 && root.frame?.height > 0) {
+        treeBounds = {
+          width: Math.round(root.frame.width),
+          height: Math.round(root.frame.height),
+        };
+      }
+    }
+
+    const boundsW = treeBounds?.width || display?.width || 402;
+    const boundsH = treeBounds?.height || display?.height || 874;
+    const screenArea = Math.max(1, boundsW * boundsH);
+
+    const interactiveRoleRe =
+      /Button|TextField|SecureTextField|TextArea|SearchField|Switch|Slider|Link|Tab|TabGroup|Cell|CheckBox|RadioButton|SegmentedControl|Alert|Sheet|PopUpButton|MenuButton|Picker|Stepper|WebArea/i;
+    const containerRoleRe =
+      /Cell|Row|Card|Group|List|Table|Collection|ScrollArea|NavigationBar|Toolbar|TabBar|TabGroup|SegmentedControl|Alert|Sheet|Dialog|Form|Section|Header|Footer/i;
+
+    const seenExact = new Set();
+
+    const walk = (list, depth, parentIndex, crumbPath) => {
+      if (!Array.isArray(list)) return;
+      for (const node of list) {
+        if (!node || typeof node !== "object") continue;
+        const role = node.role || node.type || "";
+        const roleDesc = node.role_description || "";
+        const subrole = node.subrole || "";
+        const rawLabel = node.AXLabel || node.title || null;
+        const label = rawLabel !== null && rawLabel !== undefined ? String(rawLabel).trim() || null : null;
+        const id = node.AXUniqueId ? String(node.AXUniqueId).trim() || null : null;
+        const value =
+          node.AXValue !== undefined && node.AXValue !== null && node.AXValue !== ""
+            ? String(node.AXValue)
+            : null;
+        const help = node.help ? String(node.help).trim() || null : null;
+        const traits = Array.isArray(node.traits)
+          ? node.traits.filter((t) => typeof t === "string" && t.trim())
+          : [];
+        const customActions = Array.isArray(node.custom_actions)
+          ? node.custom_actions.filter((a) => typeof a === "string" && a.trim())
+          : [];
+
+        const frame = node.frame || {};
+        const x = Math.round(frame.x || 0);
+        const y = Math.round(frame.y || 0);
+        const w = Math.round(frame.width || 0);
+        const h = Math.round(frame.height || 0);
+        const area = w * h;
+
+        const isVisible =
+          w >= 4 &&
+          h >= 4 &&
+          x + w > 1 &&
+          y + h > 1 &&
+          x < boundsW - 1 &&
+          y < boundsH - 1;
+
+        // Filter out noisy iOS scrollbars & edge scroll indicators (including AXSlider scrollbars)
+        const isScrollBar = this._isScrollBarNode(node, boundsW, boundsH);
+
+        if (
+          !screenTitle &&
+          label &&
+          isVisible &&
+          !isScrollBar &&
+          y < boundsH * 0.28 &&
+          (/Heading/i.test(role) || traits.some((t) => /header/i.test(t)))
+        ) {
+          screenTitle = label;
+        }
+
+        const isRootFullScreen =
+          /Application|Window|Group|ScrollArea|WebArea/i.test(role) &&
+          area >= screenArea * 0.92;
+
+        const hasDirectInfo = Boolean(label || id || value || help || customActions.length > 0);
+        const isInteractiveRole = interactiveRoleRe.test(role);
+        const childTexts = !label && !value && Array.isArray(node.children) && node.children.length > 0
+          ? this._collectDescendantTexts(node, [], 6)
+          : [];
+
+        // Keep meaningful visual containers (rows/cards/sections) so "↑ Parent" works cleanly
+        const isMeaningfulContainer =
+          !isRootFullScreen &&
+          containerRoleRe.test(role) &&
+          area < screenArea * 0.85 &&
+          area >= 400 &&
+          childTexts.length >= 2;
+
+        const shouldEmit =
+          isVisible &&
+          !isScrollBar &&
+          !isRootFullScreen &&
+          (hasDirectInfo || isInteractiveRole || isMeaningfulContainer);
+
+        let nextParentIndex = parentIndex;
+        let nextCrumbs = crumbPath;
+
+        if (shouldEmit) {
+          // Deduplicate redundant wrappers with identical bounds + identical identity
+          const parentEl = parentIndex !== null ? out[parentIndex] : null;
+          const sameFrameAsParent =
+            parentEl &&
+            Math.abs(parentEl.frame.x - x) <= 1 &&
+            Math.abs(parentEl.frame.y - y) <= 1 &&
+            Math.abs(parentEl.frame.width - w) <= 2 &&
+            Math.abs(parentEl.frame.height - h) <= 2;
+
+          const dedupKey = `${x},${y},${w},${h}|${role}|${label || ""}|${id || ""}|${value || ""}`;
+          const isRedundantWrapper =
+            seenExact.has(dedupKey) ||
+            (sameFrameAsParent && !id && !label && !value && !isInteractiveRole);
+
+          if (!isRedundantWrapper) {
+            seenExact.add(dedupKey);
+            const visLeft = Math.max(0, x);
+            const visTop = Math.max(0, y);
+            const visRight = Math.min(boundsW, x + w);
+            const visBottom = Math.min(boundsH, y + h);
+            const cx = Math.round((visLeft + visRight) / 2);
+            const cy = Math.round((visTop + visBottom) / 2);
+
+            const crumb = this._nodeCrumb(node);
+            const fullPath = [...crumbPath, crumb];
+            const compactPath = fullPath.length > 5 ? fullPath.slice(fullPath.length - 5) : fullPath;
+
+            const index = out.length;
+            out.push({
+              index,
+              parentIndex,
+              role,
+              subrole: subrole || undefined,
+              roleDescription: roleDesc || undefined,
+              label: label || undefined,
+              id: id || undefined,
+              value: value || undefined,
+              help: help || undefined,
+              traits: traits.length > 0 ? traits : undefined,
+              customActions: customActions.length > 0 ? customActions : undefined,
+              childTexts: !label && !value && childTexts.length > 0 ? childTexts : undefined,
+              enabled: node.enabled !== false,
+              frame: { x, y, width: w, height: h },
+              cx,
+              cy,
+              depth,
+              path: compactPath,
+            });
+            nextParentIndex = index;
+            nextCrumbs = fullPath;
+          }
+        } else if (label || id || /Application|NavigationBar|TabBar|ScrollArea|Alert|Sheet/i.test(role)) {
+          nextCrumbs = [...crumbPath, this._nodeCrumb(node)];
+        }
+
+        if (Array.isArray(node.children) && node.children.length > 0) {
+          walk(node.children, depth + 1, nextParentIndex, nextCrumbs);
+        }
+      }
+    };
+
+    walk(nodes, 0, null, []);
+
+    // Collapse empty unlabeled wrapper containers that share the exact same frame
+    // as a real emitted descendant (e.g. SwiftUI AXGroup wrapping a single AXButton of identical size).
+    const sameFrame = (a, b) =>
+      Math.abs(a.frame.x - b.frame.x) <= 2 &&
+      Math.abs(a.frame.y - b.frame.y) <= 2 &&
+      Math.abs(a.frame.width - b.frame.width) <= 3 &&
+      Math.abs(a.frame.height - b.frame.height) <= 3;
+
+    const dropSet = new Set();
+    for (let i = 0; i < out.length; i++) {
+      const el = out[i];
+      const isPlainWrapper =
+        !el.label &&
+        !el.id &&
+        !el.value &&
+        !el.help &&
+        /^AX?(Group|Heading)$/i.test(el.role || "");
+      if (!isPlainWrapper) continue;
+      const hasIdenticalChild = out.some(
+        (child, j) =>
+          j !== i &&
+          child.parentIndex === i &&
+          sameFrame(el, child) &&
+          Boolean(child.label || child.id || child.value || /Button|TextField|Heading|StaticText|TabGroup|SegmentedControl/i.test(child.role || ""))
+      );
+      if (hasIdenticalChild) {
+        dropSet.add(i);
+      }
+    }
+
+    if (dropSet.size > 0) {
+      const remap = new Map();
+      const filtered = [];
+      for (let i = 0; i < out.length; i++) {
+        if (dropSet.has(i)) continue;
+        remap.set(i, filtered.length);
+        filtered.push(out[i]);
+      }
+      for (const el of filtered) {
+        let p = el.parentIndex;
+        while (p !== null && p !== undefined && dropSet.has(p)) {
+          p = out[p]?.parentIndex ?? null;
+        }
+        el.parentIndex = p !== null && p !== undefined && remap.has(p) ? remap.get(p) : null;
+        el.index = remap.get(el.index);
+      }
+      return { elements: filtered, appName, screenTitle, treeBounds };
+    }
+
+    return { elements: out, appName, screenTitle, treeBounds };
+  }
+
+  async describeUI(udid, { mode = "compact", x, y, view = "reading", web = false } = {}) {
+    if (!(await this.hasAxe())) {
+      throw new Error("AXe CLI is required for describe_ui. Install with: brew install cameroncooke/axe/axe");
+    }
+    const display = await this.getDisplayInfo(udid);
+
+    if (mode === "point" && x !== undefined && y !== undefined) {
+      const { stdout } = await this.runStandaloneAxe(udid, ["describe-ui", "--point", `${x},${y}`, "--udid", udid]);
+      return { mode, display, raw: JSON.parse(stdout) };
+    }
+
+    if (mode === "agent") {
+      const args = ["describe-ui", "--agent", "--view", view, "--udid", udid];
+      if (web) args.push("--web");
+      const { stdout } = await this.runStandaloneAxe(udid, args);
+      return { mode, display, snapshot: JSON.parse(stdout) };
+    }
+
+    // Use axe serve for speed (full keys so traits, subrole, help, custom_actions are preserved)
+    let tree;
+    try {
+      const res = await this.getServe(udid).send("describe-ui", 15_000);
+      tree = res.data?.result?.elements || res.data?.result || res.data;
+      if (!Array.isArray(tree)) {
+        const { stdout } = await this.runStandaloneAxe(udid, ["describe-ui", "--udid", udid]);
+        tree = JSON.parse(stdout);
+      }
+    } catch {
+      const { stdout } = await this.runStandaloneAxe(udid, ["describe-ui", "--udid", udid]);
+      tree = JSON.parse(stdout);
+    }
+
+    if (mode === "full") {
+      return { mode, display, tree };
+    }
+
+    const { elements, appName, screenTitle, treeBounds } = this.flattenAccessibilityTree(tree, display);
+    const effectiveDisplay =
+      treeBounds && treeBounds.width > 0 && treeBounds.height > 0
+        ? {
+            ...display,
+            width: treeBounds.width,
+            height: treeBounds.height,
+            orientation: treeBounds.width > treeBounds.height ? "landscape" : "portrait",
+          }
+        : display;
+
+    return {
+      mode: "compact",
+      display: effectiveDisplay,
+      appName: appName || undefined,
+      screenTitle: screenTitle || undefined,
+      elementCount: elements.length,
+      elements,
+    };
+  }
+
+  async tap(udid, { x, y, label, id, value, elementType, waitTimeout, count, hold, touches } = {}) {
+    if (!(await this.hasAxe())) {
+      throw new Error("AXe CLI is required for tap. Install with: brew install cameroncooke/axe/axe");
+    }
+    const args = ["tap"];
+    if (x !== undefined && y !== undefined) {
+      args.push("-x", String(Math.round(x)), "-y", String(Math.round(y)));
+    } else if (id) {
+      args.push("--id", id);
+    } else if (label) {
+      args.push("--label", label);
+    } else if (value) {
+      args.push("--value", value);
+    } else {
+      throw new Error("tap requires either (x, y) coordinates or one of label, id, value");
+    }
+
+    if (elementType) args.push("--element-type", elementType);
+    if (waitTimeout !== undefined && waitTimeout > 0) args.push("--wait-timeout", String(waitTimeout));
+    if (count !== undefined && count > 1) args.push("--count", String(count));
+    if (hold !== undefined && hold > 0) args.push("--hold", String(hold));
+    if (touches !== undefined && touches > 1) args.push("--touches", String(touches));
+
+    // Fast path through axe serve for simple coordinate/ASCII selectors
+    const isSimple = args.every((a) => !/[\r\n]/.test(a));
+    if (isSimple) {
+      try {
+        const cmdLine = args.map(shellQuote).join(" ");
+        const res = await this.getServe(udid).send(cmdLine, Math.max(15_000, ((waitTimeout || 0) + 10) * 1000));
+        return res.data?.result || { ok: true };
+      } catch (err) {
+        // If selector failed legitimately (element not found), rethrow instead of retrying
+        if (/not found|no element|timed out waiting/i.test(err.message)) throw err;
+      }
+    }
+
+    const { stdout } = await this.runStandaloneAxe(udid, ["--output", "json", ...args, "--udid", udid], {
+      timeout: Math.max(20_000, ((waitTimeout || 0) + 12) * 1000),
+    });
+    try {
+      return JSON.parse(stdout).data?.result || { ok: true };
+    } catch {
+      return { ok: true, output: stdout.trim() };
+    }
+  }
+
+  async swipe(udid, opts = {}) {
+    if (!(await this.hasAxe())) {
+      throw new Error("AXe CLI is required for swipe. Install with: brew install cameroncooke/axe/axe");
+    }
+    const {
+      gesture,
+      startX,
+      startY,
+      endX,
+      endY,
+      duration,
+      distance,
+      scale,
+      x,
+      y,
+      untilLabel,
+      untilId,
+      maxSwipes,
+      insideLabel,
+      insideId,
+    } = opts;
+
+    if (gesture) {
+      const args = ["gesture", gesture];
+      if (duration !== undefined) args.push("--duration", String(duration));
+      if (distance !== undefined) args.push("--distance", String(distance));
+      if (scale !== undefined) args.push("--scale", String(scale));
+      if (x !== undefined) args.push("-x", String(Math.round(x)));
+      if (y !== undefined) args.push("-y", String(Math.round(y)));
+      if (untilLabel) args.push("--until-label", untilLabel);
+      if (untilId) args.push("--until-id", untilId);
+      if (maxSwipes !== undefined) args.push("--max-swipes", String(maxSwipes));
+      if (insideLabel) args.push("--inside-label", insideLabel);
+      if (insideId) args.push("--inside-id", insideId);
+
+      try {
+        const res = await this.getServe(udid).send(args.map(shellQuote).join(" "), 30_000);
+        return res.data?.result || { ok: true, gesture };
+      } catch (err) {
+        if (/not found|invalid/i.test(err.message)) throw err;
+        const { stdout } = await this.runStandaloneAxe(udid, ["--output", "json", ...args, "--udid", udid], { timeout: 30_000 });
+        return { ok: true, gesture, output: stdout.trim() };
+      }
+    }
+
+    if (startX === undefined || startY === undefined || endX === undefined || endY === undefined) {
+      throw new Error("swipe requires either gesture preset or startX, startY, endX, endY");
+    }
+
+    const args = [
+      "swipe",
+      "--start-x",
+      String(Math.round(startX)),
+      "--start-y",
+      String(Math.round(startY)),
+      "--end-x",
+      String(Math.round(endX)),
+      "--end-y",
+      String(Math.round(endY)),
+    ];
+    if (duration !== undefined) args.push("--duration", String(duration));
+    if (untilLabel) args.push("--until-label", untilLabel);
+    if (untilId) args.push("--until-id", untilId);
+    if (maxSwipes !== undefined) args.push("--max-swipes", String(maxSwipes));
+
+    try {
+      const res = await this.getServe(udid).send(args.map(shellQuote).join(" "), 25_000);
+      return res.data?.result || { ok: true };
+    } catch {
+      const { stdout } = await this.runStandaloneAxe(udid, ["--output", "json", ...args, "--udid", udid], { timeout: 25_000 });
+      return { ok: true, output: stdout.trim() };
+    }
+  }
+
+  async typeText(udid, { text, key, keycode, modifiers, layout, clearFirst = false, pressReturn = false } = {}) {
+    if (!(await this.hasAxe())) {
+      throw new Error("AXe CLI is required for type_text. Install with: brew install cameroncooke/axe/axe");
+    }
+
+    if (clearFirst) {
+      // Cmd+A (modifier 227 + key 4), then Backspace (42)
+      await this.pressKeyCombo(udid, [227], 4).catch(() => {});
+      await this.pressKey(udid, 42).catch(() => {});
+    }
+
+    if (text !== undefined && text !== "") {
+      const hasNewline = /[\r\n]/.test(text);
+      let typedViaServe = false;
+      if (!hasNewline && text.length <= 512) {
+        const serveArgs = ["type"];
+        if (layout) serveArgs.push("--layout", layout);
+        serveArgs.push(text);
+        try {
+          await this.getServe(udid).send(serveArgs.map(shellQuote).join(" "), 20_000);
+          typedViaServe = true;
+        } catch (err) {
+          // If the simulator keyboard layout lacks a key for Unicode/Vietnamese text,
+          // surface immediately instead of spawning a colliding standalone axe process.
+          if (/layout|cannot type|character|unsupported|no key/i.test(err.message)) {
+            throw err;
+          }
+        }
+      }
+      if (!typedViaServe) {
+        const args = ["type", "--stdin", "--udid", udid];
+        if (layout) args.push("--layout", layout);
+        await this.runStandaloneAxe(udid, args, { stdin: text, timeout: 20_000 });
+      }
+    }
+
+    if (key !== undefined || keycode !== undefined) {
+      const code = keycode !== undefined ? Number(keycode) : HID_KEYCODES[String(key).toLowerCase()];
+      if (code === undefined || Number.isNaN(code)) {
+        throw new Error(`Unknown key "${key}". Supported names: ${Object.keys(HID_KEYCODES).join(", ")} or HID keycode 0-255.`);
+      }
+      if (Array.isArray(modifiers) && modifiers.length > 0) {
+        await this.pressKeyCombo(udid, modifiers, code);
+      } else {
+        await this.pressKey(udid, code);
+      }
+    }
+
+    if (pressReturn) {
+      await this.pressKey(udid, 40);
+    }
+
+    return { ok: true };
+  }
+
+  async pressKey(udid, keycode, duration) {
+    const args = ["key", String(keycode)];
+    if (duration !== undefined) args.push("--duration", String(duration));
+    try {
+      const res = await this.getServe(udid).send(args.join(" "), 10_000);
+      return res.data?.result || { ok: true };
+    } catch {
+      await this.runStandaloneAxe(udid, [...args, "--udid", udid], { timeout: 10_000 });
+      return { ok: true };
+    }
+  }
+
+  async pressKeyCombo(udid, modifiers, keycode) {
+    const args = ["key-combo", "--modifiers", modifiers.join(","), "--key", String(keycode)];
+    try {
+      const res = await this.getServe(udid).send(args.join(" "), 10_000);
+      return res.data?.result || { ok: true };
+    } catch {
+      await this.runStandaloneAxe(udid, [...args, "--udid", udid], { timeout: 10_000 });
+      return { ok: true };
+    }
+  }
+
+  async pressButton(udid, { button, duration } = {}) {
+    const key = String(button || "").toLowerCase();
+    const hidSpecs = {
+      "volume-up": { kind: "hid", page: 0x0c, usage: 0xe9, defaultHoldMs: 60 },
+      volup: { kind: "hid", page: 0x0c, usage: 0xe9, defaultHoldMs: 60 },
+      "volume-down": { kind: "hid", page: 0x0c, usage: 0xea, defaultHoldMs: 60 },
+      voldown: { kind: "hid", page: 0x0c, usage: 0xea, defaultHoldMs: 60 },
+      action: { kind: "hid", page: 0x0b, usage: 0x2d, defaultHoldMs: 700 },
+      "ringer-button": { kind: "hid", page: 0x0b, usage: 0x2d, defaultHoldMs: 700 },
+      mute: { kind: "switch", page: 0x0b, usage: 0x2e },
+      ringer: { kind: "switch", page: 0x0b, usage: 0x2e },
+      "ringer-switch": { kind: "switch", page: 0x0b, usage: 0x2e },
+    };
+    const spec = hidSpecs[key];
+    if (spec) {
+      if (spec.kind === "switch") {
+        const nextMuted = !this.muteSwitchState.get(udid);
+        this.muteSwitchState.set(udid, nextMuted);
+        await runCmd(SIM_STREAMER_BIN, [
+          "--udid",
+          udid,
+          "--hid-op",
+          String(spec.page),
+          String(spec.usage),
+          String(nextMuted ? 1 : 2),
+        ]);
+        return { ok: true, button: key, muted: nextMuted, nativeHid: true };
+      }
+      const holdMs =
+        duration !== undefined && duration > 0
+          ? Math.max(20, Math.min(5000, Math.round(duration * 1000)))
+          : spec.defaultHoldMs;
+      await runCmd(SIM_STREAMER_BIN, [
+        "--udid",
+        udid,
+        "--hid",
+        String(spec.page),
+        String(spec.usage),
+        String(holdMs),
+      ]);
+      return { ok: true, button: key, holdMs, nativeHid: true };
+    }
+
+    if (!(await this.hasAxe())) {
+      throw new Error("AXe CLI is required for press_button.");
+    }
+    const args = ["button", button];
+    if (duration !== undefined && duration > 0) args.push("--duration", String(duration));
+    try {
+      const res = await this.getServe(udid).send(args.join(" "), 15_000);
+      return res.data?.result || { ok: true, button };
+    } catch {
+      await this.runStandaloneAxe(udid, [...args, "--udid", udid], { timeout: 15_000 });
+      return { ok: true, button };
+    }
+  }
+
+  async rotate(udid, direction) {
+    if (!(await this.hasAxe())) {
+      throw new Error("AXe CLI is required for rotate.");
+    }
+    const dir = direction === "right" ? "right" : "left";
+    try {
+      const res = await this.getServe(udid).send(`rotate ${dir}`, 15_000);
+      this.displayCache.delete(udid);
+      const display = await this.getDisplayInfo(udid, { forceRefresh: true });
+      return { ok: true, direction: dir, display, result: res.data?.result };
+    } catch (err) {
+      if (/did not turn|orientation|not supported/i.test(err?.message || "")) {
+        throw err;
+      }
+      await this.runStandaloneAxe(udid, ["rotate", dir, "--udid", udid], { timeout: 15_000 });
+      this.displayCache.delete(udid);
+      const display = await this.getDisplayInfo(udid, { forceRefresh: true });
+      return { ok: true, direction: dir, display };
+    }
+  }
+
+  async listApps(udid, { includeSystem = false } = {}) {
+    const { stdout: plistOut } = await runCmd("xcrun", ["simctl", "listapps", udid], { timeout: 15_000 });
+    const { stdout: jsonOut } = await runCmd("plutil", ["-convert", "json", "-o", "-", "-"], {
+      stdin: plistOut,
+      timeout: 10_000,
+    });
+    const map = JSON.parse(jsonOut);
+    const pinnedSystem = new Set([
+      "com.apple.mobilesafari",
+      "com.apple.Preferences",
+      "com.apple.mobileslideshow",
+      "com.apple.MobileSMS",
+      "com.apple.Maps",
+      "com.apple.mobilenotes",
+    ]);
+    const apps = [];
+    for (const [bundleId, info] of Object.entries(map)) {
+      const type = info.ApplicationType || "System";
+      if (!includeSystem && type !== "User" && !pinnedSystem.has(bundleId)) continue;
+      apps.push({
+        bundleId,
+        name: info.CFBundleDisplayName || info.CFBundleName || bundleId,
+        type,
+        version: info.CFBundleVersion || undefined,
+      });
+    }
+    apps.sort((a, b) => {
+      if (a.type !== b.type) return a.type === "User" ? -1 : 1;
+      return a.name.localeCompare(b.name);
+    });
+    return apps;
+  }
+
+  async appControl(udid, { action, bundleId, appPath, url, args = [], includeSystem = false } = {}) {
+    switch (action) {
+      case "list":
+        return { apps: await this.listApps(udid, { includeSystem }) };
+      case "install":
+        if (!appPath) throw new Error("appPath is required for install");
+        await runCmd("xcrun", ["simctl", "install", udid, appPath], { timeout: 60_000 });
+        return { ok: true, action, appPath };
+      case "uninstall":
+        if (!bundleId) throw new Error("bundleId is required for uninstall");
+        await runCmd("xcrun", ["simctl", "uninstall", udid, bundleId], { timeout: 30_000 });
+        return { ok: true, action, bundleId };
+      case "launch": {
+        if (!bundleId) throw new Error("bundleId is required for launch");
+        const { stdout } = await runCmd("xcrun", ["simctl", "launch", udid, bundleId, ...args], { timeout: 30_000 });
+        return { ok: true, action, bundleId, output: stdout.trim() };
+      }
+      case "terminate":
+        if (!bundleId) throw new Error("bundleId is required for terminate");
+        await runCmd("xcrun", ["simctl", "terminate", udid, bundleId], { timeout: 15_000 });
+        return { ok: true, action, bundleId };
+      case "open_url":
+        if (!url) throw new Error("url is required for open_url");
+        await runCmd("xcrun", ["simctl", "openurl", udid, url], { timeout: 15_000 });
+        return { ok: true, action, url };
+      default:
+        throw new Error(`Unsupported app_control action: ${action}`);
+    }
+  }
+
+  async deviceSettings(udid, opts = {}) {
+    const results = {};
+
+    if (opts.appearance) {
+      await runCmd("xcrun", ["simctl", "ui", udid, "appearance", opts.appearance], { timeout: 10_000 });
+      results.appearance = opts.appearance;
+    }
+
+    if (opts.clearLocation) {
+      await runCmd("xcrun", ["simctl", "location", udid, "clear"], { timeout: 10_000 });
+      results.location = "cleared";
+    } else if (opts.latitude !== undefined && opts.longitude !== undefined) {
+      await runCmd("xcrun", ["simctl", "location", udid, "set", `${opts.latitude},${opts.longitude}`], {
+        timeout: 10_000,
+      });
+      results.location = { latitude: opts.latitude, longitude: opts.longitude };
+    }
+
+    if (opts.statusBarPreset === "screenshot") {
+      await runCmd(
+        "xcrun",
+        [
+          "simctl",
+          "status_bar",
+          udid,
+          "override",
+          "--time",
+          "9:41",
+          "--dataNetwork",
+          "wifi",
+          "--wifiMode",
+          "active",
+          "--wifiBars",
+          "3",
+          "--cellularMode",
+          "active",
+          "--cellularBars",
+          "4",
+          "--batteryState",
+          "charged",
+          "--batteryLevel",
+          "100",
+        ],
+        { timeout: 10_000 }
+      );
+      results.statusBar = "screenshot-preset";
+    } else if (opts.statusBarPreset === "clear") {
+      await runCmd("xcrun", ["simctl", "status_bar", udid, "clear"], { timeout: 10_000 });
+      results.statusBar = "cleared";
+    }
+
+    if (opts.clipboardText !== undefined) {
+      await runCmd("xcrun", ["simctl", "pbcopy", udid], { stdin: opts.clipboardText, timeout: 10_000 });
+      results.clipboard = `copied ${opts.clipboardText.length} chars`;
+    }
+
+    if (opts.privacyAction && opts.privacyService) {
+      const pArgs = ["simctl", "privacy", udid, opts.privacyAction, opts.privacyService];
+      if (opts.bundleId) pArgs.push(opts.bundleId);
+      await runCmd("xcrun", pArgs, { timeout: 10_000 });
+      results.privacy = { action: opts.privacyAction, service: opts.privacyService, bundleId: opts.bundleId || "all" };
+    }
+
+    if (opts.pushPayload && opts.bundleId) {
+      const payloadStr =
+        typeof opts.pushPayload === "string" ? opts.pushPayload : JSON.stringify(opts.pushPayload);
+      await runCmd("xcrun", ["simctl", "push", udid, opts.bundleId, "-"], {
+        stdin: payloadStr,
+        timeout: 10_000,
+      });
+      results.push = { bundleId: opts.bundleId, sent: true };
+    }
+
+    return results;
+  }
+
+  async readLogs(udid, { lastSeconds = 30, processName, predicate, level = "default", maxLines = 120 } = {}) {
+    const args = ["simctl", "spawn", udid, "log", "show", "--style", "compact", "--last", `${Math.max(1, Math.min(300, lastSeconds))}s`];
+    if (level === "info") args.push("--info");
+    if (level === "debug") args.push("--info", "--debug");
+
+    const preds = [];
+    if (processName) preds.push(`process == "${processName.replace(/"/g, '\\"')}"`);
+    if (predicate) preds.push(`(${predicate})`);
+    if (preds.length > 0) {
+      args.push("--predicate", preds.join(" AND "));
+    }
+
+    const { stdout } = await runCmd("xcrun", args, { timeout: 20_000, maxBuffer: 15 * 1024 * 1024 });
+    const lines = stdout.split(/\r?\n/).filter(Boolean);
+    const clipped = lines.slice(-Math.max(10, Math.min(500, maxLines)));
+    return {
+      totalLines: lines.length,
+      returnedLines: clipped.length,
+      logs: clipped.join("\n"),
+    };
+  }
+}

@@ -1,0 +1,948 @@
+import crypto from "node:crypto";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import {
+  registerAppResource,
+  registerAppTool,
+  RESOURCE_MIME_TYPE,
+} from "@modelcontextprotocol/ext-apps/server";
+import { z } from "zod";
+import { SimulatorManager } from "./simulator.mjs";
+import { LocalStreamServer } from "./stream_ws.mjs";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const APP_URI = "ui://ios-simulator/app.html";
+const APP_HTML_PATH = process.env.IOS_SIMULATOR_APP_HTML || path.resolve(__dirname, "../ui/app.html");
+
+const sim = new SimulatorManager();
+const streamServer = new LocalStreamServer(sim);
+const MAX_COMPONENT_SNAPSHOTS = 32;
+const componentSnapshots = new Map();
+
+function saveComponentSnapshot({ base64, mimeType = "image/png", label = "iOS Component" }) {
+  const clean = String(base64 || "").replace(/^data:image\/[a-z+]+;base64,/i, "").trim();
+  if (!clean) {
+    throw new Error("Empty component snapshot image data");
+  }
+  const approxBytes = Math.floor((clean.length * 3) / 4);
+  if (approxBytes > 2_500_000) {
+    throw new Error("Component snapshot exceeds 2.5 MB limit");
+  }
+  const id = crypto.randomBytes(6).toString("hex");
+  const uri = `ios-simulator://component/${id}.png`;
+  componentSnapshots.set(id, {
+    id,
+    uri,
+    base64: clean,
+    mimeType: mimeType === "image/jpeg" ? "image/jpeg" : "image/png",
+    label: String(label || "iOS Component").slice(0, 120),
+    createdAt: Date.now(),
+  });
+  while (componentSnapshots.size > MAX_COMPONENT_SNAPSHOTS) {
+    const oldestKey = componentSnapshots.keys().next().value;
+    componentSnapshots.delete(oldestKey);
+  }
+  return componentSnapshots.get(id);
+}
+
+const server = new McpServer({
+  name: "ios-simulator",
+  version: "1.1.0",
+});
+
+function getResourceMeta() {
+  const conn = streamServer.getConnectionInfo();
+  const uiMeta = { prefersBorder: false };
+  if (conn) {
+    uiMeta.csp = {
+      connectDomains: [
+        conn.wsOrigin,
+        conn.wsOrigin.replace(/^ws:/, "http:"),
+      ],
+    };
+  }
+  return { ui: uiMeta };
+}
+
+function registerUiResource() {
+  const meta = getResourceMeta();
+  registerAppResource(
+    server,
+    "iOS Simulator View",
+    APP_URI,
+    {
+      description: "Live 60/120 FPS interactive iOS Simulator viewer and controller inside Antigravity",
+      mimeType: RESOURCE_MIME_TYPE,
+      _meta: meta,
+    },
+    async () => {
+      const html = await fs.readFile(APP_HTML_PATH, "utf8");
+      const currentMeta = getResourceMeta();
+      return {
+        contents: [
+          {
+            uri: APP_URI,
+            mimeType: RESOURCE_MIME_TYPE,
+            text: html,
+            _meta: currentMeta,
+          },
+        ],
+      };
+    }
+  );
+}
+
+function registerComponentSnapshotResource() {
+  const template = new ResourceTemplate("ios-simulator://component/{id}.png", {
+    list: async () => ({
+      resources: Array.from(componentSnapshots.values()).map((entry) => ({
+        uri: entry.uri,
+        name: `component-${entry.id}.png`,
+        title: entry.label,
+        description: `Cropped iOS Simulator UI component snapshot: ${entry.label}`,
+        mimeType: entry.mimeType,
+      })),
+    }),
+  });
+
+  server.registerResource(
+    "ios-component-snapshot",
+    template,
+    {
+      title: "iOS UI Component Snapshot",
+      description: "Cropped PNG screenshot of an inspected iOS Simulator UI component attached to chat",
+      mimeType: "image/png",
+    },
+    async (uri, variables) => {
+      const id = String(variables?.id || "");
+      const entry = componentSnapshots.get(id);
+      if (!entry) {
+        throw new Error(`Component snapshot '${id}' not found or expired.`);
+      }
+      return {
+        contents: [
+          {
+            uri: uri.href,
+            mimeType: entry.mimeType,
+            blob: entry.base64,
+          },
+        ],
+      };
+    }
+  );
+}
+
+function jsonText(obj) {
+  return JSON.stringify(obj, null, 2);
+}
+
+function errorResult(err) {
+  return {
+    isError: true,
+    content: [{ type: "text", text: `Error: ${err?.message || String(err)}` }],
+  };
+}
+
+async function buildUiState(requestedDevice) {
+  const devices = await sim.listSimulators();
+  const axeReady = await sim.hasAxe();
+  let active = null;
+
+  if (requestedDevice) {
+    try {
+      active = await sim.resolveUdid(requestedDevice, { requireBooted: false });
+    } catch {
+      active = null;
+    }
+  }
+  if (!active && sim.activeUdid) {
+    active = devices.find((d) => d.udid === sim.activeUdid) || null;
+  }
+  if (!active) {
+    active = devices.find((d) => d.state === "Booted") || devices[0] || null;
+  }
+
+  let display = null;
+  let apps = [];
+  let chrome = null;
+  if (active) {
+    chrome = await sim.getDeviceChrome(active.deviceTypeIdentifier, active.name).catch(() => null);
+  }
+  if (active && active.state === "Booted") {
+    sim.activeUdid = active.udid;
+    [display, apps] = await Promise.all([
+      sim.getDisplayInfo(active.udid).catch(() => null),
+      sim.listApps(active.udid).catch(() => []),
+    ]);
+  }
+
+  return {
+    axeReady,
+    activeDevice: active ? { ...active, chrome } : null,
+    display,
+    devices,
+    apps,
+    bootedCount: devices.filter((d) => d.state === "Booted").length,
+    stream: streamServer.getConnectionInfo(),
+  };
+}
+
+// =============================================================================
+// 1. Primary MCP App Entrypoint Tool (Side Pane + Sidebar + Model Callable)
+// =============================================================================
+registerAppTool(
+  server,
+  "open_simulator",
+  {
+    title: "iOS Simulator",
+    description:
+      "Open or focus the live interactive iOS Simulator side pane inside Antigravity. Optionally boots a simulator by UDID/name and launches an app bundle ID or deep link URL. All arguments are optional.",
+    inputSchema: {
+      device: z
+        .string()
+        .optional()
+        .describe("Optional simulator UDID or device name (e.g., 'iPhone 17 Pro'). Defaults to active booted simulator."),
+      boot: z
+        .boolean()
+        .optional()
+        .describe("If true and target simulator is shutdown, boot it automatically."),
+      bundleId: z.string().optional().describe("Optional app bundle ID to launch after opening."),
+      url: z.string().optional().describe("Optional URL or deep link to open on the simulator."),
+    },
+    _meta: {
+      ui: {
+        resourceUri: APP_URI,
+      },
+      "com.google.antigravity/ui": {
+        entrypoints: [
+          { type: "aux_pane", title: "iOS Simulator", hideFloatingComposer: true },
+          { type: "global", title: "iOS Simulator" },
+        ],
+      },
+    },
+  },
+  async (args = {}) => {
+    try {
+      const { device, boot, bundleId, url } = args || {};
+      if (boot) {
+        await sim.bootSimulator(device);
+      } else if (device) {
+        const found = await sim.resolveUdid(device, { requireBooted: false });
+        if (found.state === "Booted") sim.activeUdid = found.udid;
+      }
+
+      const state = await buildUiState(device);
+
+      if (state.activeDevice?.state === "Booted") {
+        if (bundleId) {
+          await sim.appControl(state.activeDevice.udid, { action: "launch", bundleId });
+        }
+        if (url) {
+          await sim.appControl(state.activeDevice.udid, { action: "open_url", url });
+        }
+      }
+
+      const summary = state.activeDevice
+        ? `Opened iOS Simulator pane for ${state.activeDevice.name} (${state.activeDevice.runtime}, ${state.activeDevice.state}, UDID: ${state.activeDevice.udid})` +
+          (state.display
+            ? ` — screen ${state.display.width}x${state.display.height}pt (${state.display.orientation}).`
+            : ".")
+        : "Opened iOS Simulator pane. No available simulators detected.";
+
+      return {
+        content: [{ type: "text", text: summary }],
+        structuredContent: state,
+      };
+    } catch (err) {
+      return errorResult(err);
+    }
+  }
+);
+
+// =============================================================================
+// 2. Model-Callable iOS Simulator Control Tools
+// =============================================================================
+
+server.registerTool(
+  "list_simulators",
+  {
+    title: "List iOS Simulators",
+    description: "List available macOS iOS Simulators with UDID, name, runtime, and boot state.",
+    inputSchema: {
+      onlyBooted: z.boolean().optional().describe("Return only currently booted simulators."),
+    },
+  },
+  async ({ onlyBooted } = {}) => {
+    try {
+      const devices = await sim.listSimulators({ onlyBooted });
+      const activeUdid = sim.activeUdid;
+      return {
+        content: [{ type: "text", text: jsonText({ activeUdid, count: devices.length, devices }) }],
+      };
+    } catch (err) {
+      return errorResult(err);
+    }
+  }
+);
+
+server.registerTool(
+  "boot_simulator",
+  {
+    title: "Boot iOS Simulator",
+    description: "Boot an iOS Simulator by UDID or name (e.g. 'iPhone 17 Pro') and wait until it is ready.",
+    inputSchema: {
+      device: z
+        .string()
+        .optional()
+        .describe("Simulator UDID or name. If omitted, boots the default newest available iPhone."),
+    },
+  },
+  async ({ device } = {}) => {
+    try {
+      const booted = await sim.bootSimulator(device);
+      return {
+        content: [{ type: "text", text: jsonText(booted) }],
+      };
+    } catch (err) {
+      return errorResult(err);
+    }
+  }
+);
+
+server.registerTool(
+  "shutdown_simulator",
+  {
+    title: "Shutdown iOS Simulator",
+    description: "Shut down a running iOS Simulator by UDID, name, or 'all'.",
+    inputSchema: {
+      device: z.string().optional().describe("Simulator UDID, name, or 'all'. Defaults to active simulator."),
+    },
+  },
+  async ({ device } = {}) => {
+    try {
+      if (device && device.toLowerCase() === "all") {
+        for (const udid of streamServer.streams.keys()) streamServer.stopForUdid(udid);
+      } else {
+        const target = await sim.resolveUdid(device, { requireBooted: false }).catch(() => null);
+        if (target) streamServer.stopForUdid(target.udid);
+      }
+      const result = await sim.shutdownSimulator(device);
+      return {
+        content: [{ type: "text", text: jsonText(result) }],
+      };
+    } catch (err) {
+      return errorResult(err);
+    }
+  }
+);
+
+server.registerTool(
+  "screenshot",
+  {
+    title: "Simulator Screenshot",
+    description:
+      "Capture a live screenshot from the booted iOS Simulator and return it as an image along with logical screen point dimensions (use logical points for tap/swipe).",
+    inputSchema: {
+      device: z.string().optional().describe("Simulator UDID or name. Defaults to active booted simulator."),
+      format: z.enum(["jpeg", "png"]).optional().describe("Image format (default 'jpeg' for smaller payloads)."),
+      savePath: z.string().optional().describe("Optional absolute file path to also save the full-resolution capture."),
+    },
+  },
+  async ({ device, format, savePath } = {}) => {
+    try {
+      const target = await sim.resolveUdid(device);
+      const shot = await sim.captureScreenshot(target.udid, { format: format || "jpeg", savePath });
+      return {
+        content: [
+          {
+            type: "image",
+            data: shot.base64,
+            mimeType: shot.mimeType,
+          },
+          {
+            type: "text",
+            text: jsonText({
+              device: target.name,
+              udid: target.udid,
+              logicalWidth: shot.display.width,
+              logicalHeight: shot.display.height,
+              scale: shot.display.scale,
+              orientation: shot.display.orientation,
+              savedPath: shot.savedPath,
+            }),
+          },
+        ],
+      };
+    } catch (err) {
+      return errorResult(err);
+    }
+  }
+);
+
+server.registerTool(
+  "describe_ui",
+  {
+    title: "Describe Simulator UI",
+    description:
+      "Inspect the iOS Simulator Accessibility UI tree to discover buttons, labels, text fields, identifiers, values, and exact logical coordinates (x, y, width, height, cx, cy).",
+    inputSchema: {
+      device: z.string().optional().describe("Simulator UDID or name."),
+      mode: z
+        .enum(["compact", "full", "point", "agent"])
+        .optional()
+        .describe("'compact' (default): flattened meaningful elements with centers; 'full': raw AX tree; 'point': element at (x,y); 'agent': AXe compact snapshot refs."),
+      x: z.number().optional().describe("Logical X coordinate (for mode='point')."),
+      y: z.number().optional().describe("Logical Y coordinate (for mode='point')."),
+      view: z
+        .enum(["reading", "navigation", "full"])
+        .optional()
+        .describe("Detail level when mode='agent' (default 'reading')."),
+      web: z.boolean().optional().describe("Include WebView / Safari DOM controls when mode='agent'."),
+    },
+  },
+  async ({ device, mode, x, y, view, web } = {}) => {
+    try {
+      const target = await sim.resolveUdid(device);
+      const result = await sim.describeUI(target.udid, { mode: mode || "compact", x, y, view, web });
+      return {
+        content: [{ type: "text", text: jsonText({ device: target.name, udid: target.udid, ...result }) }],
+      };
+    } catch (err) {
+      return errorResult(err);
+    }
+  }
+);
+
+server.registerTool(
+  "tap",
+  {
+    title: "Tap Simulator",
+    description:
+      "Tap a UI element on the iOS Simulator by accessibility label, id, or value, OR at logical point coordinates (x, y). Supports double tap (count=2), long press (hold seconds), and waiting for elements to appear.",
+    inputSchema: {
+      device: z.string().optional().describe("Simulator UDID or name."),
+      x: z.number().optional().describe("Logical X coordinate in points."),
+      y: z.number().optional().describe("Logical Y coordinate in points."),
+      label: z.string().optional().describe("Accessibility label of element to tap."),
+      id: z.string().optional().describe("Accessibility identifier (AXUniqueId) of element to tap."),
+      value: z.string().optional().describe("Accessibility value of element to tap."),
+      elementType: z.string().optional().describe("Optional element type filter (e.g., 'Button', 'TextField')."),
+      waitTimeout: z.number().optional().describe("Seconds to wait for label/id/value to appear (0-30)."),
+      count: z.number().int().min(1).max(3).optional().describe("Tap count (2 for double-tap)."),
+      hold: z.number().optional().describe("Hold duration in seconds for long press."),
+      touches: z.number().int().min(1).max(2).optional().describe("Finger count (1 or 2)."),
+    },
+  },
+  async (args = {}) => {
+    try {
+      const target = await sim.resolveUdid(args.device);
+      const res = await sim.tap(target.udid, args);
+      return { content: [{ type: "text", text: jsonText({ ok: true, device: target.name, result: res }) }] };
+    } catch (err) {
+      return errorResult(err);
+    }
+  }
+);
+
+server.registerTool(
+  "swipe",
+  {
+    title: "Swipe / Gesture",
+    description:
+      "Perform a coordinate swipe or preset gesture on the iOS Simulator (scroll-up, scroll-down, scroll-left, scroll-right, swipe-from-left-edge, swipe-from-bottom-edge, swipe-from-top-right-corner, pinch, double-tap). Supports auto-scrolling until a label/id appears.",
+    inputSchema: {
+      device: z.string().optional().describe("Simulator UDID or name."),
+      gesture: z
+        .enum([
+          "scroll-up",
+          "scroll-down",
+          "scroll-left",
+          "scroll-right",
+          "swipe-from-left-edge",
+          "swipe-from-right-edge",
+          "swipe-from-top-edge",
+          "swipe-from-bottom-edge",
+          "swipe-from-top-right-corner",
+          "pinch",
+          "double-tap",
+        ])
+        .optional()
+        .describe("Preset gesture name. Omit to swipe using explicit start/end coordinates."),
+      startX: z.number().optional().describe("Start X in logical points."),
+      startY: z.number().optional().describe("Start Y in logical points."),
+      endX: z.number().optional().describe("End X in logical points."),
+      endY: z.number().optional().describe("End Y in logical points."),
+      duration: z.number().optional().describe("Gesture duration in seconds."),
+      distance: z.number().optional().describe("Scroll preset distance as fraction of screen (0.05-0.95)."),
+      scale: z.number().optional().describe("Pinch scale factor (>1 zooms in, <1 zooms out)."),
+      x: z.number().optional().describe("Center X for pinch/double-tap."),
+      y: z.number().optional().describe("Center Y for pinch/double-tap."),
+      untilLabel: z.string().optional().describe("Repeat scroll until element with this label is visible."),
+      untilId: z.string().optional().describe("Repeat scroll until element with this ID is visible."),
+      maxSwipes: z.number().int().min(1).max(30).optional().describe("Max scroll attempts with untilLabel/untilId."),
+    },
+  },
+  async (args = {}) => {
+    try {
+      const target = await sim.resolveUdid(args.device);
+      const res = await sim.swipe(target.udid, args);
+      return { content: [{ type: "text", text: jsonText({ ok: true, device: target.name, result: res }) }] };
+    } catch (err) {
+      return errorResult(err);
+    }
+  }
+);
+
+server.registerTool(
+  "type_text",
+  {
+    title: "Type Text / Key",
+    description:
+      "Type text into the focused input on the iOS Simulator, and/or send special keys (return, backspace, escape, tab, space, up, down, left, right, or HID keycode). Supports clearing existing text first.",
+    inputSchema: {
+      device: z.string().optional().describe("Simulator UDID or name."),
+      text: z.string().optional().describe("Text to type."),
+      key: z
+        .string()
+        .optional()
+        .describe("Special key name: return, backspace, escape, tab, space, up, down, left, right."),
+      keycode: z.number().int().min(0).max(255).optional().describe("Raw USB HID keycode (0-255)."),
+      modifiers: z.array(z.number().int()).optional().describe("HID modifier keycodes (e.g. [227] for Command)."),
+      layout: z.string().optional().describe("Keyboard layout override ('auto', 'us', etc.)."),
+      clearFirst: z.boolean().optional().describe("Select all (Cmd+A) and delete before typing."),
+      pressReturn: z.boolean().optional().describe("Press Return after typing text."),
+    },
+  },
+  async (args = {}) => {
+    try {
+      const target = await sim.resolveUdid(args.device);
+      const res = await sim.typeText(target.udid, args);
+      return { content: [{ type: "text", text: jsonText({ ok: true, device: target.name, ...res }) }] };
+    } catch (err) {
+      return errorResult(err);
+    }
+  }
+);
+
+server.registerTool(
+  "press_button",
+  {
+    title: "Hardware Button / Rotate",
+    description:
+      "Press a hardware button (home, lock, siri, side-button, apple-pay, volume-up, volume-down, action, mute) or rotate the iOS Simulator left/right.",
+    inputSchema: {
+      device: z.string().optional().describe("Simulator UDID or name."),
+      button: z
+        .enum([
+          "home",
+          "lock",
+          "siri",
+          "side-button",
+          "apple-pay",
+          "volume-up",
+          "volume-down",
+          "action",
+          "mute",
+        ])
+        .optional()
+        .describe("Hardware button to press."),
+      duration: z.number().optional().describe("Hold duration in seconds (optional)."),
+      rotate: z.enum(["left", "right"]).optional().describe("Rotate device orientation left or right."),
+    },
+  },
+  async ({ device, button, duration, rotate } = {}) => {
+    try {
+      const target = await sim.resolveUdid(device);
+      if (rotate) {
+        const res = await sim.rotate(target.udid, rotate);
+        const activeStream = streamServer.streams.get(target.udid);
+        if (activeStream && res?.display) {
+          activeStream.broadcastMeta({
+            udid: target.udid,
+            display: res.display,
+            fps: activeStream.fps,
+            scale: activeStream.scale,
+          });
+          activeStream.requestKeyframe();
+        }
+        return { content: [{ type: "text", text: jsonText({ device: target.name, ...res }) }] };
+      }
+      if (button) {
+        const activeStream = streamServer.streams.get(target.udid);
+        const holdMs = duration ? Math.round(duration * 1000) : undefined;
+        if (activeStream && activeStream.sendHardwareButton(button, holdMs)) {
+          return {
+            content: [{ type: "text", text: jsonText({ device: target.name, ok: true, button, nativeHid: true }) }],
+          };
+        }
+        const res = await sim.pressButton(target.udid, { button, duration });
+        return { content: [{ type: "text", text: jsonText({ device: target.name, ...res }) }] };
+      }
+      throw new Error("Specify either button or rotate.");
+    } catch (err) {
+      return errorResult(err);
+    }
+  }
+);
+
+server.registerTool(
+  "app_control",
+  {
+    title: "Manage Simulator Apps",
+    description:
+      "List installed apps, install an .app bundle, uninstall, launch or terminate an app by bundle ID, or open a URL / deep link on the iOS Simulator.",
+    inputSchema: {
+      device: z.string().optional().describe("Simulator UDID or name."),
+      action: z.enum(["list", "install", "uninstall", "launch", "terminate", "open_url"]),
+      bundleId: z.string().optional().describe("App bundle identifier (e.g., com.apple.mobilesafari)."),
+      appPath: z.string().optional().describe("Path to .app bundle for action='install'."),
+      url: z.string().optional().describe("URL or deep link for action='open_url'."),
+      args: z.array(z.string()).optional().describe("Launch arguments for action='launch'."),
+      includeSystem: z.boolean().optional().describe("Include all system apps when action='list'."),
+    },
+  },
+  async (args = {}) => {
+    try {
+      const target = await sim.resolveUdid(args.device);
+      const res = await sim.appControl(target.udid, args);
+      return { content: [{ type: "text", text: jsonText({ device: target.name, udid: target.udid, ...res }) }] };
+    } catch (err) {
+      return errorResult(err);
+    }
+  }
+);
+
+server.registerTool(
+  "device_settings",
+  {
+    title: "Simulator Settings",
+    description:
+      "Change iOS Simulator appearance (dark/light), simulated GPS location, clean screenshot status bar (9:41 / 100%), clipboard text, privacy permissions, or send simulated push notifications.",
+    inputSchema: {
+      device: z.string().optional().describe("Simulator UDID or name."),
+      appearance: z.enum(["dark", "light"]).optional().describe("Set system appearance."),
+      latitude: z.number().optional().describe("Simulated GPS latitude."),
+      longitude: z.number().optional().describe("Simulated GPS longitude."),
+      clearLocation: z.boolean().optional().describe("Clear simulated GPS location."),
+      statusBarPreset: z
+        .enum(["screenshot", "clear"])
+        .optional()
+        .describe("'screenshot' sets 9:41 + full signal + 100% battery; 'clear' resets."),
+      clipboardText: z.string().optional().describe("Text to copy into the simulator's pasteboard."),
+      privacyAction: z.enum(["grant", "revoke", "reset"]).optional().describe("Privacy permission action."),
+      privacyService: z
+        .string()
+        .optional()
+        .describe("Privacy service: all, camera, photos, location, location-always, microphone, contacts, calendar, notifications."),
+      bundleId: z.string().optional().describe("Target app bundle ID for privacy or push."),
+      pushPayload: z
+        .union([z.string(), z.record(z.any())])
+        .optional()
+        .describe("APNs JSON payload object or string to push to bundleId."),
+    },
+  },
+  async (args = {}) => {
+    try {
+      const target = await sim.resolveUdid(args.device);
+      const res = await sim.deviceSettings(target.udid, args);
+      return { content: [{ type: "text", text: jsonText({ device: target.name, udid: target.udid, ...res }) }] };
+    } catch (err) {
+      return errorResult(err);
+    }
+  }
+);
+
+server.registerTool(
+  "read_logs",
+  {
+    title: "Read Simulator Logs",
+    description: "Read recent unified logs from the booted iOS Simulator, optionally filtered by process name or NSPredicate.",
+    inputSchema: {
+      device: z.string().optional().describe("Simulator UDID or name."),
+      lastSeconds: z.number().int().min(1).max(300).optional().describe("Lookback window in seconds (default 30)."),
+      processName: z.string().optional().describe("Filter logs by process/app name."),
+      predicate: z.string().optional().describe("Additional macOS unified logging NSPredicate."),
+      level: z.enum(["default", "info", "debug"]).optional().describe("Log verbosity level."),
+      maxLines: z.number().int().min(10).max(500).optional().describe("Maximum trailing log lines to return (default 120)."),
+    },
+  },
+  async ({ device, lastSeconds, processName, predicate, level, maxLines } = {}) => {
+    try {
+      const target = await sim.resolveUdid(device);
+      const res = await sim.readLogs(target.udid, { lastSeconds, processName, predicate, level, maxLines });
+      return { content: [{ type: "text", text: jsonText({ device: target.name, udid: target.udid, ...res }) }] };
+    } catch (err) {
+      return errorResult(err);
+    }
+  }
+);
+
+// =============================================================================
+// 3. App-Only Tools (Hidden from model; called exclusively by the Side Pane UI)
+// =============================================================================
+const APP_ONLY_META = { ui: { visibility: ["app"] } };
+
+server.registerTool(
+  "app_get_state",
+  {
+    title: "App State",
+    description: "Fetch simulator list, active device, display info, and installed apps for the UI pane.",
+    inputSchema: {
+      udid: z.string().optional(),
+    },
+    _meta: APP_ONLY_META,
+  },
+  async ({ udid } = {}) => {
+    try {
+      const state = await buildUiState(udid);
+      return { content: [{ type: "text", text: "ok" }], structuredContent: state };
+    } catch (err) {
+      return errorResult(err);
+    }
+  }
+);
+
+server.registerTool(
+  "app_get_frame",
+  {
+    title: "App Live Frame",
+    description: "Fetch next live video frame from the booted simulator.",
+    inputSchema: {
+      udid: z.string(),
+      sinceSeq: z.number().int().optional(),
+      fps: z.number().int().min(1).max(24).optional(),
+      quality: z.number().int().min(20).max(95).optional(),
+      scale: z.number().min(0.2).max(1).optional(),
+    },
+    _meta: APP_ONLY_META,
+  },
+  async ({ udid, sinceSeq = 0, fps = 12, quality = 72, scale = 0.48 }) => {
+    try {
+      const frame = await sim.getLiveFrame(udid, { sinceSeq, fps, quality, scale, timeoutMs: 400 });
+      return {
+        content: [{ type: "text", text: "ok" }],
+        structuredContent: frame,
+      };
+    } catch (err) {
+      return errorResult(err);
+    }
+  }
+);
+
+server.registerTool(
+  "app_save_component_snapshot",
+  {
+    title: "Save Component Snapshot",
+    description: "Store a cropped UI component PNG in memory and return its MCP resource URI for chat attachment.",
+    inputSchema: {
+      base64: z.string(),
+      mimeType: z.enum(["image/png", "image/jpeg"]).optional(),
+      label: z.string().optional(),
+    },
+    _meta: APP_ONLY_META,
+  },
+  async ({ base64, mimeType, label }) => {
+    try {
+      const entry = saveComponentSnapshot({ base64, mimeType, label });
+      return {
+        content: [{ type: "text", text: "ok" }],
+        structuredContent: {
+          id: entry.id,
+          uri: entry.uri,
+          mimeType: entry.mimeType,
+          label: entry.label,
+        },
+      };
+    } catch (err) {
+      return errorResult(err);
+    }
+  }
+);
+
+server.registerTool(
+  "app_stop_stream",
+  {
+    title: "Stop Stream",
+    description: "Stop active background stream when user pauses.",
+    inputSchema: { udid: z.string().optional() },
+    _meta: APP_ONLY_META,
+  },
+  async ({ udid } = {}) => {
+    sim.stopStream(udid);
+    if (udid) {
+      streamServer.stopForUdid(udid);
+    } else {
+      for (const id of streamServer.streams.keys()) streamServer.stopForUdid(id);
+    }
+    return { content: [{ type: "text", text: "ok" }], structuredContent: { stopped: true } };
+  }
+);
+
+server.registerTool(
+  "app_interact",
+  {
+    title: "App Direct Interaction",
+    description: "Execute low-latency touch, swipe, keyboard, button, rotate, or UI inspection from the side pane.",
+    inputSchema: {
+      udid: z.string(),
+      action: z.enum([
+        "tap",
+        "swipe",
+        "gesture",
+        "type",
+        "key",
+        "button",
+        "rotate",
+        "describe_ui",
+        "boot",
+        "shutdown",
+        "appearance",
+        "launch_app",
+        "terminate_app",
+        "open_url",
+        "clipboard",
+        "status_bar_screenshot",
+        "status_bar_clear",
+        "save_screenshot",
+      ]),
+      x: z.number().optional(),
+      y: z.number().optional(),
+      startX: z.number().optional(),
+      startY: z.number().optional(),
+      endX: z.number().optional(),
+      endY: z.number().optional(),
+      duration: z.number().optional(),
+      count: z.number().optional(),
+      hold: z.number().optional(),
+      gesture: z.string().optional(),
+      text: z.string().optional(),
+      key: z.string().optional(),
+      keycode: z.number().optional(),
+      modifiers: z.array(z.number()).optional(),
+      button: z.string().optional(),
+      direction: z.enum(["left", "right"]).optional(),
+      appearance: z.enum(["dark", "light"]).optional(),
+      bundleId: z.string().optional(),
+      url: z.string().optional(),
+    },
+    _meta: APP_ONLY_META,
+  },
+  async (args) => {
+    try {
+      const { udid, action } = args;
+      let result = {};
+      switch (action) {
+        case "tap":
+          result = await sim.tap(udid, { x: args.x, y: args.y, count: args.count, hold: args.hold });
+          break;
+        case "swipe":
+          result = await sim.swipe(udid, {
+            startX: args.startX,
+            startY: args.startY,
+            endX: args.endX,
+            endY: args.endY,
+            duration: args.duration ?? 0.25,
+          });
+          break;
+        case "gesture":
+          result = await sim.swipe(udid, { gesture: args.gesture, duration: args.duration });
+          break;
+        case "type":
+          result = await sim.typeText(udid, { text: args.text });
+          break;
+        case "key":
+          result = await sim.typeText(udid, {
+            key: args.key,
+            keycode: args.keycode,
+            modifiers: args.modifiers,
+          });
+          break;
+        case "button": {
+          const activeStream = streamServer.streams.get(udid);
+          const holdMs = args.duration ? Math.round(args.duration * 1000) : undefined;
+          if (activeStream && activeStream.sendHardwareButton(args.button, holdMs)) {
+            result = { ok: true, button: args.button, nativeHid: true };
+          } else {
+            result = await sim.pressButton(udid, { button: args.button, duration: args.duration });
+          }
+          break;
+        }
+        case "rotate": {
+          result = await sim.rotate(udid, args.direction || "left");
+          const activeStream = streamServer.streams.get(udid);
+          if (activeStream && result?.display) {
+            activeStream.broadcastMeta({
+              udid,
+              display: result.display,
+              fps: activeStream.fps,
+              scale: activeStream.scale,
+            });
+            activeStream.requestKeyframe();
+          }
+          break;
+        }
+        case "describe_ui":
+          result = await sim.describeUI(udid, { mode: "compact" });
+          break;
+        case "boot":
+          result = await sim.bootSimulator(udid);
+          break;
+        case "shutdown":
+          streamServer.stopForUdid(udid);
+          result = await sim.shutdownSimulator(udid);
+          break;
+        case "appearance":
+          result = await sim.deviceSettings(udid, { appearance: args.appearance || "dark" });
+          break;
+        case "launch_app":
+          result = await sim.appControl(udid, { action: "launch", bundleId: args.bundleId });
+          break;
+        case "terminate_app":
+          result = await sim.appControl(udid, { action: "terminate", bundleId: args.bundleId });
+          break;
+        case "open_url":
+          result = await sim.appControl(udid, { action: "open_url", url: args.url });
+          break;
+        case "clipboard":
+          result = await sim.deviceSettings(udid, { clipboardText: args.text || "" });
+          break;
+        case "status_bar_screenshot":
+          result = await sim.deviceSettings(udid, { statusBarPreset: "screenshot" });
+          break;
+        case "status_bar_clear":
+          result = await sim.deviceSettings(udid, { statusBarPreset: "clear" });
+          break;
+        case "save_screenshot": {
+          const outPath = path.join(os.homedir(), "Desktop", `ios-simulator-${Date.now()}.png`);
+          const shot = await sim.captureScreenshot(udid, { format: "png", savePath: outPath, maxWidth: 0 });
+          result = { savedPath: shot.savedPath, byteLength: shot.byteLength };
+          break;
+        }
+      }
+      return { content: [{ type: "text", text: "ok" }], structuredContent: { ok: true, action, result } };
+    } catch (err) {
+      return errorResult(err);
+    }
+  }
+);
+
+async function main() {
+  try {
+    await streamServer.start();
+  } catch (err) {
+    console.error("[ios-simulator-mcp] WS stream server failed to start (falling back to MCP polling):", err?.message || err);
+  }
+  registerUiResource();
+  registerComponentSnapshotResource();
+  const transport = new StdioServerTransport();
+  await server.connect(transport);
+}
+
+main().catch((err) => {
+  console.error("[ios-simulator-mcp] fatal:", err);
+  process.exit(1);
+});

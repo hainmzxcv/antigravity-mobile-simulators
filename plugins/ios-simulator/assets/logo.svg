@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" fill="none">
+  <defs>
+    <linearGradient id="screenGrad" x1="36" y1="20" x2="92" y2="108" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="55%" stop-color="#2563EB"/>
+      <stop offset="100%" stop-color="#1D4ED8"/>
+    </linearGradient>
+    <linearGradient id="bezelGrad" x1="30" y1="14" x2="98" y2="114" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#334155"/>
+      <stop offset="100%" stop-color="#0F172A"/>
+    </linearGradient>
+  </defs>
+  <!-- Phone outer chassis with ~11% margin -->
+  <rect x="30" y="14" width="68" height="100" rx="16" fill="url(#bezelGrad)" stroke="#94A3B8" stroke-width="2.5"/>
+  <!-- Inner display -->
+  <rect x="35" y="19" width="58" height="90" rx="12" fill="url(#screenGrad)"/>
+  <!-- Dynamic Island -->
+  <rect x="52" y="23.5" width="24" height="6" rx="3" fill="#0F172A"/>
+  <!-- Interactive touch target rings -->
+  <circle cx="64" cy="63" r="18" stroke="#FFFFFF" stroke-opacity="0.32" stroke-width="2.5"/>
+  <circle cx="64" cy="63" r="10.5" fill="#FFFFFF" fill-opacity="0.22" stroke="#FFFFFF" stroke-width="2.5"/>
+  <!-- Play / live control triangle inside touch ring -->
+  <path d="M61.5 58.2L69.5 63L61.5 67.8V58.2Z" fill="#FFFFFF"/>
+  <!-- Home indicator -->
+  <rect x="51" y="101.5" width="26" height="3.2" rx="1.6" fill="#FFFFFF" fill-opacity="0.85"/>
+  <!-- Live green status dot badge -->
+  <circle cx="94" cy="24" r="9.5" fill="#0F172A"/>
+  <circle cx="94" cy="24" r="6.5" fill="#22C55E"/>
+</svg>

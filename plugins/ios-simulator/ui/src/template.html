@@ -1,0 +1,394 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>iOS Simulator</title>
+  <style>/*__INLINE_CSS__*/</style>
+</head>
+<body>
+  <div id="root" class="app-shell">
+    <!-- Minimal Material 3 Topbar (agy-powertools inspired) -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <!-- Custom agy-powertools style Device Selector Popover -->
+        <div id="devicePicker" class="device-picker">
+          <button
+            id="devicePickerBtn"
+            type="button"
+            class="device-picker-btn"
+            aria-haspopup="listbox"
+            aria-expanded="false"
+            aria-controls="deviceMenu"
+            data-tip="Switch iOS Simulator"
+          >
+            <span id="statusDot" class="status-dot idle" aria-hidden="true"></span>
+            <span id="devicePickerName" class="picker-name">Loading…</span>
+            <span id="devicePickerRuntime" class="picker-runtime hidden"></span>
+            <svg class="picker-chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M4.5 6.5L8 10l3.5-3.5"/>
+            </svg>
+          </button>
+
+          <div id="deviceMenu" class="device-menu hidden" role="dialog" aria-label="Select iOS Simulator">
+            <div class="device-menu-search">
+              <div class="pill-field search-field">
+                <svg class="field-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <circle cx="7.2" cy="7.2" r="4.4"/>
+                  <path d="M10.5 10.5L13.5 13.5"/>
+                </svg>
+                <input id="deviceSearchInput" type="search" class="pill-text-input" placeholder="Search simulators…" autocomplete="off" />
+              </div>
+            </div>
+            <div id="deviceMenuList" class="device-menu-list" role="listbox" aria-label="iOS Simulators"></div>
+          </div>
+        </div>
+
+        <button id="refreshBtn" class="icon-btn" data-tip="Refresh devices" aria-label="Refresh devices">
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M16.2 10a6.2 6.2 0 1 1-1.8-4.4L16.2 7.4"/>
+            <path d="M16.2 3.8v3.6h-3.6"/>
+          </svg>
+        </button>
+      </div>
+
+      <div class="topbar-right">
+        <span id="streamMeta" class="meta-pill" data-tip="Live frame rate, codec, and logical display size">--</span>
+        <div id="fpsSegment" class="seg-pill" role="radiogroup" aria-label="Max Frame Rate" data-tip="Max stream frame rate">
+          <button type="button" class="seg-btn" data-fps="30" role="radio" aria-checked="false">30</button>
+          <button type="button" class="seg-btn" data-fps="60" role="radio" aria-checked="false">60</button>
+          <button type="button" class="seg-btn" data-fps="120" role="radio" aria-checked="true">120</button>
+        </div>
+        <span class="tb-sep" aria-hidden="true"></span>
+        <button id="streamToggleBtn" class="icon-btn" data-tip="Pause live stream" aria-label="Toggle live stream">
+          <svg id="pauseIcon" viewBox="0 0 20 20" fill="currentColor">
+            <rect x="5.5" y="4.5" width="3" height="11" rx="1"/>
+            <rect x="11.5" y="4.5" width="3" height="11" rx="1"/>
+          </svg>
+          <svg id="playIcon" class="hidden" viewBox="0 0 20 20" fill="currentColor">
+            <path d="M6.2 4.6a.8.8 0 0 1 1.2-.7l8.4 5.4a.8.8 0 0 1 0 1.4l-8.4 5.4a.8.8 0 0 1-1.2-.7V4.6z"/>
+          </svg>
+        </button>
+        <button id="powerBtn" class="icon-btn" data-tip="Boot / Shutdown simulator" aria-label="Power">
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round">
+            <path d="M10 3.4v5.8"/>
+            <path d="M6.2 5.6a6 6 0 1 0 7.6 0"/>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Stage + Resizable Material 3 Action Rail -->
+    <main class="workspace">
+      <section class="stage-wrap">
+        <div id="stageCanvasArea" class="stage-canvas-area">
+          <!-- Minimal Empty / Shutdown State Card -->
+          <div id="emptyState" class="empty-state hidden">
+            <div class="empty-icon-box">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="6.5" y="2.5" width="11" height="19" rx="3"/>
+                <line x1="10.2" y1="5.5" x2="13.8" y2="5.5"/>
+                <line x1="9.8" y1="18.5" x2="14.2" y2="18.5"/>
+              </svg>
+            </div>
+            <div id="emptyTitle" class="empty-title">No Booted Simulator</div>
+            <div id="emptySubtitle" class="empty-subtitle">Select an iOS Simulator above and click Boot to start streaming.</div>
+            <button id="bootPrimaryBtn" class="primary-btn">Boot Simulator</button>
+          </div>
+
+          <!-- Live Device Viewport (Simulator.app Squircle Bezel) -->
+          <div id="deviceShell" class="device-shell hidden" tabindex="0" aria-label="Interactive iOS Simulator screen">
+            <svg id="deviceBezelSvg" class="device-bezel-svg" aria-hidden="true"></svg>
+            <div id="hwButtonsLayer" class="hw-buttons-layer"></div>
+            <div id="screenFrame" class="screen-frame">
+              <canvas id="liveCanvas" class="live-canvas"></canvas>
+              <img id="liveImg" class="live-img hidden" alt="iOS Simulator live screen" draggable="false" />
+              <div id="inspectorLayer" class="inspector-layer hidden"></div>
+              <div id="inspTooltip" class="insp-tooltip hidden"></div>
+              <div id="fxLayer" class="fx-layer">
+                <div id="touchDot1" class="touch-dot hidden"></div>
+                <div id="touchDot2" class="touch-dot hidden"></div>
+                <div id="pinchCenter" class="pinch-center hidden"></div>
+              </div>
+              <div id="coordBadge" class="coord-badge hidden"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Minimal Inspector & Attached Chat Components Dock -->
+        <div id="inspectorDock" class="inspector-dock hidden">
+          <div id="inspectorBar" class="inspector-bar hidden">
+            <div class="inspector-info">
+              <span id="inspRole" class="insp-role">Inspect</span>
+              <div class="insp-text-col">
+                <div class="insp-primary-row">
+                  <span id="inspLabel" class="insp-label">Click any component to attach to chat</span>
+                  <span id="inspMeta" class="insp-meta"></span>
+                </div>
+                <div id="inspPath" class="insp-path hidden"></div>
+              </div>
+            </div>
+            <div class="inspector-actions">
+              <button id="inspParentBtn" class="dock-icon-btn hidden" data-tip="Select parent container" data-kbd="↑" aria-label="Select parent">
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M8 12.5V3.5M4.5 7L8 3.5 11.5 7"/>
+                </svg>
+              </button>
+              <button id="inspChildBtn" class="dock-icon-btn hidden" data-tip="Select inner child" data-kbd="↓" aria-label="Select child">
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M8 3.5v9M4.5 9L8 12.5 11.5 9"/>
+                </svg>
+              </button>
+              <button id="inspTapBtn" class="mini-pill-btn hidden" data-tip="Tap this component">Tap</button>
+              <button id="inspAttachBtn" class="mini-pill-btn accent hidden" data-tip="Attach or detach in chat">+ Chat</button>
+              <button id="inspRefreshBtn" class="dock-icon-btn" data-tip="Refresh UI tree" aria-label="Refresh UI tree">
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M13 8a5 5 0 1 1-1.5-3.5L13 6"/>
+                  <path d="M13 3v3h-3"/>
+                </svg>
+              </button>
+            </div>
+          </div>
+
+          <div id="attachedTray" class="attached-tray hidden">
+            <span class="attached-tray-label">Chat</span>
+            <div id="attachedList" class="attached-list"></div>
+            <button id="inspClearBtn" class="clear-pill-btn" data-tip="Remove all attached components">Clear</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Draggable Resize Handle for Action Toolbar -->
+      <div
+        id="railResizer"
+        class="rail-resizer"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Drag to resize toolbar"
+        data-tip="Drag to expand/collapse · Double-click to toggle"
+      ></div>
+
+      <!-- Resizable Material 3 Navigation Rail / Action Drawer -->
+      <aside id="actionRail" class="action-rail" aria-label="Simulator controls">
+        <div class="rail-group">
+          <div class="rail-group-title">Device</div>
+          <button id="btnHome" class="rail-btn" data-tip="Home" data-kbd="⌘⇧H" aria-label="Home">
+            <svg class="rail-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="4" y="3.5" width="12" height="13" rx="3.2"/>
+              <line x1="7.5" y1="13.8" x2="12.5" y2="13.8"/>
+            </svg>
+            <span class="rail-label">Home</span>
+            <span class="rail-kbd">⌘⇧H</span>
+          </button>
+
+          <button id="btnLock" class="rail-btn" data-tip="Lock / Wake" data-kbd="⌘L" aria-label="Lock">
+            <svg class="rail-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="4.7" y="9" width="10.6" height="7.6" rx="2.2"/>
+              <path d="M7.2 9V6.8a2.8 2.8 0 0 1 5.6 0V9"/>
+            </svg>
+            <span class="rail-label">Lock / Wake</span>
+            <span class="rail-kbd">⌘L</span>
+          </button>
+
+          <button id="btnRotate" class="rail-btn" data-tip="Rotate screen (Shift+Click: Right)" data-kbd="⌘←" aria-label="Rotate">
+            <svg class="rail-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M15.6 7.4A6 6 0 1 0 15.8 12"/>
+              <path d="M16 4v3.6h-3.6"/>
+            </svg>
+            <span class="rail-label">Rotate</span>
+            <span class="rail-kbd">⌘←</span>
+          </button>
+
+          <button id="btnTheme" class="rail-btn" data-tip="iOS Appearance: Dark" data-kbd="⌘⇧A" aria-label="Toggle iOS Dark / Light appearance">
+            <svg id="themeDarkIcon" class="rail-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M15.8 12.1A6.2 6.2 0 0 1 7.9 4.2a6.2 6.2 0 1 0 7.9 7.9z"/>
+            </svg>
+            <svg id="themeLightIcon" class="rail-ico hidden" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="10" cy="10" r="3.4"/>
+              <path d="M10 3v1.6M10 15.4V17M3 10h1.6M15.4 10H17M5.1 5.1l1.1 1.1M13.8 13.8l1.1 1.1M14.9 5.1l-1.1 1.1M6.2 13.8l-1.1 1.1"/>
+            </svg>
+            <span id="themeLabel" class="rail-label">Dark Mode</span>
+            <span class="rail-kbd">⌘⇧A</span>
+          </button>
+        </div>
+
+        <div class="rail-sep" aria-hidden="true"></div>
+
+        <div class="rail-group">
+          <div class="rail-group-title">Audio</div>
+          <button id="btnVolUp" class="rail-btn" data-tip="Volume Up" aria-label="Volume Up">
+            <svg class="rail-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M3.5 8.2h2.6l3.4-3v9.6l-3.4-3H3.5a.8.8 0 0 1-.8-.8V9a.8.8 0 0 1 .8-.8z"/>
+              <path d="M14.5 7.2v5.6M11.7 10h5.6"/>
+            </svg>
+            <span class="rail-label">Volume Up</span>
+          </button>
+
+          <button id="btnVolDown" class="rail-btn" data-tip="Volume Down" aria-label="Volume Down">
+            <svg class="rail-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M3.5 8.2h2.6l3.4-3v9.6l-3.4-3H3.5a.8.8 0 0 1-.8-.8V9a.8.8 0 0 1 .8-.8z"/>
+              <path d="M12.2 10h5"/>
+            </svg>
+            <span class="rail-label">Volume Down</span>
+          </button>
+
+          <button id="btnMute" class="rail-btn" data-tip="Ring / Silent" aria-label="Toggle Ring / Silent">
+            <svg id="muteRingIcon" class="rail-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M15 13.4H5l1.1-1.5V8.7a3.9 3.9 0 0 1 7.8 0v3.2l1.1 1.5z"/>
+              <path d="M8.4 15.4a1.8 1.8 0 0 0 3.2 0"/>
+            </svg>
+            <svg id="muteSilentIcon" class="rail-ico hidden" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M7.6 5.4a3.9 3.9 0 0 1 6.3 3.3v2.5"/>
+              <path d="M15 13.4H5l1.1-1.5V8.7c0-.6.1-1.1.3-1.6"/>
+              <path d="M8.4 15.4a1.8 1.8 0 0 0 3.2 0"/>
+              <path d="M3.5 3.5l13 13"/>
+            </svg>
+            <span id="muteLabel" class="rail-label">Ring / Silent</span>
+          </button>
+        </div>
+
+        <div class="rail-sep" aria-hidden="true"></div>
+
+        <div class="rail-group">
+          <div class="rail-group-title">Tools</div>
+          <button id="btnInspector" class="rail-btn" data-tip="Inspect UI & attach to chat" data-kbd="⌘⇧C" aria-label="Inspect UI">
+            <svg class="rail-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M4.5 7V5.5a1 1 0 0 1 1-1H7M13 4.5h1.5a1 1 0 0 1 1 1V7M15.5 13v1.5a1 1 0 0 1-1 1H13M7 15.5H5.5a1 1 0 0 1-1-1V13"/>
+              <circle cx="10" cy="10" r="2.2"/>
+            </svg>
+            <span class="rail-label">Inspect UI</span>
+            <span id="inspectCountBadge" class="rail-badge hidden">0</span>
+            <span class="rail-kbd">⌘⇧C</span>
+          </button>
+
+          <button id="btnApps" class="rail-btn" data-tip="Apps & Deep Links" aria-label="Apps and Deep Links">
+            <svg class="rail-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linejoin="round">
+              <rect x="3.8" y="3.8" width="5" height="5" rx="1.4"/>
+              <rect x="11.2" y="3.8" width="5" height="5" rx="1.4"/>
+              <rect x="3.8" y="11.2" width="5" height="5" rx="1.4"/>
+              <rect x="11.2" y="11.2" width="5" height="5" rx="1.4"/>
+            </svg>
+            <span class="rail-label">Apps & Links</span>
+          </button>
+
+          <button id="btnShot" class="rail-btn" data-tip="Save PNG screenshot to Desktop" aria-label="Screenshot">
+            <svg class="rail-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M3.8 7.6a2 2 0 0 1 2-2h1.3l1-1.6h3.8l1 1.6h1.3a2 2 0 0 1 2 2v6.6a2 2 0 0 1-2 2H5.8a2 2 0 0 1-2-2V7.6z"/>
+              <circle cx="10" cy="10.8" r="2.5"/>
+            </svg>
+            <span class="rail-label">Screenshot</span>
+          </button>
+
+          <button id="btnStatusBar" class="rail-btn" data-tip="Clean 9:41 · 100% status bar" aria-label="Clean 9:41 status bar">
+            <svg class="rail-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round">
+              <rect x="3" y="6.4" width="12" height="7.2" rx="1.8"/>
+              <line x1="17" y1="8.7" x2="17" y2="11.3"/>
+              <rect x="5" y="8.4" width="8" height="3.2" rx="0.7" fill="currentColor" stroke="none"/>
+            </svg>
+            <span class="rail-label">9:41 Status</span>
+          </button>
+
+          <button id="btnAttachCtx" class="rail-btn hidden" data-tip="Attach simulator context to chat" aria-label="Attach context to chat">
+            <svg class="rail-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M14.3 9.4l-5.4 5.4a2.9 2.9 0 1 1-4.1-4.1l6.1-6.1a1.9 1.9 0 0 1 2.7 2.7l-6.1 6.1a.95.95 0 0 1-1.35-1.35l5.3-5.3"/>
+            </svg>
+            <span class="rail-label">Attach Chat</span>
+          </button>
+        </div>
+
+        <div class="rail-footer">
+          <button id="btnToggleRail" class="rail-toggle-btn" data-tip="Expand toolbar" aria-label="Expand or collapse toolbar">
+            <svg class="rail-toggle-ico" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M11.2 4.8L7 9l4.2 4.2"/>
+            </svg>
+            <span class="rail-label">Collapse</span>
+          </button>
+        </div>
+      </aside>
+
+      <!-- Floating Material 3 Apps & Deep Links Sheet -->
+      <div id="appsDrawer" class="drawer hidden" role="dialog" aria-label="Apps and Deep Links">
+        <div class="drawer-header">
+          <span>Apps & Deep Links</span>
+          <button id="closeDrawerBtn" class="icon-btn" data-tip="Close" aria-label="Close">
+            <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round">
+              <path d="M4.8 4.8l8.4 8.4M13.2 4.8l-8.4 8.4"/>
+            </svg>
+          </button>
+        </div>
+
+        <div class="drawer-section">
+          <label class="drawer-label" for="deepLinkInput">Open URL / Deep Link</label>
+          <div class="pill-field">
+            <svg class="field-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M6.8 9.2a3 3 0 0 0 4.2 0l1.8-1.8a3 3 0 0 0-4.2-4.2L7.5 4.3"/>
+              <path d="M9.2 6.8a3 3 0 0 0-4.2 0L3.2 8.6a3 3 0 0 0 4.2 4.2l1.1-1.1"/>
+            </svg>
+            <input id="deepLinkInput" type="text" class="pill-text-input" placeholder="https:// or myapp://path" autocomplete="off" />
+            <button id="openUrlBtn" class="field-pill-btn">Open</button>
+          </div>
+        </div>
+
+        <div class="drawer-section grow">
+          <div class="drawer-label-row">
+            <span class="drawer-label">Installed Apps</span>
+            <button id="reloadAppsBtn" class="ghost-link-btn">Reload</button>
+          </div>
+          <div class="pill-field search-field">
+            <svg class="field-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="7.2" cy="7.2" r="4.4"/>
+              <path d="M10.5 10.5L13.5 13.5"/>
+            </svg>
+            <input id="appsFilterInput" type="search" class="pill-text-input" placeholder="Filter apps…" autocomplete="off" />
+          </div>
+          <div id="appsList" class="apps-list"></div>
+        </div>
+      </div>
+    </main>
+
+    <!-- Minimal Pill Composer Input Bar -->
+    <footer class="input-bar">
+      <div class="composer-pill">
+        <svg class="composer-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="1.8" y="3.6" width="12.4" height="8.8" rx="1.8"/>
+          <path d="M4.5 6.4h.01M7 6.4h.01M9.5 6.4h.01M11.5 6.4h.01M5 9.6h6"/>
+        </svg>
+        <input
+          id="typeInput"
+          type="text"
+          class="type-input"
+          placeholder="Type to Simulator…  ⌥ Drag pinch · ⌘V paste"
+          autocomplete="off"
+        />
+        <div class="composer-actions">
+          <button id="btnPasteSim" class="composer-btn" data-tip="Paste via iOS clipboard (Unicode)" data-kbd="⌘V" aria-label="Paste">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="5" y="4.2" width="7.2" height="9" rx="1.4"/>
+              <path d="M3.8 10.8V3.6a1.2 1.2 0 0 1 1.2-1.2h5.2"/>
+            </svg>
+          </button>
+          <button id="btnBackspace" class="composer-btn" data-tip="Backspace" data-kbd="⌫" aria-label="Backspace">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M6.2 3.8h6.6a1.2 1.2 0 0 1 1.2 1.2v6a1.2 1.2 0 0 1-1.2 1.2H6.2L2.4 8l3.8-4.2z"/>
+              <path d="M8.4 6.5l3 3M11.4 6.5l-3 3"/>
+            </svg>
+          </button>
+          <button id="btnReturn" class="composer-btn send" data-tip="Send Return" data-kbd="↵" aria-label="Return">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12.5 4.2v3.3a2 2 0 0 1-2 2H4.2"/>
+              <path d="M6.7 7L4.2 9.5 6.7 12"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+    </footer>
+
+    <!-- Floating Minimal Tooltip (agy-powertools .pt-tip-pop style) -->
+    <div id="uiTipPop" class="ui-tip-pop" role="tooltip" aria-hidden="true"></div>
+
+    <!-- Floating Pill Toast Notification -->
+    <div id="toast" class="toast hidden"></div>
+  </div>
+  <script>/*__INLINE_JS__*/</script>
+</body>
+</html>
