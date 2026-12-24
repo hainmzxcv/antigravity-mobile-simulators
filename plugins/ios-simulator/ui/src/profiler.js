@@ -1194,8 +1194,11 @@ export function createProfilerController({
   function renderCpuView() {
     const rec = st.recordings.cpu;
     el.cpuRecBtn.classList.toggle("recording", Boolean(rec));
+    el.cpuRecBtn.disabled = Boolean(rec?.finalizing);
     el.cpuRecLabel.textContent = rec
-      ? `Stop (${Math.max(1, Math.round((Date.now() - rec.startedAt) / 1000))}s / ${rec.durationSec}s)`
+      ? rec.finalizing
+        ? "Finalizing…"
+        : `Stop (${Math.max(1, Math.round((Date.now() - rec.startedAt) / 1000))}s / ${rec.durationSec}s)`
       : "Record CPU";
 
     const cpuCaps = st.captures.filter((c) => c.kind === "cpu");
@@ -1235,11 +1238,11 @@ export function createProfilerController({
             (c) => `<div class="prof-cap-row ${cur && c.id === cur.id ? "active" : ""}" data-select-cpu="${esc(c.id)}">
               <div class="prof-cap-info">
                 <strong>${esc(c.packageName)}</strong>
-                <span>${esc(c.engine)} · ${c.durationSec}s · ${fmtTime(c.ts)}${c.note ? ` · ${esc(c.note.slice(0, 50))}` : ""}</span>
+                <span>${esc(c.engine)} · ${c.durationSec}s${c.sizeKB ? ` · ${fmtKB(c.sizeKB)}` : ""} · ${fmtTime(c.ts)}${c.note ? ` · ${esc(c.note.slice(0, 50))}` : ""}</span>
               </div>
               <div class="prof-cap-actions">
                 ${c.filePath ? `<button type="button" class="prof-mini-btn" data-open-cap="${esc(c.filePath)}" data-reveal="1">Reveal</button>` : ""}
-                ${c.filePath && c.filePath.endsWith(".trace") ? `<button type="button" class="prof-mini-btn" data-open-cap="${esc(c.filePath)}">Instruments</button>` : ""}
+                ${!isAndroid && c.filePath && c.filePath.endsWith(".trace") ? `<button type="button" class="prof-mini-btn" data-open-cap="${esc(c.filePath)}">Instruments</button>` : ""}
                 <button type="button" class="prof-mini-btn danger" data-del-cap="${esc(c.id)}" aria-label="Delete capture">×</button>
               </div>
             </div>`
@@ -1420,8 +1423,11 @@ export function createProfilerController({
   function renderSystemView() {
     const rec = st.recordings.system;
     el.sysRecBtn.classList.toggle("recording", Boolean(rec));
+    el.sysRecBtn.disabled = Boolean(rec?.finalizing);
     el.sysRecLabel.textContent = rec
-      ? `Stop (${Math.max(1, Math.round((Date.now() - rec.startedAt) / 1000))}s / ${rec.durationSec}s)`
+      ? rec.finalizing
+        ? "Pulling…"
+        : `Stop (${Math.max(1, Math.round((Date.now() - rec.startedAt) / 1000))}s / ${rec.durationSec}s)`
       : "Record";
 
     const sysCaps = st.captures.filter((c) => c.kind === "system");
@@ -1687,8 +1693,15 @@ export function createProfilerController({
 
     const openCap = e.target.closest("[data-open-cap]");
     if (openCap) {
+      const fp = openCap.dataset.openCap;
+      const isReveal = openCap.dataset.reveal === "1";
+      const fileName = fp ? fp.split("/").pop() : "capture";
       try {
-        await callProfiler("open_trace", { filePath: openCap.dataset.openCap, reveal: openCap.dataset.reveal === "1" });
+        const res = await callProfiler("open_trace", { filePath: fp, reveal: isReveal });
+        showToast?.(
+          res?.revealed || isReveal ? `Revealed ${fileName} in Finder` : `Opened ${fileName}`,
+          2400
+        );
       } catch (err) {
         showToast?.(err?.message || "Failed to open trace", 2600);
       }

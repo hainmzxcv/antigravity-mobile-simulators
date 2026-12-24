@@ -795,6 +795,7 @@ export class IosProfiler {
               startedAt: this.cpuRecording.startedAt,
               durationSec: this.cpuRecording.durationSec,
               packageName: this.cpuRecording.packageName,
+              finalizing: Boolean(this.cpuRecording.finalizing),
             }
           : null,
         system: this.systemRecording
@@ -803,6 +804,7 @@ export class IosProfiler {
               preset: this.systemRecording.template,
               startedAt: this.systemRecording.startedAt,
               durationSec: this.systemRecording.durationSec,
+              finalizing: Boolean(this.systemRecording.finalizing),
             }
           : null,
       },
@@ -947,41 +949,53 @@ export class IosProfiler {
   }
 
   async _finalizeCpuTrace(rec, res) {
-    if (this.cpuRecording?.id === rec.id) {
-      this.cpuRecording = null;
-    } else {
+    if (rec.finalizingPromise) return rec.finalizingPromise;
+    if (this.cpuRecording?.id !== rec.id) {
       return { ok: true, capture: this.captures.find((c) => c.id === rec.id) || null };
     }
+    rec.finalizing = true;
+    rec.finalizingPromise = (async () => {
+      try {
+        let sampleText = res.stdout || "";
+        let note = "";
+        if (rec.engine === "xctrace") {
+          const sRes = await rec.samplePromise;
+          sampleText = sRes?.stdout || "";
+          if (res.code !== 0) {
+            note = `xctrace returned code ${res.code} (${(res.stderr || "").slice(0, 140)}).`;
+          }
+        } else if (sampleText) {
+          await fs.writeFile(rec.filePath, sampleText, "utf8").catch(() => {});
+        }
 
-    let sampleText = res.stdout || "";
-    let note = "";
-    if (rec.engine === "xctrace") {
-      const sRes = await rec.samplePromise;
-      sampleText = sRes?.stdout || "";
-      if (res.code !== 0) {
-        note = `xctrace returned code ${res.code} (${(res.stderr || "").slice(0, 140)}).`;
+        let fileExists = false;
+        try {
+          const st = await fs.stat(rec.filePath);
+          fileExists = st.size > 0;
+        } catch {}
+
+        const parsed = parseMacSampleOutput(sampleText, rec.packageName);
+        const capture = {
+          id: rec.id,
+          kind: "cpu",
+          engine: rec.engine,
+          ts: Date.now(),
+          durationSec: round1((Date.now() - rec.startedAt) / 1000),
+          packageName: rec.packageName,
+          sampleCount: parsed.sampleCount,
+          filePath: fileExists ? rec.filePath : null,
+          flameRoot: parsed.flameRoot,
+          hotFunctions: parsed.hotFunctions,
+          note,
+        };
+        this.captures.unshift(capture);
+        if (this.captures.length > 30) this.captures.pop();
+        return { ok: true, capture };
+      } finally {
+        if (this.cpuRecording?.id === rec.id) this.cpuRecording = null;
       }
-    } else if (sampleText) {
-      await fs.writeFile(rec.filePath, sampleText, "utf8").catch(() => {});
-    }
-
-    const parsed = parseMacSampleOutput(sampleText, rec.packageName);
-    const capture = {
-      id: rec.id,
-      kind: "cpu",
-      engine: rec.engine,
-      ts: Date.now(),
-      durationSec: round1((Date.now() - rec.startedAt) / 1000),
-      packageName: rec.packageName,
-      sampleCount: parsed.sampleCount,
-      filePath: rec.filePath,
-      flameRoot: parsed.flameRoot,
-      hotFunctions: parsed.hotFunctions,
-      note,
-    };
-    this.captures.unshift(capture);
-    if (this.captures.length > 30) this.captures.pop();
-    return { ok: true, capture };
+    })();
+    return rec.finalizingPromise;
   }
 
   async listProcesses(udid) {
@@ -1191,71 +1205,87 @@ export class IosProfiler {
   }
 
   async _finalizeXctrace(rec, res) {
-    if (this.systemRecording?.id === rec.id) {
-      this.systemRecording = null;
-    } else {
+    if (rec.finalizingPromise) return rec.finalizingPromise;
+    if (this.systemRecording?.id !== rec.id) {
       return { ok: true, capture: this.captures.find((c) => c.id === rec.id) || null };
     }
+    rec.finalizing = true;
+    rec.finalizingPromise = (async () => {
+      try {
+        let sizeKB = 0;
+        let schemas = [];
+        let note = "";
+        try {
+          const { stdout: duOut } = await execFileAsync("du", ["-sk", rec.filePath], { timeout: 5000 });
+          sizeKB = Number(duOut.trim().split(/\s+/)[0]) || 0;
+          const { stdout: toc } = await execFileAsync("xcrun", ["xctrace", "export", "--input", rec.filePath, "--toc"], {
+            timeout: 10000,
+          });
+          const re = /schema="([^"]+)"/g;
+          let m;
+          const set = new Set();
+          while ((m = re.exec(toc)) !== null) set.add(m[1]);
+          schemas = Array.from(set).slice(0, 12);
+        } catch (e) {
+          note = `xctrace export note: ${(res.stderr || e?.message || "").slice(0, 140)}`;
+        }
 
-    let sizeKB = 0;
-    let schemas = [];
-    let note = "";
-    try {
-      const { stdout: duOut } = await execFileAsync("du", ["-sk", rec.filePath], { timeout: 5000 });
-      sizeKB = Number(duOut.trim().split(/\s+/)[0]) || 0;
-      const { stdout: toc } = await execFileAsync("xcrun", ["xctrace", "export", "--input", rec.filePath, "--toc"], {
-        timeout: 10000,
-      });
-      const re = /schema="([^"]+)"/g;
-      let m;
-      const set = new Set();
-      while ((m = re.exec(toc)) !== null) set.add(m[1]);
-      schemas = Array.from(set).slice(0, 12);
-    } catch (e) {
-      note = `xctrace export note: ${(res.stderr || e?.message || "").slice(0, 140)}`;
-    }
+        const winSamples = this.samples.filter((s) => s.seq > rec.startSampleSeq);
+        const avgCpu = winSamples.length
+          ? round1(winSamples.reduce((a, s) => a + s.cpu.appPct, 0) / winSamples.length)
+          : 0;
+        const peakCpu = winSamples.length ? round1(Math.max(...winSamples.map((s) => s.cpu.appPct))) : 0;
+        const peakMemMB = winSamples.length ? round1(Math.max(...winSamples.map((s) => s.memory.appPssMB))) : 0;
 
-    const winSamples = this.samples.filter((s) => s.seq > rec.startSampleSeq);
-    const avgCpu = winSamples.length
-      ? round1(winSamples.reduce((a, s) => a + s.cpu.appPct, 0) / winSamples.length)
-      : 0;
-    const peakCpu = winSamples.length ? round1(Math.max(...winSamples.map((s) => s.cpu.appPct))) : 0;
-    const peakMemMB = winSamples.length ? round1(Math.max(...winSamples.map((s) => s.memory.appPssMB))) : 0;
-
-    const capture = {
-      id: rec.id,
-      kind: "system",
-      engine: "xctrace",
-      preset: rec.template,
-      ts: Date.now(),
-      durationSec: round1((Date.now() - rec.startedAt) / 1000),
-      packageName: rec.packageName,
-      filePath: sizeKB > 0 ? rec.filePath : null,
-      sizeKB,
-      schemas,
-      summary: {
-        avgCpuPct: avgCpu,
-        peakCpuPct: peakCpu,
-        peakMemMB,
-      },
-      note,
-    };
-    this.captures.unshift(capture);
-    if (this.captures.length > 30) this.captures.pop();
-    return { ok: true, capture };
+        const capture = {
+          id: rec.id,
+          kind: "system",
+          engine: "xctrace",
+          preset: rec.template,
+          ts: Date.now(),
+          durationSec: round1((Date.now() - rec.startedAt) / 1000),
+          packageName: rec.packageName,
+          filePath: sizeKB > 0 ? rec.filePath : null,
+          sizeKB,
+          schemas,
+          summary: {
+            avgCpuPct: avgCpu,
+            peakCpuPct: peakCpu,
+            peakMemMB,
+          },
+          note,
+        };
+        this.captures.unshift(capture);
+        if (this.captures.length > 30) this.captures.pop();
+        return { ok: true, capture };
+      } finally {
+        if (this.systemRecording?.id === rec.id) this.systemRecording = null;
+      }
+    })();
+    return rec.finalizingPromise;
   }
 
   async openCaptureExternally(filePath, { reveal = false } = {}) {
-    if (!filePath) throw new Error("Missing capture file path.");
+    if (!filePath) throw new Error("Capture file is not available on disk.");
     await fs.access(filePath);
     if (reveal) {
-      await execFileAsync("open", ["-R", filePath], { timeout: 5000 });
+      const hasHiddenAncestor = path
+        .dirname(filePath)
+        .split(path.sep)
+        .some((seg) => seg.startsWith(".") && seg !== "." && seg !== "..");
+      if (hasHiddenAncestor) {
+        await execFileAsync("open", [path.dirname(filePath)], { timeout: 5000 });
+        await execFileAsync("open", ["-R", filePath], { timeout: 5000 }).catch(() => {});
+      } else {
+        await execFileAsync("open", ["-R", filePath], { timeout: 5000 });
+        await execFileAsync("open", ["-a", "Finder"], { timeout: 5000 }).catch(() => {});
+      }
     } else if (filePath.endsWith(".trace")) {
       await execFileAsync("open", ["-a", "Instruments", filePath], { timeout: 5000 });
     } else {
       await execFileAsync("open", [filePath], { timeout: 5000 });
     }
-    return { ok: true, filePath };
+    return { ok: true, filePath, revealed: reveal };
   }
 
   deleteCapture(id) {

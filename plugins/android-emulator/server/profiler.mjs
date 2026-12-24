@@ -17,14 +17,14 @@ const UI_THREAD_RE = /(renderthread|hwui|choreographer|glthread|vulkan|skia)/i;
 
 function classifySymbolCategory(sym, pkg = "") {
   const s = String(sym || "");
-  if (pkg && s.includes(pkg)) return "app";
   if (
-    /(com\.facebook\.react|com\.facebook\.hermes|com\.facebook\.yoga|com\.facebook\.jni|hermes::|facebook::react|facebook::jsi|RCT|JSI|TurboModule|Fabric|Reanimated|swmansion)/i.test(
+    /(com\.facebook\.react|com\.facebook\.hermes|com\.facebook\.yoga|com\.facebook\.jni|hermes::|facebook::react|facebook::hermes|facebook::jsi|facebook::jni|libreactnative|libhermes|libjsi|RCT|JSI|TurboModule|Fabric|Reanimated|swmansion|worklet|expo\.modules)/i.test(
       s
     )
   ) {
     return "react-native";
   }
+  if (pkg && s.includes(pkg)) return "app";
   if (/(^android\.|^androidx\.|^com\.android\.|^dalvik\.|^java\.|^kotlin\.|libhwui|libskia|libandroid)/i.test(s)) {
     return "framework";
   }
@@ -35,6 +35,26 @@ function classifySymbolCategory(sym, pkg = "") {
     return "system";
   }
   return "native";
+}
+
+function cleanSymbolName(sym, file = "") {
+  let s = String(sym || "").trim();
+  if (!s || s === "unknown") {
+    const base = file ? path.basename(String(file)) : "";
+    return base ? `${base} (unknown)` : "(unknown)";
+  }
+  // Remove LLVM unique suffixes & verbose std::__ndk1 namespaces
+  s = s.replace(/\s*\(\.__uniq\.[^)]+\)/g, "").replace(/std::__ndk1::/g, "std::");
+  // Collapse huge C++ template signatures while keeping method name readable
+  if (s.length > 96) {
+    const paren = s.indexOf("(");
+    if (paren > 12 && paren < 88) {
+      s = `${s.slice(0, paren)}(…)`;
+    } else {
+      s = `${s.slice(0, 93)}…`;
+    }
+  }
+  return s;
 }
 
 function classifyThreadRole(name, pkg = "") {
@@ -313,8 +333,280 @@ export async function parseAndroidHprof(filePath, { topN = 40 } = {}) {
 }
 
 /**
- * Parse `simpleperf report -g --children --sort symbol` text output into a
- * Flame Graph tree + Bottom-Up Hot Functions list.
+ * Build a normalized (0-100%) non-overlapping Flame Graph tree + Hot Functions
+ * from weighted root-to-leaf callstack samples.
+ */
+function buildFlameFromWeightedStacks(weightedStacks, pkg = "") {
+  const totalWeight = weightedStacks.reduce((sum, s) => sum + (s.weight || 0), 0);
+  if (totalWeight <= 0) {
+    return { flameRoot: null, hotFunctions: [] };
+  }
+
+  const root = { name: "all", value: 100, self: 0, category: "root", children: [] };
+  const selfWeight = new Map();
+  const totalSymWeight = new Map();
+  const symCat = new Map();
+
+  for (const { stack, weight } of weightedStacks) {
+    if (!stack.length || weight <= 0) continue;
+    let node = root;
+    const seenInStack = new Set();
+
+    for (let i = 0; i < stack.length; i++) {
+      const frame = stack[i];
+      const name = frame.name;
+      const cat = frame.category || classifySymbolCategory(name, pkg);
+      if (!symCat.has(name)) symCat.set(name, cat);
+      if (!seenInStack.has(name)) {
+        seenInStack.add(name);
+        totalSymWeight.set(name, (totalSymWeight.get(name) || 0) + weight);
+      }
+
+      let child = node.children.find((c) => c.name === name);
+      if (!child) {
+        child = { name, _w: 0, _selfW: 0, value: 0, self: 0, category: cat, children: [] };
+        node.children.push(child);
+      }
+      child._w += weight;
+      if (i === stack.length - 1) {
+        child._selfW += weight;
+        selfWeight.set(name, (selfWeight.get(name) || 0) + weight);
+      }
+      node = child;
+    }
+  }
+
+  const finalize = (n, depth) => {
+    if (depth > 0) {
+      n.value = round2((n._w / totalWeight) * 100);
+      n.self = round2((n._selfW / totalWeight) * 100);
+      delete n._w;
+      delete n._selfW;
+    }
+    n.children = n.children
+      .filter((c) => (c._w / totalWeight) * 100 >= 0.25)
+      .sort((a, b) => b._w - a._w)
+      .slice(0, 40);
+    for (const c of n.children) finalize(c, depth + 1);
+  };
+  finalize(root, 0);
+
+  const hotFunctions = Array.from(totalSymWeight.entries())
+    .filter(([name]) => !name.startsWith("[thread] "))
+    .map(([name, tw]) => ({
+      name,
+      selfPct: round2(((selfWeight.get(name) || 0) / totalWeight) * 100),
+      totalPct: round2((tw / totalWeight) * 100),
+      category: symCat.get(name) || classifySymbolCategory(name, pkg),
+    }))
+    .filter((f) => f.selfPct >= 0.1 || f.totalPct >= 0.5)
+    .sort((a, b) => b.selfPct - a.selfPct || b.totalPct - a.totalPct)
+    .slice(0, 60);
+
+  return { flameRoot: root, hotFunctions };
+}
+
+/**
+ * Parse `simpleperf report-sample --show-callchain` output into an exact,
+ * non-overlapping Flame Graph tree + Bottom-Up Hot Functions list.
+ */
+function parseSimpleperfSamples(sampleText, pkg = "") {
+  const lines = String(sampleText || "").split(/\r?\n/);
+  const weightedStacks = [];
+  let sampleCount = 0;
+
+  let cur = null;
+  let inCallchain = false;
+  let pendingFile = "";
+
+  const flush = () => {
+    if (!cur) return;
+    sampleCount += 1;
+    const weight = cur.eventCount > 0 ? cur.eventCount : 1;
+    // Callchain in simpleperf report-sample is leaf-caller -> root; reverse to root -> leaf
+    const chain = [];
+    if (cur.threadName) {
+      chain.push({ name: `[thread] ${cur.threadName}`, category: classifySymbolCategory(cur.threadName, pkg) });
+    }
+    for (let i = cur.callchain.length - 1; i >= 0; i--) {
+      const f = cur.callchain[i];
+      // Collapse consecutive stripped frames from the same library
+      if (f.name.startsWith("*") && chain.length && chain[chain.length - 1].name === f.name) continue;
+      chain.push(f);
+    }
+    if (cur.leaf) {
+      chain.push(cur.leaf);
+    }
+    if (chain.length) {
+      weightedStacks.push({ stack: chain.slice(0, 28), weight });
+    }
+    cur = null;
+    inCallchain = false;
+    pendingFile = "";
+  };
+
+  for (const line of lines) {
+    if (line === "sample:") {
+      flush();
+      cur = { eventCount: 1, threadName: "", leafFile: "", leaf: null, callchain: [] };
+      continue;
+    }
+    if (!cur) continue;
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+
+    if (trimmed === "callchain:") {
+      inCallchain = true;
+      pendingFile = "";
+      continue;
+    }
+
+    const colon = trimmed.indexOf(":");
+    if (colon <= 0) continue;
+    const key = trimmed.slice(0, colon).trim();
+    const val = trimmed.slice(colon + 1).trim();
+
+    if (!inCallchain) {
+      if (key === "event_count") cur.eventCount = Number(val) || 1;
+      else if (key === "thread_name") cur.threadName = val;
+      else if (key === "file") cur.leafFile = val;
+      else if (key === "symbol") {
+        const name = cleanSymbolName(val, cur.leafFile);
+        const cat = classifySymbolCategory(`${name} ${cur.leafFile}`, pkg);
+        cur.leaf = { name, category: cat };
+      }
+    } else {
+      if (key === "file") pendingFile = val;
+      else if (key === "symbol") {
+        const name = cleanSymbolName(val, pendingFile);
+        const cat = classifySymbolCategory(`${name} ${pendingFile}`, pkg);
+        cur.callchain.push({ name, category: cat });
+        pendingFile = "";
+      }
+    }
+  }
+  flush();
+
+  const { flameRoot, hotFunctions } = buildFlameFromWeightedStacks(weightedStacks, pkg);
+  return { flameRoot, hotFunctions, sampleCount };
+}
+
+/**
+ * Pure-JS Android ART Method Trace (DMTRACE v1/v2/v3) binary parser.
+ * Replays per-thread callstacks from `am profile start --sampling` .trace files
+ * to build a real interactive Flame Graph + Hot Functions table without Android Studio.
+ */
+async function parseArtMethodTrace(filePath, pkg = "") {
+  const buf = await fs.readFile(filePath);
+  const marker = Buffer.from("*end\n");
+  let endIdx = buf.indexOf(marker);
+  let markerLen = marker.length;
+  if (endIdx === -1) {
+    const crlf = Buffer.from("*end\r\n");
+    endIdx = buf.indexOf(crlf);
+    markerLen = crlf.length;
+  }
+  if (endIdx === -1) {
+    return { flameRoot: null, hotFunctions: [], sampleCount: 0 };
+  }
+
+  const header = buf.subarray(0, endIdx).toString("utf8");
+  const methods = new Map();
+  const threads = new Map();
+  let section = "";
+
+  for (const line of header.split(/\r?\n/)) {
+    if (line.startsWith("*")) {
+      section = line.trim();
+      continue;
+    }
+    if (section === "*threads") {
+      const tab = line.indexOf("\t");
+      if (tab > 0) threads.set(Number(line.slice(0, tab)), line.slice(tab + 1).trim());
+    } else if (section === "*methods") {
+      const parts = line.split("\t");
+      if (parts.length >= 3) {
+        const id = parseInt(parts[0], 16);
+        if (Number.isFinite(id)) {
+          methods.set(id, `${parts[1]}.${parts[2]}`);
+        }
+      }
+    }
+  }
+
+  const bin = buf.subarray(endIdx + markerLen);
+  if (bin.length < 18 || bin.subarray(0, 4).toString("ascii") !== "SLOW") {
+    return { flameRoot: null, hotFunctions: [], sampleCount: 0 };
+  }
+
+  const version = bin.readUInt16LE(4);
+  const offset = bin.readUInt16LE(6);
+  const recSize = version >= 3 ? bin.readUInt16LE(16) : version === 2 ? 10 : 9;
+  if (recSize < 9 || offset >= bin.length) {
+    return { flameRoot: null, hotFunctions: [], sampleCount: 0 };
+  }
+
+  const stacks = new Map();
+  const pathWeights = new Map();
+  let recordCount = 0;
+
+  for (let p = offset; p + recSize <= bin.length; p += recSize) {
+    const tid = version >= 2 ? bin.readUInt16LE(p) : bin[p];
+    const mOff = version >= 2 ? p + 2 : p + 1;
+    const raw = bin.readUInt32LE(mOff);
+    const action = raw & 0x3; // 0 = enter, 1 = exit, 2 = unroll
+    const mid = raw & ~0x3;
+    const ts = bin.readUInt32LE(mOff + 4); // thread CPU clock diff (µs)
+
+    let st = stacks.get(tid);
+    if (!st) {
+      st = [];
+      stacks.set(tid, st);
+    }
+
+    if (action === 0) {
+      if (st.length < 64) st.push({ mid, startUs: ts, childUs: 0 });
+    } else if (action === 1 || action === 2) {
+      let idx = st.length - 1;
+      while (idx >= 0 && st[idx].mid !== mid) idx--;
+      if (idx >= 0) {
+        while (st.length - 1 >= idx) {
+          const frame = st.pop();
+          recordCount += 1;
+          const dur = Math.max(0, ts - frame.startUs);
+          const self = Math.max(0, dur - frame.childUs);
+          if (st.length > 0) st[st.length - 1].childUs += dur;
+          if (self > 0) {
+            const tName = `[thread] ${threads.get(tid) || `T${tid}`}`;
+            const names = [tName];
+            const startSlice = Math.max(0, st.length - 25);
+            for (let i = startSlice; i < st.length; i++) {
+              names.push(methods.get(st[i].mid) || `0x${st[i].mid.toString(16)}`);
+            }
+            names.push(methods.get(frame.mid) || `0x${frame.mid.toString(16)}`);
+            const key = names.join("\x1f");
+            pathWeights.set(key, (pathWeights.get(key) || 0) + self);
+          }
+        }
+      }
+    }
+  }
+
+  const weightedStacks = [];
+  for (const [key, weight] of pathWeights.entries()) {
+    const parts = key.split("\x1f").map((name) => ({
+      name,
+      category: classifySymbolCategory(name, pkg),
+    }));
+    weightedStacks.push({ stack: parts, weight });
+  }
+
+  const { flameRoot, hotFunctions } = buildFlameFromWeightedStacks(weightedStacks, pkg);
+  return { flameRoot, hotFunctions, sampleCount: recordCount };
+}
+
+/**
+ * Fallback parser for `simpleperf report -g --children --sort symbol` on older Android versions.
  */
 function parseSimpleperfReport(reportText, pkg = "") {
   const root = { name: "all", value: 0, self: 0, category: "root", children: [] };
@@ -630,6 +922,7 @@ export class AndroidProfiler {
     this.cpuRecording = null;
     this.systemRecording = null;
     this.captures = []; // saved CPU traces, Memory snapshots, Perfetto traces (newest first)
+    this.simpleperfEventBySerial = new Map();
   }
 
   dispose() {
@@ -1488,6 +1781,7 @@ done
               startedAt: this.cpuRecording.startedAt,
               durationSec: this.cpuRecording.durationSec,
               packageName: this.cpuRecording.packageName,
+              finalizing: Boolean(this.cpuRecording.finalizing),
             }
           : null,
         system: this.systemRecording
@@ -1496,6 +1790,7 @@ done
               preset: this.systemRecording.preset,
               startedAt: this.systemRecording.startedAt,
               durationSec: this.systemRecording.durationSec,
+              finalizing: Boolean(this.systemRecording.finalizing),
             }
           : null,
       },
@@ -1505,6 +1800,27 @@ done
 
   getSnapshotStatus() {
     return this.poll({ sinceSeq: 0 });
+  }
+
+  async _detectSimpleperfEvent(serial) {
+    if (this.simpleperfEventBySerial.has(serial)) {
+      return this.simpleperfEventBySerial.get(serial);
+    }
+    // Android Emulators lack hardware PMU counters (`cpu-cycles` fails immediately);
+    // software `cpu-clock` works reliably across emulators and non-root ARM64 USB devices.
+    if (serial.startsWith("emulator-") || this.hardwareInfo?.isEmulator) {
+      this.simpleperfEventBySerial.set(serial, "cpu-clock");
+      return "cpu-clock";
+    }
+    try {
+      const { stdout } = await this._adb(serial, ["shell", "simpleperf", "list", "hw"], { timeout: 4000 });
+      const event = /\bcpu-cycles\b/.test(stdout) ? "cpu-cycles" : "cpu-clock";
+      this.simpleperfEventBySerial.set(serial, event);
+      return event;
+    } catch {
+      this.simpleperfEventBySerial.set(serial, "cpu-clock");
+      return "cpu-clock";
+    }
   }
 
   // ===========================================================================
@@ -1562,16 +1878,37 @@ done
       return { ok: true, recording: { id, engine: "art", durationSec: dur, packageName: pkg } };
     }
 
-    // Simpleperf: try --app <pkg> first (works on non-root USB debuggable/profileable apps!), fallback to -p <pid>
-    const args = ["-s", serial, "shell", "simpleperf", "record", "-f", "1000", "--call-graph", "dwarf", "--duration", String(dur), "-o", remotePath];
-    if (pid) {
-      args.push("-p", String(pid));
-    } else if (pkg) {
+    // Simpleperf: ALWAYS prefer `--app <pkg>` first (Android Studio's official non-root `--in-app`
+    // profiling path that works on both Emulators and physical USB devices), with `-e cpu-clock` on
+    // Emulators where hardware PMU `cpu-cycles` is unsupported.
+    const event = await this._detectSimpleperfEvent(serial);
+    const useAppFlag = Boolean(pkg);
+    const args = [
+      "-s",
+      serial,
+      "shell",
+      "simpleperf",
+      "record",
+      "-e",
+      event,
+      "-f",
+      "1000",
+      "--call-graph",
+      "dwarf",
+      "--duration",
+      String(dur),
+      "-o",
+      remotePath,
+    ];
+    if (useAppFlag) {
       args.push("--app", pkg);
+    } else {
+      args.push("-p", String(pid));
     }
 
     const proc = spawn(adb, args, { env: EXEC_ENV, stdio: ["ignore", "pipe", "pipe"] });
     let stderr = "";
+    proc.stdout.on("data", (d) => (stderr += d.toString("utf8")));
     proc.stderr.on("data", (d) => (stderr += d.toString("utf8")));
 
     const donePromise = new Promise((resolve) => {
@@ -1582,6 +1919,8 @@ done
       id,
       serial,
       engine: "simpleperf",
+      event,
+      useAppFlag,
       packageName: pkg || `pid:${pid}`,
       pid,
       remotePath,
@@ -1607,114 +1946,203 @@ done
     if (!rec) return { ok: true, capture: null };
 
     if (rec.engine === "art") {
+      if (rec.finalizingPromise) return rec.finalizingPromise;
       if (rec.timer) clearTimeout(rec.timer);
-      this.cpuRecording = null;
-      await this._adb(rec.serial, ["shell", "am", "profile", "stop", rec.packageName], { timeout: 10000 }).catch(() => {});
-      await new Promise((r) => setTimeout(r, 400));
-      await this._adb(rec.serial, ["pull", rec.remotePath, rec.localPath], { timeout: 15000 }).catch(() => {});
-      await this._adb(rec.serial, ["shell", "rm", "-f", rec.remotePath], { timeout: 5000 }).catch(() => {});
-      let sizeKB = 0;
-      try {
-        const st = await fs.stat(rec.localPath);
-        sizeKB = round1(st.size / 1024);
-      } catch {}
-      const capture = {
-        id: rec.id,
-        kind: "cpu",
-        engine: "art",
-        ts: Date.now(),
-        durationSec: round1((Date.now() - rec.startedAt) / 1000),
-        packageName: rec.packageName,
-        filePath: rec.localPath,
-        sizeKB,
-        note: "Saved ART sampling .trace (openable in Android Studio Profiler / Perfetto).",
-        flameRoot: null,
-        hotFunctions: [],
-      };
-      this.captures.unshift(capture);
-      return { ok: true, capture };
+      rec.finalizing = true;
+      rec.finalizingPromise = (async () => {
+        try {
+          await this._adb(rec.serial, ["shell", "am", "profile", "stop", rec.packageName], { timeout: 10000 }).catch(() => {});
+          await new Promise((r) => setTimeout(r, 450));
+          await this._adb(rec.serial, ["pull", rec.remotePath, rec.localPath], { timeout: 15000 }).catch(() => {});
+          await this._adb(rec.serial, ["shell", "rm", "-f", rec.remotePath], { timeout: 5000 }).catch(() => {});
+
+          let sizeKB = 0;
+          let fileExists = false;
+          try {
+            const st = await fs.stat(rec.localPath);
+            if (st.size > 0) {
+              sizeKB = round1(st.size / 1024);
+              fileExists = true;
+            }
+          } catch {}
+
+          let parsed = { flameRoot: null, hotFunctions: [], sampleCount: 0 };
+          let note = "";
+          if (fileExists) {
+            try {
+              parsed = await parseArtMethodTrace(rec.localPath, rec.packageName);
+              if (!parsed.hotFunctions.length) {
+                note = "ART sampling .trace saved (no method activity recorded during window).";
+              }
+            } catch (err) {
+              note = `Saved ART .trace (${sizeKB} KB), inline parser skipped: ${err?.message || "unknown format"}.`;
+            }
+          } else {
+            note = "ART trace file was not generated — verify the app is debuggable and stayed running.";
+          }
+
+          const capture = {
+            id: rec.id,
+            kind: "cpu",
+            engine: "art",
+            ts: Date.now(),
+            durationSec: round1((Date.now() - rec.startedAt) / 1000),
+            packageName: rec.packageName,
+            sampleCount: parsed.sampleCount,
+            filePath: fileExists ? rec.localPath : null,
+            sizeKB,
+            note,
+            flameRoot: parsed.flameRoot,
+            hotFunctions: parsed.hotFunctions,
+          };
+          this.captures.unshift(capture);
+          if (this.captures.length > 30) this.captures.pop();
+          return { ok: true, capture };
+        } finally {
+          if (this.cpuRecording?.id === rec.id) this.cpuRecording = null;
+        }
+      })();
+      return rec.finalizingPromise;
     }
 
-    // Simpleperf: signal INT so it flushes perf.data cleanly
+    // Simpleperf early stop: signal INT cleanly so perf.data is flushed
+    if (rec.finalizingPromise) return rec.finalizingPromise;
     try {
-      await this._adb(rec.serial, ["shell", "pkill", "-INT", "simpleperf"], { timeout: 4000 });
+      rec.proc?.kill("SIGINT");
     } catch {}
+    const stopCmd =
+      rec.useAppFlag && rec.packageName && !rec.packageName.startsWith("pid:")
+        ? `pkill -INT simpleperf 2>/dev/null; run-as ${rec.packageName} pkill -INT simpleperf 2>/dev/null; true`
+        : "pkill -INT simpleperf 2>/dev/null; true";
+    await this._adb(rec.serial, ["shell", stopCmd], { timeout: 4000 }).catch(() => {});
     const res = await rec.donePromise;
     return this._finalizeSimpleperf(rec, res.code, res.stderr);
   }
 
-  async _finalizeSimpleperf(rec, code, errOut) {
-    if (this.cpuRecording?.id === rec.id) {
-      this.cpuRecording = null;
-    } else {
-      return { ok: true, capture: this.captures.find((c) => c.id === rec.id) || null };
-    }
-
-    let reportText = "";
-    let note = "";
+  async _readSimpleperfData(rec) {
+    // Prefer `simpleperf report-sample --show-callchain` for exact non-overlapping Flame Graphs
+    let parsed = { flameRoot: null, hotFunctions: [], sampleCount: 0 };
     try {
-      const { stdout } = await this._adb(
+      const { stdout: sampleOut } = await this._adb(
+        rec.serial,
+        ["shell", "simpleperf", "report-sample", "--show-callchain", "-i", rec.remotePath],
+        { timeout: 20000, maxBuffer: 32 * 1024 * 1024 }
+      );
+      parsed = parseSimpleperfSamples(sampleOut, rec.packageName);
+    } catch {
+      // Fallback to classic `simpleperf report -g --children` on older Android devices
+      const { stdout: repOut } = await this._adb(
         rec.serial,
         ["shell", "simpleperf", "report", "-g", "--children", "--sort", "symbol", "--percent-limit", "0.3", "-i", rec.remotePath],
         { timeout: 15000 }
       );
-      reportText = stdout;
-      await this._adb(rec.serial, ["pull", rec.remotePath, rec.localPath], { timeout: 15000 }).catch(() => {});
-      await this._adb(rec.serial, ["shell", "rm", "-f", rec.remotePath], { timeout: 5000 }).catch(() => {});
-    } catch (e) {
-      // Retry with --app on non-root real device if -p failed due to security policy
-      if (rec.packageName && !rec.packageName.startsWith("pid:")) {
-        try {
-          const retryArgs = [
-            "shell",
-            "simpleperf",
-            "record",
-            "--app",
-            rec.packageName,
-            "-f",
-            "1000",
-            "--call-graph",
-            "dwarf",
-            "--duration",
-            String(Math.min(5, rec.durationSec)),
-            "-o",
-            rec.remotePath,
-          ];
-          await this._adb(rec.serial, retryArgs, { timeout: 15000 });
-          const { stdout } = await this._adb(
-            rec.serial,
-            ["shell", "simpleperf", "report", "-g", "--children", "--sort", "symbol", "--percent-limit", "0.3", "-i", rec.remotePath],
-            { timeout: 15000 }
-          );
-          reportText = stdout;
-          await this._adb(rec.serial, ["pull", rec.remotePath, rec.localPath], { timeout: 15000 }).catch(() => {});
-          await this._adb(rec.serial, ["shell", "rm", "-f", rec.remotePath], { timeout: 5000 }).catch(() => {});
-        } catch (e2) {
-          note = `Simpleperf requires a debuggable/profileable build on non-root devices (${e2?.message || errOut || e?.message}).`;
-        }
-      } else {
-        note = `Simpleperf failed (${errOut || e?.message || `exit ${code}`}).`;
-      }
+      const rep = parseSimpleperfReport(repOut, rec.packageName);
+      const samplesM = repOut.match(/Samples:\s*(\d+)/);
+      parsed = { ...rep, sampleCount: samplesM ? Number(samplesM[1]) : 0 };
     }
 
-    const parsed = parseSimpleperfReport(reportText, rec.packageName);
-    const samplesM = reportText.match(/Samples:\s*(\d+)/);
-    const capture = {
-      id: rec.id,
-      kind: "cpu",
-      engine: "simpleperf",
-      ts: Date.now(),
-      durationSec: round1((Date.now() - rec.startedAt) / 1000),
-      packageName: rec.packageName,
-      sampleCount: samplesM ? Number(samplesM[1]) : 0,
-      filePath: rec.localPath,
-      flameRoot: parsed.flameRoot,
-      hotFunctions: parsed.hotFunctions,
-      note,
-    };
-    this.captures.unshift(capture);
-    if (this.captures.length > 30) this.captures.pop();
-    return { ok: true, capture };
+    await this._adb(rec.serial, ["pull", rec.remotePath, rec.localPath], { timeout: 15000 }).catch(() => {});
+    await this._adb(rec.serial, ["shell", "rm", "-f", rec.remotePath], { timeout: 5000 }).catch(() => {});
+    return parsed;
+  }
+
+  async _finalizeSimpleperf(rec, code, errOut) {
+    if (rec.finalizingPromise) return rec.finalizingPromise;
+    if (this.cpuRecording?.id !== rec.id) {
+      return { ok: true, capture: this.captures.find((c) => c.id === rec.id) || null };
+    }
+    rec.finalizing = true;
+    rec.finalizingPromise = (async () => {
+      try {
+        let parsed = { flameRoot: null, hotFunctions: [], sampleCount: 0 };
+        let note = "";
+
+        const extractCleanErr = (raw) => {
+          const lines = String(raw || "")
+            .split(/\r?\n/)
+            .map((l) => l.trim())
+            .filter((l) => /simpleperf E|not supported|failed|not debuggable|Permission denied|error/i.test(l));
+          return (lines[0] || String(raw || "")).slice(0, 180);
+        };
+
+        try {
+          if (code !== 0 && /not supported|not found|Permission denied|not debuggable|failed to open/i.test(errOut || "")) {
+            throw new Error(extractCleanErr(errOut));
+          }
+          parsed = await this._readSimpleperfData(rec);
+        } catch (firstErr) {
+          // Smart fallback:
+          // 1) If `cpu-cycles` wasn't supported on this device, retry full duration with software `cpu-clock`
+          // 2) Or if `--app` failed on a rooted/system process and we have a PID, retry with `-p <pid> -e cpu-clock`
+          const needSwFallback = rec.event !== "cpu-clock" && /not supported|cpu-cycles/i.test(`${errOut} ${firstErr?.message}`);
+          const canRetryPid = rec.useAppFlag && Boolean(rec.pid);
+          if (needSwFallback || canRetryPid) {
+            if (needSwFallback) {
+              this.simpleperfEventBySerial.set(rec.serial, "cpu-clock");
+            }
+            try {
+              const retryArgs = [
+                "shell",
+                "simpleperf",
+                "record",
+                "-e",
+                "cpu-clock",
+                "-f",
+                "1000",
+                "--call-graph",
+                "dwarf",
+                "--duration",
+                String(rec.durationSec),
+                "-o",
+                rec.remotePath,
+                ...(needSwFallback && rec.useAppFlag ? ["--app", rec.packageName] : ["-p", String(rec.pid)]),
+              ];
+              await this._adb(rec.serial, retryArgs, { timeout: (rec.durationSec + 12) * 1000 });
+              parsed = await this._readSimpleperfData(rec);
+            } catch (retryErr) {
+              await this._adb(rec.serial, ["shell", "rm", "-f", rec.remotePath], { timeout: 4000 }).catch(() => {});
+              const detail = extractCleanErr(retryErr?.stderr || retryErr?.message || errOut || firstErr?.message);
+              note = `Simpleperf failed (${detail}). Ensure the app is debuggable/profileable, or try ART Method.`;
+            }
+          } else {
+            await this._adb(rec.serial, ["shell", "rm", "-f", rec.remotePath], { timeout: 4000 }).catch(() => {});
+            const detail = extractCleanErr(errOut || firstErr?.message || `exit ${code}`);
+            note = `Simpleperf failed (${detail}). Ensure the app is debuggable/profileable, or try ART Method.`;
+          }
+        }
+
+        let sizeKB = 0;
+        let fileExists = false;
+        try {
+          const st = await fs.stat(rec.localPath);
+          if (st.size > 0) {
+            sizeKB = round1(st.size / 1024);
+            fileExists = true;
+          }
+        } catch {}
+
+        const capture = {
+          id: rec.id,
+          kind: "cpu",
+          engine: "simpleperf",
+          ts: Date.now(),
+          durationSec: round1((Date.now() - rec.startedAt) / 1000),
+          packageName: rec.packageName,
+          sampleCount: parsed.sampleCount || 0,
+          sizeKB,
+          filePath: fileExists ? rec.localPath : null,
+          flameRoot: parsed.flameRoot,
+          hotFunctions: parsed.hotFunctions,
+          note,
+        };
+        this.captures.unshift(capture);
+        if (this.captures.length > 30) this.captures.pop();
+        return { ok: true, capture };
+      } finally {
+        if (this.cpuRecording?.id === rec.id) this.cpuRecording = null;
+      }
+    })();
+    return rec.finalizingPromise;
   }
 
   // ===========================================================================
@@ -1910,69 +2338,96 @@ duration_ms: ${dur * 1000}
   }
 
   async _finalizePerfetto(rec, code, errOut) {
-    if (this.systemRecording?.id === rec.id) {
-      this.systemRecording = null;
-    } else {
+    if (rec.finalizingPromise) return rec.finalizingPromise;
+    if (this.systemRecording?.id !== rec.id) {
       return { ok: true, capture: this.captures.find((c) => c.id === rec.id) || null };
     }
+    rec.finalizing = true;
+    rec.finalizingPromise = (async () => {
+      try {
+        let sizeKB = 0;
+        let note = "";
+        try {
+          await this._adb(rec.serial, ["pull", rec.remotePath, rec.localPath], { timeout: 25000 });
+          await this._adb(rec.serial, ["shell", "rm", "-f", rec.remotePath], { timeout: 5000 }).catch(() => {});
+          const st = await fs.stat(rec.localPath);
+          sizeKB = round1(st.size / 1024);
+        } catch (e) {
+          note = `Failed to pull Perfetto trace (${errOut || e?.message || `exit ${code}`})`;
+        }
 
-    let sizeKB = 0;
-    let note = "";
-    try {
-      await this._adb(rec.serial, ["pull", rec.remotePath, rec.localPath], { timeout: 25000 });
-      await this._adb(rec.serial, ["shell", "rm", "-f", rec.remotePath], { timeout: 5000 }).catch(() => {});
-      const st = await fs.stat(rec.localPath);
-      sizeKB = round1(st.size / 1024);
-    } catch (e) {
-      note = `Failed to pull Perfetto trace (${errOut || e?.message || `exit ${code}`})`;
-    }
+        // Aggregate correlated metrics captured during the trace window
+        const winSamples = this.samples.filter((s) => s.seq > rec.startSampleSeq);
+        const avgCpu = winSamples.length
+          ? round1(winSamples.reduce((a, s) => a + s.cpu.appPct, 0) / winSamples.length)
+          : 0;
+        const peakCpu = winSamples.length ? round1(Math.max(...winSamples.map((s) => s.cpu.appPct))) : 0;
+        const peakMemMB = winSamples.length ? round1(Math.max(...winSamples.map((s) => s.memory.appPssMB))) : 0;
+        const lastGfx = winSamples.length ? winSamples[winSamples.length - 1].graphics : this.latestGfxinfo;
 
-    // Aggregate correlated metrics captured during the trace window
-    const winSamples = this.samples.filter((s) => s.seq > rec.startSampleSeq);
-    const avgCpu = winSamples.length
-      ? round1(winSamples.reduce((a, s) => a + s.cpu.appPct, 0) / winSamples.length)
-      : 0;
-    const peakCpu = winSamples.length ? round1(Math.max(...winSamples.map((s) => s.cpu.appPct))) : 0;
-    const peakMemMB = winSamples.length ? round1(Math.max(...winSamples.map((s) => s.memory.appPssMB))) : 0;
-    const lastGfx = winSamples.length ? winSamples[winSamples.length - 1].graphics : this.latestGfxinfo;
-
-    const capture = {
-      id: rec.id,
-      kind: "system",
-      engine: "perfetto",
-      preset: rec.preset,
-      ts: Date.now(),
-      durationSec: round1((Date.now() - rec.startedAt) / 1000),
-      packageName: rec.packageName || "System",
-      filePath: sizeKB > 0 ? rec.localPath : null,
-      sizeKB,
-      summary: {
-        avgCpuPct: avgCpu,
-        peakCpuPct: peakCpu,
-        peakMemMB,
-        fps: lastGfx?.fps ?? 0,
-        jankyPct: lastGfx?.jankyPct ?? 0,
-        p95Ms: lastGfx?.p95 ?? 0,
-      },
-      note,
-    };
-    this.captures.unshift(capture);
-    if (this.captures.length > 30) this.captures.pop();
-    return { ok: true, capture };
+        const capture = {
+          id: rec.id,
+          kind: "system",
+          engine: "perfetto",
+          preset: rec.preset,
+          ts: Date.now(),
+          durationSec: round1((Date.now() - rec.startedAt) / 1000),
+          packageName: rec.packageName || "System",
+          filePath: sizeKB > 0 ? rec.localPath : null,
+          sizeKB,
+          summary: {
+            avgCpuPct: avgCpu,
+            peakCpuPct: peakCpu,
+            peakMemMB,
+            fps: lastGfx?.fps ?? 0,
+            jankyPct: lastGfx?.jankyPct ?? 0,
+            p95Ms: lastGfx?.p95 ?? 0,
+          },
+          note,
+        };
+        this.captures.unshift(capture);
+        if (this.captures.length > 30) this.captures.pop();
+        return { ok: true, capture };
+      } finally {
+        if (this.systemRecording?.id === rec.id) this.systemRecording = null;
+      }
+    })();
+    return rec.finalizingPromise;
   }
 
   async openCaptureExternally(filePath, { reveal = false } = {}) {
-    if (!filePath) throw new Error("Missing capture file path.");
+    if (!filePath) throw new Error("Capture file is not available on disk.");
     await fs.access(filePath);
+    // Raw Android trace binaries (.trace / .perf.data / .perfetto-trace) have no default
+    // macOS GUI app registered, so always reveal them cleanly in Finder instead of failing.
+    const shouldReveal = reveal || /\.(trace|perf\.data|perfetto-trace|hprof)$/i.test(filePath);
     if (process.platform === "darwin") {
-      if (reveal) {
-        await execFileAsync("open", ["-R", filePath], { timeout: 5000 });
+      if (shouldReveal) {
+        const hasHiddenAncestor = path
+          .dirname(filePath)
+          .split(path.sep)
+          .some((seg) => seg.startsWith(".") && seg !== "." && seg !== "..");
+        // On macOS, `open -R` silently no-ops inside hidden dotfolders (e.g. ~/.gemini)
+        // when Finder's AppleShowAllFiles is false. Opening the parent directory first
+        // guarantees Finder opens visibly in the foreground, then `-R` selects the file.
+        if (hasHiddenAncestor) {
+          await execFileAsync("open", [path.dirname(filePath)], { timeout: 5000 });
+          await execFileAsync("open", ["-R", filePath], { timeout: 5000 }).catch(() => {});
+        } else {
+          await execFileAsync("open", ["-R", filePath], { timeout: 5000 });
+          await execFileAsync("open", ["-a", "Finder"], { timeout: 5000 }).catch(() => {});
+        }
       } else {
         await execFileAsync("open", [filePath], { timeout: 5000 });
       }
-      return { ok: true, filePath };
+      return { ok: true, filePath, revealed: shouldReveal };
     }
-    throw new Error("Opening external capture is only supported on macOS.");
+    if (process.platform === "win32") {
+      await execFileAsync("explorer", [shouldReveal ? `/select,${filePath}` : filePath], { timeout: 5000 });
+      return { ok: true, filePath, revealed: shouldReveal };
+    }
+    await execFileAsync("xdg-open", [shouldReveal ? path.dirname(filePath) : filePath], { timeout: 5000 });
+    return { ok: true, filePath, revealed: shouldReveal };
   }
 
   deleteCapture(id) {
