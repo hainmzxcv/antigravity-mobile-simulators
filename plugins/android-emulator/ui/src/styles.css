@@ -2336,6 +2336,240 @@ html, body {
   background: color-mix(in srgb, var(--success) 14%, transparent);
   border-color: color-mix(in srgb, var(--success) 32%, transparent);
   color: color-mix(in srgb, var(--success) 82%, var(--text-1));
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.net-port-pill.is-cdp {
+  background: rgba(59, 130, 246, 0.14);
+  border-color: rgba(59, 130, 246, 0.34);
+  color: #60a5fa;
+}
+
+.net-port-pill.is-warn {
+  background: rgba(245, 158, 11, 0.14);
+  border-color: rgba(245, 158, 11, 0.35);
+  color: #fbbf24;
+}
+
+[data-theme="light"] .net-port-pill.is-cdp { color: #1d4ed8; }
+[data-theme="light"] .net-port-pill.is-warn { color: #b45309; }
+
+.net-source-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border-2);
+  background: var(--bg-2);
+  flex-shrink: 0;
+}
+
+.net-source-seg {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--bg-1);
+  border: 1px solid var(--border-2);
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.net-src-btn {
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-2);
+  font-family: var(--font);
+  font-size: 10.8px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 110ms ease, color 110ms ease, border-color 110ms ease;
+}
+
+.net-src-btn:hover { color: var(--text-1); }
+.net-src-btn.active {
+  background: var(--tonal-bg);
+  border-color: var(--tonal-border);
+  color: var(--text-1);
+  font-weight: 600;
+}
+
+.net-source-hint {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.net-source-hint.is-live {
+  color: color-mix(in srgb, var(--success) 82%, var(--text-1));
+}
+
+.net-focus-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border-2);
+  background: color-mix(in srgb, var(--bg-3) 26%, var(--bg-1));
+  flex-shrink: 0;
+}
+
+.net-focus-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.net-mode-seg {
+  display: inline-flex;
+  align-items: center;
+  padding: 1.5px;
+  border-radius: 7px;
+  background: var(--bg-1);
+  border: 1px solid var(--border-1);
+  gap: 1px;
+  flex-shrink: 0;
+}
+
+.net-mode-btn {
+  height: 21px;
+  padding: 0 7px;
+  border-radius: 5px;
+  border: 0;
+  background: transparent;
+  color: var(--text-3);
+  font-family: var(--font);
+  font-size: 10.4px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 100ms ease, color 100ms ease;
+}
+
+.net-mode-btn:hover { color: var(--text-1); }
+.net-mode-btn.active {
+  background: var(--bg-3);
+  color: var(--text-1);
+  font-weight: 600;
+}
+.net-mode-btn[data-mode="focus"].active {
+  background: var(--tonal-bg);
+  color: var(--text-1);
+}
+
+.net-focus-input-wrap {
+  flex: 1;
+  min-width: 0;
+  height: 25px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 3px 0 8px;
+  border-radius: 7px;
+  border: 1px solid var(--border-1);
+  background: var(--bg-1);
+}
+
+.net-focus-input-wrap:focus-within {
+  border-color: color-mix(in srgb, var(--accent) 65%, var(--border-1));
+}
+
+.net-focus-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--text-1);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+}
+
+.net-focus-input::placeholder { color: var(--text-3); font-family: var(--font); }
+
+.net-focus-add-btn {
+  width: 20px;
+  height: 19px;
+  border-radius: 5px;
+  border: 0;
+  background: var(--tonal-bg);
+  color: var(--text-1);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.net-focus-add-btn:hover {
+  background: color-mix(in srgb, var(--accent) 26%, transparent);
+}
+
+.net-focus-chips {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.net-focus-chip {
+  height: 20px;
+  padding: 0 4px 0 7px;
+  border-radius: 999px;
+  border: 1px solid var(--tonal-border);
+  background: var(--tonal-bg);
+  color: var(--text-1);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+}
+
+.net-focus-chip-rm {
+  width: 14px;
+  height: 14px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 11px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.net-focus-chip-rm:hover {
+  background: color-mix(in srgb, var(--danger) 20%, transparent);
+  color: var(--danger);
+}
+
+.net-cdp-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border-2);
+  background: color-mix(in srgb, var(--bg-3) 26%, var(--bg-1));
+  flex-shrink: 0;
 }
 
 .net-ca-banner {

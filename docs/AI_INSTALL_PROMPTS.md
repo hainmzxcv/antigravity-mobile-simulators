@@ -130,11 +130,12 @@ Using the Android Emulator plugin:
 3. Read filtered Error/Warning entries via `read_logs` and summarize any crashes or warnings with file/line references from this codebase.
 ```
 
-### D. Live HTTP/HTTPS API Inspection & Debugging (iOS & Android)
+### D. Live HTTP/HTTPS API Inspection & Debugging (App CDP & Focus Domains)
 
 ```text
 Debug why checkout is failing on the iOS Simulator (or Android Emulator):
-1. Start the built-in Network Inspector with `read_network(action="start", mitm=true)` (on iOS it auto-trusts the local Root CA; on Android push the CA if needed).
+1. For React Native / Expo / Android WebView apps (Zero Proxy, Zero CA): call `read_network(action="start", source="cdp")` to attach directly to the app's Metro/WebView DevTools target.
+   For Native Swift/Kotlin or Flutter apps: call `read_network(action="start", source="proxy", captureMode="focus", focusDomains=["*.myapp.com"], mitm=true)` so ONLY our backend domains are decrypted and every other app passes through untouched.
 2. Trigger the checkout flow in the app using `tap`/`type_text`.
 3. Filter failed API calls via `read_network(action="list", statusClass="4xx")` (and `"5xx"` / `"ERR"`), then inspect the exact request/response payloads and headers with `read_network(action="detail", id=...)`.
 4. Stop capture cleanly with `read_network(action="stop")`, then fix the client payload or backend contract bug in this codebase.

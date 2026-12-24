@@ -183,6 +183,16 @@ const els = {
   btnNetExpand: $("btnNetExpand"),
   btnNetAttach: $("btnNetAttach"),
   btnNetClear: $("btnNetClear"),
+  netSourceSeg: $("netSourceSeg"),
+  netSourceHint: $("netSourceHint"),
+  netFocusBar: $("netFocusBar"),
+  netModeToggle: $("netModeToggle"),
+  netFocusInput: $("netFocusInput"),
+  btnNetFocusAdd: $("btnNetFocusAdd"),
+  netFocusChips: $("netFocusChips"),
+  netCdpBar: $("netCdpBar"),
+  netCdpTargetSelect: $("netCdpTargetSelect"),
+  btnNetCdpRefresh: $("btnNetCdpRefresh"),
   netCaBanner: $("netCaBanner"),
   netCaStatusPill: $("netCaStatusPill"),
   netCaDesc: $("netCaDesc"),
@@ -200,6 +210,7 @@ const els = {
   netDetailMethod: $("netDetailMethod"),
   netDetailStatus: $("netDetailStatus"),
   netDetailUrl: $("netDetailUrl"),
+  btnNetDetailFocus: $("btnNetDetailFocus"),
   btnNetDetailCurl: $("btnNetDetailCurl"),
   btnNetDetailBypass: $("btnNetDetailBypass"),
   btnNetDetailAttach: $("btnNetDetailAttach"),
@@ -282,9 +293,18 @@ const logState = {
 };
 
 const netState = {
+  source: "proxy", // "proxy" | "cdp"
   running: false,
+  proxyRunning: false,
   port: null,
   mitmEnabled: true,
+  captureMode: "all", // "focus" | "all"
+  focusDomains: [],
+  silencedCount: 0,
+  cdp: null,
+  cdpTargets: [],
+  activeMetroPorts: [],
+  selectedCdpTargetId: "",
   caReady: false,
   caPushed: false,
   networkSecurityConfigSnippet: "",
@@ -2194,6 +2214,32 @@ const selects = {
       pullNetworkList({ silent: true });
     },
   }),
+  netCdpTarget: createAgySelect({
+    mountEl: els.netCdpTargetSelect,
+    value: "",
+    menuMaxWidth: 360,
+    options: [
+      { value: "", label: "Auto-detect Metro / WebView…", shortLabel: "Auto-detect target…", dot: "#9a9da6" },
+    ],
+    onChange: async (val) => {
+      netState.selectedCdpTargetId = val;
+      if (netState.source === "cdp" && netState.running && val) {
+        try {
+          const res = await callServer("app_network", {
+            device: state.activeDevice?.serial,
+            action: "start",
+            source: "cdp",
+            targetId: val,
+          });
+          applyNetworkStatus(res);
+          pullNetworkList({ silent: true });
+          showToast(`Connected CDP → ${res?.cdp?.target?.label || "target"}`, 2200);
+        } catch (e) {
+          showToast(e.message, 3200);
+        }
+      }
+    },
+  }),
 };
 
 // AGY Minimal Switch helpers
@@ -2921,26 +2967,146 @@ function prettyFormatBody(text, contentType = "") {
   return text;
 }
 
+function buildCdpTargetOptions() {
+  const targets = netState.cdpTargets || [];
+  if (!targets.length) {
+    const metroHint = netState.activeMetroPorts?.length
+      ? `Metro :${netState.activeMetroPorts.join(", :")} (waiting for app)`
+      : "No Metro (:8081) or WebView found";
+    return [{ value: "", label: metroHint, shortLabel: metroHint, dot: "#9a9da6" }];
+  }
+  const opts = [];
+  for (const t of targets) {
+    const dot = t.kind === "metro" ? "#4ade80" : t.kind === "webview" ? "#60a5fa" : "#fbbf24";
+    const hint = t.kind === "metro" ? (t.isFusebox ? "Metro CDP" : "Hermes") : t.kind === "chrome" ? "Chrome" : "WebView";
+    opts.push({
+      value: t.id,
+      label: t.label || t.appId || t.id,
+      shortLabel: t.label || t.appId || t.id,
+      hint,
+      dot,
+    });
+  }
+  return opts;
+}
+
+function renderFocusDomainChips() {
+  const domains = netState.focusDomains || [];
+  els.netFocusChips.innerHTML = "";
+  els.netFocusChips.classList.toggle("hidden", domains.length === 0);
+  for (const pat of domains) {
+    const chip = document.createElement("span");
+    chip.className = "net-focus-chip";
+    const txt = document.createElement("span");
+    txt.textContent = pat;
+    const rm = document.createElement("button");
+    rm.type = "button";
+    rm.className = "net-focus-chip-rm";
+    rm.setAttribute("aria-label", `Remove ${pat}`);
+    rm.textContent = "×";
+    rm.addEventListener("click", () => removeFocusDomainPattern(pat));
+    chip.append(txt, rm);
+    els.netFocusChips.appendChild(chip);
+  }
+}
+
 function applyNetworkStatus(st) {
   if (!st) return;
+  if (st.source === "cdp" || st.source === "proxy") netState.source = st.source;
   netState.running = Boolean(st.running);
+  if (typeof st.proxyRunning === "boolean") netState.proxyRunning = st.proxyRunning;
   netState.port = st.port || null;
   if (typeof st.mitmEnabled === "boolean") netState.mitmEnabled = st.mitmEnabled;
+  if (st.captureMode === "focus" || st.captureMode === "all") netState.captureMode = st.captureMode;
+  if (Array.isArray(st.focusDomains)) netState.focusDomains = st.focusDomains;
+  if (typeof st.silencedCount === "number") netState.silencedCount = st.silencedCount;
+  if (st.cdp !== undefined) netState.cdp = st.cdp;
+  if (Array.isArray(st.cdpTargets)) netState.cdpTargets = st.cdpTargets;
+  if (Array.isArray(st.activeMetroPorts)) netState.activeMetroPorts = st.activeMetroPorts;
   if (typeof st.caReady === "boolean") netState.caReady = st.caReady;
   if (typeof st.caPushed === "boolean") netState.caPushed = st.caPushed;
   if (st.networkSecurityConfigSnippet) {
     netState.networkSecurityConfigSnippet = st.networkSecurityConfigSnippet;
   }
 
-  els.netRailDot.classList.toggle("hidden", !netState.running);
+  const isCdp = netState.source === "cdp";
+  const anyRunning = Boolean(netState.running || netState.proxyRunning || netState.cdp?.running);
+
+  els.netRailDot.classList.toggle("hidden", !anyRunning);
   els.btnNetToggle.classList.toggle("active", netState.running);
   els.netToggleLabel.textContent = netState.running ? "Stop" : "Start";
-  if (netState.running && netState.port) {
+
+  // Header status badge
+  els.netPortBadge.classList.remove("is-cdp", "is-warn");
+  if (isCdp && netState.running) {
+    const conn = netState.cdp?.connectionState;
+    if (conn === "reconnecting") {
+      els.netPortBadge.textContent = "Retry…";
+      els.netPortBadge.classList.add("is-warn");
+    } else {
+      els.netPortBadge.textContent = netState.cdp?.hookMode === "runtime-hook" ? "Hook" : "CDP";
+      els.netPortBadge.classList.add("is-cdp");
+    }
+    els.netPortBadge.dataset.tip = netState.cdp?.target?.label || "Direct App CDP connected";
+    els.netPortBadge.classList.remove("hidden");
+  } else if (!isCdp && netState.running && netState.port) {
     els.netPortBadge.textContent = `:${netState.port}`;
+    els.netPortBadge.dataset.tip = `adb reverse → 127.0.0.1:${netState.port}`;
     els.netPortBadge.classList.remove("hidden");
   } else {
     els.netPortBadge.classList.add("hidden");
   }
+
+  // Proxy-only header actions hidden in App CDP mode
+  els.btnNetMitm.classList.toggle("hidden", isCdp);
+  els.btnNetCa.classList.toggle("hidden", isCdp);
+  els.netFocusBar.classList.toggle("hidden", isCdp);
+  els.netCdpBar.classList.toggle("hidden", !isCdp);
+  if (isCdp) {
+    els.netCaBanner.classList.add("hidden");
+  } else {
+    els.netCaBanner.classList.toggle("hidden", !netState.caBannerOpen);
+  }
+
+  // Source segmented toggle
+  els.netSourceSeg.querySelectorAll(".net-src-btn").forEach((b) => {
+    const act = b.dataset.src === netState.source;
+    b.classList.toggle("active", act);
+    b.setAttribute("aria-selected", String(act));
+  });
+
+  // Contextual hint right side of source bar
+  els.netSourceHint.classList.remove("is-live");
+  if (isCdp) {
+    if (netState.running) {
+      const conn = netState.cdp?.connectionState;
+      const modeLbl = netState.cdp?.hookMode === "runtime-hook" ? "JS Hook" : "Native CDP";
+      els.netSourceHint.textContent = conn === "reconnecting" ? "Reconnecting to app…" : `Live · ${modeLbl} · No CA`;
+      if (conn === "connected") els.netSourceHint.classList.add("is-live");
+    } else {
+      els.netSourceHint.textContent = "Zero Proxy · Zero CA";
+    }
+    const desiredVal =
+      netState.cdp?.target?.id ||
+      (netState.cdpTargets.some((t) => t.id === netState.selectedCdpTargetId)
+        ? netState.selectedCdpTargetId
+        : netState.cdpTargets[0]?.id || "");
+    netState.selectedCdpTargetId = desiredVal;
+    selects.netCdpTarget.setOptions(buildCdpTargetOptions(), desiredVal);
+  } else {
+    const focusOn = netState.captureMode === "focus" && netState.focusDomains.length > 0;
+    const bypassed = netState.silencedCount > 0 ? ` · ${netState.silencedCount} bypassed` : "";
+    els.netSourceHint.textContent = focusOn
+      ? `Focus (${netState.focusDomains.length})${bypassed}`
+      : `All apps${bypassed}`;
+    if (netState.running && focusOn) els.netSourceHint.classList.add("is-live");
+
+    els.netModeToggle.querySelectorAll(".net-mode-btn").forEach((b) => {
+      b.classList.toggle("active", b.dataset.mode === (focusOn ? "focus" : "all"));
+    });
+    renderFocusDomainChips();
+  }
+
   els.btnNetMitm.classList.toggle("active", netState.mitmEnabled);
   els.btnNetMitm.textContent = netState.mitmEnabled ? "MITM" : "Tunnel";
   els.netCaStatusPill.textContent = netState.caPushed
@@ -2986,13 +3152,25 @@ function renderNetworkList() {
       : "Raw All";
 
   if (!netState.entries.length) {
-    els.netList.innerHTML = `<div class="log-empty">${
-      netState.running
-        ? "Proxy active on 127.0.0.1:" +
-          netState.port +
-          " — interact with your app to capture HTTP/HTTPS traffic."
-        : "Click <strong>Start</strong> to route Android HTTP/HTTPS traffic through the local inspector."
-    }</div>`;
+    let emptyMsg;
+    if (netState.source === "cdp") {
+      if (netState.running) {
+        emptyMsg = `Connected to <strong>${netState.cdp?.target?.label || "App CDP"}</strong> — trigger API calls in your app (Zero Proxy, Zero CA).`;
+      } else if (netState.cdpTargets.length > 0) {
+        emptyMsg = `Found <strong>${netState.cdpTargets.length}</strong> app target(s) — click <strong>Start</strong> to inspect decrypted HTTPS directly (no CA needed).`;
+      } else {
+        emptyMsg = `No Metro (:8081) or WebView target detected. Open your React Native / Expo app or WebView and click <strong>Refresh</strong>.`;
+      }
+    } else if (netState.running) {
+      emptyMsg =
+        netState.captureMode === "focus" && netState.focusDomains.length > 0
+          ? `Focus Proxy active on :${netState.port} for <strong>${netState.focusDomains.join(", ")}</strong> — other apps pass through untouched.`
+          : `Proxy active on 127.0.0.1:${netState.port} — interact with your app to capture HTTP/HTTPS traffic.`;
+    } else {
+      emptyMsg =
+        "Add your API domain (e.g. <code>*.myapp.com</code>) or switch to <strong>App CDP</strong> for React Native / WebView, then click <strong>Start</strong>.";
+    }
+    els.netList.innerHTML = `<div class="log-empty">${emptyMsg}</div>`;
     return;
   }
 
@@ -3105,8 +3283,20 @@ function renderNetworkDetail() {
   els.netDetailUrl.title = entry.url;
   els.netDetailMeta.textContent = `${formatDurationShort(entry.durationMs)} · ${formatBytesShort(entry.resSize)}`;
 
+  const suggestedFocus = entry.suggestedFocus || entry.host;
+  const showFocusBtn =
+    netState.source === "proxy" &&
+    Boolean(suggestedFocus) &&
+    !netState.focusDomains.includes(suggestedFocus);
+  els.btnNetDetailFocus.classList.toggle("hidden", !showFocusBtn);
+  if (showFocusBtn) {
+    els.btnNetDetailFocus.dataset.tip = `Focus proxy exclusively on ${suggestedFocus} (bypass all other apps)`;
+  }
   els.btnNetDetailCurl.classList.toggle("hidden", !entry.curl);
-  els.btnNetDetailBypass.classList.toggle("hidden", entry.protocol !== "https" && !entry.sslError);
+  els.btnNetDetailBypass.classList.toggle(
+    "hidden",
+    netState.source === "cdp" || (entry.protocol !== "https" && !entry.sslError)
+  );
 
   els.netDetail.querySelectorAll(".net-tab").forEach((t) => {
     t.classList.toggle("active", t.dataset.ntab === netState.detailTab);
@@ -3119,12 +3309,14 @@ function renderNetworkDetail() {
     card.className = "net-ssl-card";
     card.innerHTML = `
       <div class="net-ssl-title">HTTPS TLS Handshake Rejected (${entry.host})</div>
-      <div class="net-ssl-msg">Either the Root CA is not installed/trusted by this Android app (Android 7+ requires <code>network_security_config.xml</code>), or the app enforces SSL Pinning for <code>${entry.host}</code>.</div>
+      <div class="net-ssl-msg">Either the Android app ignores user CAs (requires debug <code>network_security_config.xml</code>), or it enforces SSL Pinning. For React Native / Expo / WebView apps, use <strong>App CDP</strong> instead (zero CA needed!).</div>
       <div class="net-ssl-btns">
-        <button type="button" class="primary-btn compact" data-ssl-action="ca">Push Root CA</button>
+        <button type="button" class="primary-btn compact" data-ssl-action="cdp">Switch to App CDP (No CA)</button>
+        <button type="button" class="secondary-btn compact" data-ssl-action="ca">Push Root CA</button>
         <button type="button" class="secondary-btn compact" data-ssl-action="bypass">Bypass ${entry.host}</button>
       </div>
     `;
+    card.querySelector('[data-ssl-action="cdp"]').onclick = () => switchNetworkSource("cdp");
     card.querySelector('[data-ssl-action="ca"]').onclick = () => triggerInstallAndroidCa();
     card.querySelector('[data-ssl-action="bypass"]').onclick = () => bypassNetworkHost(entry.host);
     els.netDetailBody.appendChild(card);
@@ -3213,21 +3405,143 @@ async function pullNetworkList({ silent = false } = {}) {
   }
 }
 
+async function switchNetworkSource(nextSource) {
+  const src = nextSource === "cdp" ? "cdp" : "proxy";
+  try {
+    const res = await callServer("app_network", {
+      device: state.activeDevice?.serial,
+      action: "set_source",
+      source: src,
+    });
+    netState.selectedId = null;
+    netState.selectedDetail = null;
+    applyNetworkStatus(res);
+    renderNetworkDetail();
+    await pullNetworkList({ silent: true });
+  } catch (e) {
+    showToast(e.message, 2800);
+  }
+}
+
+async function refreshCdpTargets({ silent = false } = {}) {
+  try {
+    const res = await callServer("app_network", {
+      device: state.activeDevice?.serial,
+      action: "list_cdp_targets",
+    });
+    applyNetworkStatus(res);
+    renderNetworkList();
+    if (!silent) {
+      const cnt = res?.targets?.length || 0;
+      showToast(
+        cnt > 0 ? `Found ${cnt} app CDP target${cnt > 1 ? "s" : ""}` : "No Metro (:8081) or WebView target found",
+        2200
+      );
+    }
+  } catch (e) {
+    if (!silent) showToast(e.message, 2800);
+  }
+}
+
+async function addFocusDomainPattern(rawPattern) {
+  const pat = String(rawPattern || "").trim();
+  if (!pat) return;
+  try {
+    const res = await callServer("app_network", {
+      device: state.activeDevice?.serial,
+      action: "add_focus",
+      pattern: pat,
+      switchToFocus: true,
+    });
+    applyNetworkStatus(res);
+    renderNetworkDetail();
+    showToast(`Focused on ${pat} — other apps bypass proxy silently`, 2600);
+  } catch (e) {
+    showToast(e.message, 2800);
+  }
+}
+
+async function removeFocusDomainPattern(pat) {
+  try {
+    const res = await callServer("app_network", {
+      device: state.activeDevice?.serial,
+      action: "remove_focus",
+      pattern: pat,
+    });
+    applyNetworkStatus(res);
+    renderNetworkDetail();
+    showToast(`Removed ${pat} from Focus allowlist`, 2000);
+  } catch (e) {
+    showToast(e.message, 2800);
+  }
+}
+
+async function setProxyCaptureMode(mode) {
+  if (mode === "focus" && !netState.focusDomains.length) {
+    els.netFocusInput.focus();
+    showToast("Add an API domain (e.g. *.myapp.com) first to enable Focus mode", 2800);
+    return;
+  }
+  try {
+    const res = await callServer("app_network", {
+      device: state.activeDevice?.serial,
+      action: "set_capture_mode",
+      captureMode: mode,
+    });
+    applyNetworkStatus(res);
+    renderNetworkList();
+    showToast(
+      mode === "focus"
+        ? `Focus mode — only capturing ${netState.focusDomains.join(", ")}`
+        : "All apps mode (social/OEM domains stay bypassed)",
+      2400
+    );
+  } catch (e) {
+    showToast(e.message, 2800);
+  }
+}
+
 async function toggleNetworkCapture() {
   if (netState.running) {
     try {
       const res = await callServer("app_network", {
         device: state.activeDevice?.serial,
         action: "stop",
+        source: netState.source,
       });
       applyNetworkStatus(res);
       stopNetworkPoller();
-      showToast("Network capture stopped — device proxy restored");
+      showToast(
+        netState.source === "cdp"
+          ? "Disconnected App CDP inspector"
+          : "Network capture stopped — device proxy restored"
+      );
     } catch (e) {
       showToast(e.message, 3200);
     }
     return;
   }
+
+  if (netState.source === "cdp") {
+    try {
+      showToast("Connecting directly to App CDP…", 1600);
+      const res = await callServer("app_network", {
+        device: state.activeDevice?.serial,
+        action: "start",
+        source: "cdp",
+        targetId: netState.selectedCdpTargetId || undefined,
+      });
+      applyNetworkStatus(res);
+      pullNetworkList({ silent: true });
+      const tgt = res?.cdp?.target?.label || "App CDP";
+      const modeLbl = res?.cdp?.hookMode === "runtime-hook" ? "JS Hook" : "CDP Network";
+      showToast(`Connected to ${tgt} (${modeLbl} · No CA)`, 2800);
+    } catch (e) {
+      showToast(e.message, 4200);
+    }
+    return;
+  }
+
   if (!state.activeDevice?.isRunning) {
     showToast("Boot an Android emulator or connect a device first", 2600);
     return;
@@ -3236,11 +3550,18 @@ async function toggleNetworkCapture() {
     const res = await callServer("app_network", {
       device: state.activeDevice.serial,
       action: "start",
+      source: "proxy",
       mitm: netState.mitmEnabled,
     });
     applyNetworkStatus(res);
     pullNetworkList({ silent: true });
-    showToast(`Capturing on 127.0.0.1:${res.port} (${netState.mitmEnabled ? "HTTP + HTTPS MITM" : "Tunnel"})`);
+    const scopeLbl =
+      res.captureMode === "focus" && res.focusDomains?.length
+        ? `Focus: ${res.focusDomains.join(", ")}`
+        : netState.mitmEnabled
+        ? "HTTP + HTTPS MITM"
+        : "Tunnel";
+    showToast(`Capturing on 127.0.0.1:${res.port} (${scopeLbl})`);
   } catch (e) {
     showToast(e.message, 3400);
   }
@@ -4121,6 +4442,32 @@ els.btnLogAttach.addEventListener("click", async () => {
 
 // Network Inspector handlers (AGY Minimal)
 els.btnNetToggle.addEventListener("click", toggleNetworkCapture);
+els.netSourceSeg.querySelectorAll(".net-src-btn").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    if (btn.dataset.src !== netState.source) switchNetworkSource(btn.dataset.src);
+  });
+});
+els.netModeToggle.querySelectorAll(".net-mode-btn").forEach((btn) => {
+  btn.addEventListener("click", () => setProxyCaptureMode(btn.dataset.mode));
+});
+const submitFocusInput = () => {
+  const v = els.netFocusInput.value.trim();
+  if (!v) return;
+  els.netFocusInput.value = "";
+  addFocusDomainPattern(v);
+};
+els.btnNetFocusAdd.addEventListener("click", submitFocusInput);
+els.netFocusInput.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") {
+    e.preventDefault();
+    submitFocusInput();
+  }
+});
+els.btnNetCdpRefresh.addEventListener("click", () => refreshCdpTargets({ silent: false }));
+els.btnNetDetailFocus.addEventListener("click", () => {
+  const pat = netState.selectedDetail?.suggestedFocus || netState.selectedDetail?.host;
+  if (pat) addFocusDomainPattern(pat);
+});
 els.btnNetMitm.addEventListener("click", async () => {
   const next = !netState.mitmEnabled;
   try {

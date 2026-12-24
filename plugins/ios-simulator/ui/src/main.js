@@ -149,6 +149,16 @@ const els = {
   btnNetExpand: document.getElementById("btnNetExpand"),
   btnNetAttach: document.getElementById("btnNetAttach"),
   btnNetClear: document.getElementById("btnNetClear"),
+  netSourceSeg: document.getElementById("netSourceSeg"),
+  netSourceHint: document.getElementById("netSourceHint"),
+  netFocusBar: document.getElementById("netFocusBar"),
+  netModeToggle: document.getElementById("netModeToggle"),
+  netFocusInput: document.getElementById("netFocusInput"),
+  btnNetFocusAdd: document.getElementById("btnNetFocusAdd"),
+  netFocusChips: document.getElementById("netFocusChips"),
+  netCdpBar: document.getElementById("netCdpBar"),
+  netCdpTargetSelect: document.getElementById("netCdpTargetSelect"),
+  btnNetCdpRefresh: document.getElementById("btnNetCdpRefresh"),
   netCaBanner: document.getElementById("netCaBanner"),
   netCaStatusPill: document.getElementById("netCaStatusPill"),
   btnNetInstallCa: document.getElementById("btnNetInstallCa"),
@@ -164,6 +174,7 @@ const els = {
   netDetailMethod: document.getElementById("netDetailMethod"),
   netDetailStatus: document.getElementById("netDetailStatus"),
   netDetailUrl: document.getElementById("netDetailUrl"),
+  btnNetDetailFocus: document.getElementById("btnNetDetailFocus"),
   btnNetDetailCurl: document.getElementById("btnNetDetailCurl"),
   btnNetDetailBypass: document.getElementById("btnNetDetailBypass"),
   btnNetDetailAttach: document.getElementById("btnNetDetailAttach"),
@@ -4826,10 +4837,19 @@ els.btnLogAttach.addEventListener("click", async () => {
 // AGY Minimal iOS Simulator Network Inspector Drawer
 // =============================================================================
 const iosNetState = {
+  source: "proxy", // "proxy" | "cdp"
   running: false,
+  proxyRunning: false,
   port: null,
   service: null,
   mitmEnabled: true,
+  captureMode: "all", // "focus" | "all"
+  focusDomains: [],
+  silencedCount: 0,
+  cdp: null,
+  cdpTargets: [],
+  activeMetroPorts: [],
+  selectedCdpTargetId: "",
   caReady: false,
   caInstalled: false,
   entries: [],
@@ -4845,6 +4865,33 @@ const iosNetState = {
   pollTimer: null,
   polling: false,
 };
+
+const iosNetCdpTargetSelect = createAgySelect({
+  mountEl: els.netCdpTargetSelect,
+  value: "",
+  menuMaxWidth: 360,
+  options: [
+    { value: "", label: "Auto-detect Metro RN / Expo…", shortLabel: "Auto-detect Metro…", dot: "#9a9da6" },
+  ],
+  onChange: async (val) => {
+    iosNetState.selectedCdpTargetId = val;
+    if (iosNetState.source === "cdp" && iosNetState.running && val) {
+      try {
+        const res = await callServer("app_network", {
+          udid: state.activeDevice?.udid,
+          action: "start",
+          source: "cdp",
+          targetId: val,
+        });
+        applyIosNetworkStatus(res);
+        pullIosNetworkList({ silent: true });
+        showToast(`Connected CDP → ${res?.cdp?.target?.label || "target"}`, 2200);
+      } catch (e) {
+        showToast(e.message, 3200);
+      }
+    }
+  },
+});
 
 const iosNetMethodSelect = createAgySelect({
   mountEl: els.netMethodSelect,
@@ -4916,25 +4963,134 @@ function prettyFormatNetBody(text, contentType = "") {
   return text;
 }
 
+function buildIosCdpTargetOptions() {
+  const targets = iosNetState.cdpTargets || [];
+  if (!targets.length) {
+    const metroHint = iosNetState.activeMetroPorts?.length
+      ? `Metro :${iosNetState.activeMetroPorts.join(", :")} (waiting for app)`
+      : "No Metro (:8081) target found";
+    return [{ value: "", label: metroHint, shortLabel: metroHint, dot: "#9a9da6" }];
+  }
+  return targets.map((t) => ({
+    value: t.id,
+    label: t.label || t.appId || t.id,
+    shortLabel: t.label || t.appId || t.id,
+    hint: t.isFusebox ? "Metro CDP" : "Hermes",
+    dot: "#4ade80",
+  }));
+}
+
+function renderIosFocusDomainChips() {
+  const domains = iosNetState.focusDomains || [];
+  els.netFocusChips.innerHTML = "";
+  els.netFocusChips.classList.toggle("hidden", domains.length === 0);
+  for (const pat of domains) {
+    const chip = document.createElement("span");
+    chip.className = "net-focus-chip";
+    const txt = document.createElement("span");
+    txt.textContent = pat;
+    const rm = document.createElement("button");
+    rm.type = "button";
+    rm.className = "net-focus-chip-rm";
+    rm.setAttribute("aria-label", `Remove ${pat}`);
+    rm.textContent = "×";
+    rm.addEventListener("click", () => removeIosFocusDomain(pat));
+    chip.append(txt, rm);
+    els.netFocusChips.appendChild(chip);
+  }
+}
+
 function applyIosNetworkStatus(st) {
   if (!st) return;
+  if (st.source === "cdp" || st.source === "proxy") iosNetState.source = st.source;
   iosNetState.running = Boolean(st.running);
+  if (typeof st.proxyRunning === "boolean") iosNetState.proxyRunning = st.proxyRunning;
   iosNetState.port = st.port || null;
   if (st.service !== undefined) iosNetState.service = st.service;
   if (typeof st.mitmEnabled === "boolean") iosNetState.mitmEnabled = st.mitmEnabled;
+  if (st.captureMode === "focus" || st.captureMode === "all") iosNetState.captureMode = st.captureMode;
+  if (Array.isArray(st.focusDomains)) iosNetState.focusDomains = st.focusDomains;
+  if (typeof st.silencedCount === "number") iosNetState.silencedCount = st.silencedCount;
+  if (st.cdp !== undefined) iosNetState.cdp = st.cdp;
+  if (Array.isArray(st.cdpTargets)) iosNetState.cdpTargets = st.cdpTargets;
+  if (Array.isArray(st.activeMetroPorts)) iosNetState.activeMetroPorts = st.activeMetroPorts;
   if (typeof st.caReady === "boolean") iosNetState.caReady = st.caReady;
   if (typeof st.caInstalled === "boolean") iosNetState.caInstalled = st.caInstalled;
 
-  els.netRailDot.classList.toggle("hidden", !iosNetState.running);
+  const isCdp = iosNetState.source === "cdp";
+  const anyRunning = Boolean(iosNetState.running || iosNetState.proxyRunning || iosNetState.cdp?.running);
+
+  els.netRailDot.classList.toggle("hidden", !anyRunning);
   els.btnNetToggle.classList.toggle("active", iosNetState.running);
   els.netToggleLabel.textContent = iosNetState.running ? "Stop" : "Start";
-  if (iosNetState.running && iosNetState.port) {
+
+  els.netPortBadge.classList.remove("is-cdp", "is-warn");
+  if (isCdp && iosNetState.running) {
+    const conn = iosNetState.cdp?.connectionState;
+    if (conn === "reconnecting") {
+      els.netPortBadge.textContent = "Retry…";
+      els.netPortBadge.classList.add("is-warn");
+    } else {
+      els.netPortBadge.textContent = iosNetState.cdp?.hookMode === "runtime-hook" ? "Hook" : "CDP";
+      els.netPortBadge.classList.add("is-cdp");
+    }
+    els.netPortBadge.dataset.tip = iosNetState.cdp?.target?.label || "Direct App CDP connected";
+    els.netPortBadge.classList.remove("hidden");
+  } else if (!isCdp && iosNetState.running && iosNetState.port) {
     els.netPortBadge.textContent = `:${iosNetState.port}`;
     els.netPortBadge.dataset.tip = `${iosNetState.service ? iosNetState.service + " proxy → " : ""}127.0.0.1:${iosNetState.port}`;
     els.netPortBadge.classList.remove("hidden");
   } else {
     els.netPortBadge.classList.add("hidden");
   }
+
+  els.btnNetMitm.classList.toggle("hidden", isCdp);
+  els.btnNetCa.classList.toggle("hidden", isCdp);
+  els.netFocusBar.classList.toggle("hidden", isCdp);
+  els.netCdpBar.classList.toggle("hidden", !isCdp);
+  if (isCdp) {
+    els.netCaBanner.classList.add("hidden");
+  } else {
+    els.netCaBanner.classList.toggle("hidden", !iosNetState.caBannerOpen);
+  }
+
+  els.netSourceSeg.querySelectorAll(".net-src-btn").forEach((b) => {
+    const act = b.dataset.src === iosNetState.source;
+    b.classList.toggle("active", act);
+    b.setAttribute("aria-selected", String(act));
+  });
+
+  els.netSourceHint.classList.remove("is-live");
+  if (isCdp) {
+    if (iosNetState.running) {
+      const conn = iosNetState.cdp?.connectionState;
+      const modeLbl = iosNetState.cdp?.hookMode === "runtime-hook" ? "JS Hook" : "Native CDP";
+      els.netSourceHint.textContent = conn === "reconnecting" ? "Reconnecting to app…" : `Live · ${modeLbl} · No CA`;
+      if (conn === "connected") els.netSourceHint.classList.add("is-live");
+    } else {
+      els.netSourceHint.textContent = "Zero Proxy · Zero CA";
+    }
+    const desiredVal =
+      iosNetState.cdp?.target?.id ||
+      (iosNetState.cdpTargets.some((t) => t.id === iosNetState.selectedCdpTargetId)
+        ? iosNetState.selectedCdpTargetId
+        : iosNetState.cdpTargets[0]?.id || "");
+    iosNetState.selectedCdpTargetId = desiredVal;
+    iosNetCdpTargetSelect.setOptions(buildIosCdpTargetOptions(), desiredVal);
+  } else {
+    const focusOn = iosNetState.captureMode === "focus" && iosNetState.focusDomains.length > 0;
+    const bypassed = iosNetState.silencedCount > 0 ? ` · ${iosNetState.silencedCount} bypassed` : "";
+    els.netSourceHint.textContent = focusOn
+      ? `Focus (${iosNetState.focusDomains.length})${bypassed}`
+      : `All apps${bypassed}`;
+    if (iosNetState.running && focusOn) els.netSourceHint.classList.add("is-live");
+
+    els.netModeToggle.querySelectorAll(".net-mode-btn").forEach((b) => {
+      b.classList.toggle("active", b.dataset.mode === (focusOn ? "focus" : "all"));
+    });
+    renderIosFocusDomainChips();
+  }
+
   els.btnNetMitm.classList.toggle("active", iosNetState.mitmEnabled);
   els.btnNetMitm.textContent = iosNetState.mitmEnabled ? "MITM" : "Tunnel";
   els.netCaStatusPill.textContent = iosNetState.caInstalled
@@ -4980,11 +5136,25 @@ function renderIosNetworkList() {
       : "Raw All";
 
   if (!iosNetState.entries.length) {
-    els.netList.innerHTML = `<div class="log-empty">${
-      iosNetState.running
-        ? `Proxy active (${iosNetState.service || "macOS"} → 127.0.0.1:${iosNetState.port}) — interact with your iOS app to capture traffic.`
-        : "Click <strong>Start</strong> to auto-trust the local CA and capture iOS Simulator HTTP/HTTPS traffic."
-    }</div>`;
+    let emptyMsg;
+    if (iosNetState.source === "cdp") {
+      if (iosNetState.running) {
+        emptyMsg = `Connected to <strong>${iosNetState.cdp?.target?.label || "App CDP"}</strong> — trigger API calls in your app (Zero macOS Proxy, Zero CA).`;
+      } else if (iosNetState.cdpTargets.length > 0) {
+        emptyMsg = `Found <strong>${iosNetState.cdpTargets.length}</strong> Metro app target(s) — click <strong>Start</strong> to inspect decrypted HTTPS directly.`;
+      } else {
+        emptyMsg = `No Metro (:8081) target detected. Start Metro and open your React Native / Expo app in the Simulator, then click <strong>Refresh</strong>.`;
+      }
+    } else if (iosNetState.running) {
+      emptyMsg =
+        iosNetState.captureMode === "focus" && iosNetState.focusDomains.length > 0
+          ? `Focus Proxy active (${iosNetState.service || "macOS"} :${iosNetState.port}) for <strong>${iosNetState.focusDomains.join(", ")}</strong> — other apps pass through untouched.`
+          : `Proxy active (${iosNetState.service || "macOS"} → 127.0.0.1:${iosNetState.port}) — interact with your iOS app to capture traffic.`;
+    } else {
+      emptyMsg =
+        "Add your API domain (e.g. <code>*.myapp.com</code>) or switch to <strong>App CDP</strong> for React Native / Expo, then click <strong>Start</strong>.";
+    }
+    els.netList.innerHTML = `<div class="log-empty">${emptyMsg}</div>`;
     return;
   }
 
@@ -5097,8 +5267,20 @@ function renderIosNetworkDetail() {
   els.netDetailUrl.title = entry.url;
   els.netDetailMeta.textContent = `${formatDurationShort(entry.durationMs)} · ${formatBytesShort(entry.resSize)}`;
 
+  const suggestedFocus = entry.suggestedFocus || entry.host;
+  const showFocusBtn =
+    iosNetState.source === "proxy" &&
+    Boolean(suggestedFocus) &&
+    !iosNetState.focusDomains.includes(suggestedFocus);
+  els.btnNetDetailFocus.classList.toggle("hidden", !showFocusBtn);
+  if (showFocusBtn) {
+    els.btnNetDetailFocus.dataset.tip = `Focus proxy exclusively on ${suggestedFocus} (bypass all other apps)`;
+  }
   els.btnNetDetailCurl.classList.toggle("hidden", !entry.curl);
-  els.btnNetDetailBypass.classList.toggle("hidden", entry.protocol !== "https" && !entry.sslError);
+  els.btnNetDetailBypass.classList.toggle(
+    "hidden",
+    iosNetState.source === "cdp" || (entry.protocol !== "https" && !entry.sslError)
+  );
 
   els.netDetail.querySelectorAll(".net-tab").forEach((t) => {
     t.classList.toggle("active", t.dataset.ntab === iosNetState.detailTab);
@@ -5207,33 +5389,159 @@ async function pullIosNetworkList({ silent = false } = {}) {
   }
 }
 
+async function switchIosNetworkSource(nextSource) {
+  const src = nextSource === "cdp" ? "cdp" : "proxy";
+  try {
+    const res = await callServer("app_network", {
+      udid: state.activeDevice?.udid,
+      action: "set_source",
+      source: src,
+    });
+    iosNetState.selectedId = null;
+    iosNetState.selectedDetail = null;
+    applyIosNetworkStatus(res);
+    renderIosNetworkDetail();
+    await pullIosNetworkList({ silent: true });
+  } catch (e) {
+    showToast(e.message, 2800);
+  }
+}
+
+async function refreshIosCdpTargets({ silent = false } = {}) {
+  try {
+    const res = await callServer("app_network", {
+      udid: state.activeDevice?.udid,
+      action: "list_cdp_targets",
+    });
+    applyIosNetworkStatus(res);
+    renderIosNetworkList();
+    if (!silent) {
+      const cnt = res?.targets?.length || 0;
+      showToast(
+        cnt > 0 ? `Found ${cnt} Metro CDP target${cnt > 1 ? "s" : ""}` : "No Metro (:8081) target found",
+        2200
+      );
+    }
+  } catch (e) {
+    if (!silent) showToast(e.message, 2800);
+  }
+}
+
+async function addIosFocusDomain(rawPattern) {
+  const pat = String(rawPattern || "").trim();
+  if (!pat) return;
+  try {
+    const res = await callServer("app_network", {
+      udid: state.activeDevice?.udid,
+      action: "add_focus",
+      pattern: pat,
+      switchToFocus: true,
+    });
+    applyIosNetworkStatus(res);
+    renderIosNetworkDetail();
+    showToast(`Focused on ${pat} — other apps bypass proxy silently`, 2600);
+  } catch (e) {
+    showToast(e.message, 2800);
+  }
+}
+
+async function removeIosFocusDomain(pat) {
+  try {
+    const res = await callServer("app_network", {
+      udid: state.activeDevice?.udid,
+      action: "remove_focus",
+      pattern: pat,
+    });
+    applyIosNetworkStatus(res);
+    renderIosNetworkDetail();
+    showToast(`Removed ${pat} from Focus allowlist`, 2000);
+  } catch (e) {
+    showToast(e.message, 2800);
+  }
+}
+
+async function setIosProxyCaptureMode(mode) {
+  if (mode === "focus" && !iosNetState.focusDomains.length) {
+    els.netFocusInput.focus();
+    showToast("Add an API domain (e.g. *.myapp.com) first to enable Focus mode", 2800);
+    return;
+  }
+  try {
+    const res = await callServer("app_network", {
+      udid: state.activeDevice?.udid,
+      action: "set_capture_mode",
+      captureMode: mode,
+    });
+    applyIosNetworkStatus(res);
+    renderIosNetworkList();
+    showToast(
+      mode === "focus"
+        ? `Focus mode — only capturing ${iosNetState.focusDomains.join(", ")}`
+        : "All apps mode (Apple/social domains stay bypassed)",
+      2400
+    );
+  } catch (e) {
+    showToast(e.message, 2800);
+  }
+}
+
 async function toggleIosNetworkCapture() {
   if (iosNetState.running) {
     try {
       const res = await callServer("app_network", {
         udid: state.activeDevice?.udid,
         action: "stop",
+        source: iosNetState.source,
       });
       applyIosNetworkStatus(res);
       stopIosNetworkPoller();
-      showToast("Network capture stopped — macOS proxy restored");
+      showToast(
+        iosNetState.source === "cdp"
+          ? "Disconnected App CDP inspector"
+          : "Network capture stopped — macOS proxy restored"
+      );
     } catch (e) {
       showToast(e.message, 3200);
     }
     return;
   }
+
+  if (iosNetState.source === "cdp") {
+    try {
+      showToast("Connecting directly to Metro App CDP…", 1600);
+      const res = await callServer("app_network", {
+        udid: state.activeDevice?.udid,
+        action: "start",
+        source: "cdp",
+        targetId: iosNetState.selectedCdpTargetId || undefined,
+      });
+      applyIosNetworkStatus(res);
+      pullIosNetworkList({ silent: true });
+      const tgt = res?.cdp?.target?.label || "App CDP";
+      const modeLbl = res?.cdp?.hookMode === "runtime-hook" ? "JS Hook" : "CDP Network";
+      showToast(`Connected to ${tgt} (${modeLbl} · No Proxy)`, 2800);
+    } catch (e) {
+      showToast(e.message, 4200);
+    }
+    return;
+  }
+
   try {
     const res = await callServer("app_network", {
       udid: state.activeDevice?.udid,
       action: "start",
+      source: "proxy",
       mitm: iosNetState.mitmEnabled,
     });
     applyIosNetworkStatus(res);
     pullIosNetworkList({ silent: true });
-    showToast(
-      `Capturing via ${res.service || "macOS"} :${res.port}${res.caAutoInstalled ? " · CA trusted in Sim" : ""}`,
-      2800
-    );
+    const scopeLbl =
+      res.captureMode === "focus" && res.focusDomains?.length
+        ? `Focus: ${res.focusDomains.join(", ")}`
+        : res.caAutoInstalled
+        ? "CA trusted in Sim"
+        : "HTTP + HTTPS";
+    showToast(`Capturing via ${res.service || "macOS"} :${res.port} · ${scopeLbl}`, 2800);
   } catch (e) {
     showToast(e.message, 3400);
   }
@@ -5361,6 +5669,32 @@ els.btnNetwork.addEventListener("click", () => {
 });
 els.btnCloseNetwork.addEventListener("click", () => setNetworkDrawerOpen(false));
 els.btnNetToggle.addEventListener("click", toggleIosNetworkCapture);
+els.netSourceSeg.querySelectorAll(".net-src-btn").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    if (btn.dataset.src !== iosNetState.source) switchIosNetworkSource(btn.dataset.src);
+  });
+});
+els.netModeToggle.querySelectorAll(".net-mode-btn").forEach((btn) => {
+  btn.addEventListener("click", () => setIosProxyCaptureMode(btn.dataset.mode));
+});
+const submitIosFocusInput = () => {
+  const v = els.netFocusInput.value.trim();
+  if (!v) return;
+  els.netFocusInput.value = "";
+  addIosFocusDomain(v);
+};
+els.btnNetFocusAdd.addEventListener("click", submitIosFocusInput);
+els.netFocusInput.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") {
+    e.preventDefault();
+    submitIosFocusInput();
+  }
+});
+els.btnNetCdpRefresh.addEventListener("click", () => refreshIosCdpTargets({ silent: false }));
+els.btnNetDetailFocus.addEventListener("click", () => {
+  const pat = iosNetState.selectedDetail?.suggestedFocus || iosNetState.selectedDetail?.host;
+  if (pat) addIosFocusDomain(pat);
+});
 els.btnNetMitm.addEventListener("click", async () => {
   const next = !iosNetState.mitmEnabled;
   try {

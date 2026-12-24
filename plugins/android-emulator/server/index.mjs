@@ -874,9 +874,9 @@ server.registerTool(
 server.registerTool(
   "read_network",
   {
-    title: "Android Network Inspector (HTTP/HTTPS Proxy)",
+    title: "Android Network Inspector (App CDP & Focus Proxy)",
     description:
-      "Start/stop local MITM HTTP/HTTPS network capture on the Android emulator/device (isolated via adb reverse + global http_proxy with automatic cleanup), push the Root CA certificate, list captured requests/responses, inspect full headers/JSON bodies/cURL for an entry, or bypass SSL-pinned hosts.",
+      "Inspect Android app HTTP/HTTPS traffic using either: (1) source='cdp' — Direct App CDP for React Native/Expo (Metro :8081) and Android WebView (0 proxy, 0 Root CA, 0 network_security_config.xml, 100% isolated to one app), or (2) source='proxy' — Local MITM Proxy with Focus Domains allowlist (only decrypts & records your app's API domains while silently passing all other apps untouched).",
     inputSchema: {
       device: z.string().optional().describe("Device serial or AVD name."),
       action: z
@@ -891,27 +891,51 @@ server.registerTool(
           "bypass_host",
           "unbypass_host",
           "set_mitm",
+          "set_source",
+          "set_focus",
+          "add_focus",
+          "remove_focus",
+          "set_capture_mode",
+          "list_cdp_targets",
         ])
         .optional()
         .describe("Action to perform (default 'list')."),
+      source: z
+        .enum(["proxy", "cdp"])
+        .optional()
+        .describe("Capture source: 'proxy' (MITM Proxy with Focus Domains) or 'cdp' (Direct React Native/Expo & WebView CDP — no CA needed)."),
+      captureMode: z
+        .enum(["focus", "all"])
+        .optional()
+        .describe("Proxy scope mode: 'focus' (only capture focusDomains; silently passthrough all other apps) or 'all' (discover mode)."),
+      focusDomains: z
+        .array(z.string())
+        .optional()
+        .describe("Allowlist of domain patterns (e.g. ['*.myapp.com', '192.168.1.*']) for Focus mode."),
+      pattern: z.string().optional().describe("Single domain pattern for action='add_focus' or 'remove_focus'."),
+      switchToFocus: z.boolean().optional().describe("When action='add_focus', automatically switch captureMode to 'focus' (default true)."),
+      targetId: z.string().optional().describe("CDP target ID or appId substring for action='start' with source='cdp'."),
+      wsUrl: z.string().optional().describe("Explicit CDP webSocketDebuggerUrl override for source='cdp'."),
+      metroPorts: z.array(z.number().int()).optional().describe("Custom Metro ports to probe (default [8081, 8082, 19000, 19001])."),
       id: z.number().int().optional().describe("Entry ID when action='detail'."),
-      host: z.string().optional().describe("Host filter (action='list') or domain to bypass/unbypass."),
+      host: z.string().optional().describe("Host filter (action='list') or domain for bypass/focus actions."),
       method: z.string().optional().describe("HTTP method filter (e.g. 'GET', 'POST') when action='list'."),
       statusClass: z
         .enum(["ALL", "2xx", "3xx", "4xx", "5xx", "ERR"])
         .optional()
         .describe("Status class filter when action='list'."),
       grep: z.string().optional().describe("Substring filter on URL/host/status/error when action='list'."),
-      hideNoise: z.boolean().optional().describe("Hide Android/Google system telemetry domains when action='list'."),
+      hideNoise: z.boolean().optional().describe("Hide Android/Google/Metro background noise when action='list'."),
       limit: z.number().int().min(1).max(500).optional().describe("Max entries returned when action='list' (default 80)."),
-      mitm: z.boolean().optional().describe("Enable HTTPS MITM decryption (default true); false uses Tunnel mode."),
+      mitm: z.boolean().optional().describe("Enable HTTPS MITM decryption in proxy mode (default true); false uses Tunnel mode."),
     },
   },
   async (args = {}) => {
     try {
       const action = args.action || "list";
+      const effectiveSource = args.source || android.networkSource;
       let serial = null;
-      if (action === "start" || action === "install_ca") {
+      if (action === "install_ca" || (action === "start" && effectiveSource !== "cdp")) {
         const target = await android.resolveDevice(args.device);
         serial = target.serial;
       } else {
@@ -923,7 +947,22 @@ server.registerTool(
         action,
         limit: args.limit ?? 80,
       });
-      if (["start", "stop", "clear", "set_mitm", "bypass_host", "unbypass_host", "install_ca"].includes(action)) {
+      if (
+        [
+          "start",
+          "stop",
+          "clear",
+          "set_mitm",
+          "bypass_host",
+          "unbypass_host",
+          "install_ca",
+          "set_source",
+          "set_focus",
+          "add_focus",
+          "remove_focus",
+          "set_capture_mode",
+        ].includes(action)
+      ) {
         streamServer.broadcastEvent({ type: "network_changed", status: android.getNetworkStatus(serial) });
       }
       return { content: [{ type: "text", text: jsonText(res) }] };
@@ -1299,7 +1338,8 @@ registerAppTool(
   "app_network",
   {
     title: "Network Inspector UI Control",
-    description: "App-only: control local MITM proxy and fetch captured HTTP/HTTPS requests for the side pane Network drawer.",
+    description:
+      "App-only: control Focus-aware MITM proxy and Direct App CDP inspector for the side pane Network drawer.",
     inputSchema: {
       device: z.string().optional(),
       action: z
@@ -1314,8 +1354,22 @@ registerAppTool(
           "bypass_host",
           "unbypass_host",
           "set_mitm",
+          "set_source",
+          "set_focus",
+          "add_focus",
+          "remove_focus",
+          "set_capture_mode",
+          "list_cdp_targets",
         ])
         .optional(),
+      source: z.enum(["proxy", "cdp"]).optional(),
+      captureMode: z.enum(["focus", "all"]).optional(),
+      focusDomains: z.array(z.string()).optional(),
+      pattern: z.string().optional(),
+      switchToFocus: z.boolean().optional(),
+      targetId: z.string().optional(),
+      wsUrl: z.string().optional(),
+      metroPorts: z.array(z.number()).optional(),
       id: z.number().optional(),
       host: z.string().optional(),
       method: z.string().optional(),
@@ -1330,8 +1384,9 @@ registerAppTool(
   async (args = {}) => {
     try {
       const action = args.action || "list";
+      const effectiveSource = args.source || android.networkSource;
       let serial = null;
-      if (action === "start" || action === "install_ca") {
+      if (action === "install_ca" || (action === "start" && effectiveSource !== "cdp")) {
         const target = await android.resolveDevice(args.device);
         serial = target.serial;
       } else {
@@ -1339,7 +1394,22 @@ registerAppTool(
         serial = target?.serial || null;
       }
       const res = await android.networkAction(serial, { ...args, action });
-      if (["start", "stop", "clear", "set_mitm", "bypass_host", "unbypass_host", "install_ca"].includes(action)) {
+      if (
+        [
+          "start",
+          "stop",
+          "clear",
+          "set_mitm",
+          "bypass_host",
+          "unbypass_host",
+          "install_ca",
+          "set_source",
+          "set_focus",
+          "add_focus",
+          "remove_focus",
+          "set_capture_mode",
+        ].includes(action)
+      ) {
         streamServer.broadcastEvent({ type: "network_changed", status: android.getNetworkStatus(serial) });
       }
       return { content: [{ type: "text", text: "ok" }], structuredContent: res };
@@ -1387,6 +1457,7 @@ async function main() {
 
   const cleanupNetwork = () => {
     android.stopNetworkCaptureSync();
+    android._cleanupWebViewForwardsSync();
   };
   process.once("SIGINT", () => {
     cleanupNetwork();

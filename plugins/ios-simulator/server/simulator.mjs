@@ -6,6 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { NetworkProxyServer } from "./network_proxy.mjs";
+import { CdpNetworkInspector, discoverMetroTargets } from "./cdp_network.mjs";
 
 const execFileAsync = promisify(execFile);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -481,6 +482,11 @@ export class SimulatorManager {
       defaultPassthroughHosts: IOS_DEFAULT_PASSTHROUGH,
       noiseHostRegex: IOS_NOISE_HOST_RE,
     });
+    this.cdpNetwork = new CdpNetworkInspector();
+    this.networkSource = "proxy"; // "proxy" | "cdp"
+    this.cdpTargets = [];
+    this.cdpActiveMetroPorts = [];
+    this.cdpMetroPorts = [8081, 8082, 19000, 19001];
     this.networkServiceName = null;
     this.macProxyBackup = null;
     this.networkCaInstalledUdids = new Set();
@@ -530,6 +536,11 @@ export class SimulatorManager {
 
   dispose() {
     this.stopNetworkCaptureSync();
+    if (this.cdpNetwork?.ws) {
+      try {
+        this.cdpNetwork.ws.close();
+      } catch {}
+    }
     for (const client of this.servePool.values()) client.close();
     this.servePool.clear();
     for (const stream of this.streams.values()) stream.stop();
@@ -2039,14 +2050,110 @@ export class SimulatorManager {
   }
 
   getNetworkStatus(udid = null) {
-    const base = this.networkProxy.getStatus();
+    const proxyStatus = this.networkProxy.getStatus();
+    const cdpStatus = this.cdpNetwork.getStatus();
+    const source = this.networkSource === "cdp" ? "cdp" : "proxy";
     const targetUdid = udid || this.activeUdid;
     return {
-      ...base,
+      ...proxyStatus,
+      proxyRunning: proxyStatus.running,
+      source,
+      running: source === "cdp" ? cdpStatus.running : proxyStatus.running,
+      entryCount: source === "cdp" ? cdpStatus.entryCount : proxyStatus.entryCount,
+      cdp: cdpStatus,
+      cdpTargets: this.cdpTargets,
+      activeMetroPorts: this.cdpActiveMetroPorts,
       platform: "ios",
       service: this.networkServiceName,
       caInstalled: Boolean(targetUdid && this.networkCaInstalledUdids.has(targetUdid)),
     };
+  }
+
+  async listCdpTargets(_udid = null, { metroPorts } = {}) {
+    if (Array.isArray(metroPorts) && metroPorts.length > 0) {
+      this.cdpMetroPorts = metroPorts;
+    }
+    const metroRes = await discoverMetroTargets({ ports: this.cdpMetroPorts }).catch(() => ({
+      targets: [],
+      activeMetroPorts: [],
+    }));
+    const targets = [...(metroRes.targets || [])];
+    // Prefer iOS Simulator targets (iPhone / iPad) and Fusebox targets first
+    targets.sort((a, b) => {
+      const score = (t) => {
+        let s = 0;
+        const dev = String(t.deviceName || "").toLowerCase();
+        if (/iphone|ipad|ios/i.test(dev)) s += 4;
+        else if (dev && /android|pixel|sdk_gphone|xiaomi|samsung/i.test(dev)) s -= 2;
+        if (t.isFusebox) s += 2;
+        return s;
+      };
+      return score(b) - score(a);
+    });
+    this.cdpTargets = targets;
+    this.cdpActiveMetroPorts = metroRes.activeMetroPorts || [];
+    return {
+      targets: this.cdpTargets,
+      activeMetroPorts: this.cdpActiveMetroPorts,
+    };
+  }
+
+  async startCdpCapture(udid, { targetId, wsUrl, metroPorts } = {}) {
+    if (this.networkProxy.running) {
+      await this.stopNetworkCapture();
+    }
+    this.networkSource = "cdp";
+
+    const discovered = await this.listCdpTargets(udid, { metroPorts });
+    let chosen = null;
+
+    if (wsUrl) {
+      chosen =
+        discovered.targets.find((t) => t.wsUrl === wsUrl) || {
+          id: `custom:${wsUrl}`,
+          kind: "custom",
+          label: wsUrl,
+          appId: "custom",
+          wsUrl,
+        };
+    } else if (targetId) {
+      const needle = String(targetId).toLowerCase();
+      chosen =
+        discovered.targets.find((t) => t.id === targetId) ||
+        discovered.targets.find((t) => (t.appId || "").toLowerCase().includes(needle)) ||
+        null;
+    } else {
+      chosen = discovered.targets[0] || null;
+    }
+
+    if (!chosen) {
+      const metroHint =
+        discovered.activeMetroPorts.length > 0
+          ? `Metro is running on :${discovered.activeMetroPorts.join(", :")}, but no iOS app is currently connected to Metro.`
+          : `No Metro dev server (${this.cdpMetroPorts.join("/")}) was found on localhost.`;
+      throw new Error(
+        `${metroHint} Start Metro (npx expo start / npm start) and open your app in the iOS Simulator, then try again.`
+      );
+    }
+
+    await this.cdpNetwork.connect(chosen, {
+      rediscoverFn: async (prev) => {
+        const next = await this.listCdpTargets(udid);
+        if (!next.targets.length) return null;
+        return (
+          next.targets.find((t) => t.appId && t.appId === prev?.appId && t.port === prev?.port) ||
+          next.targets.find((t) => t.appId && t.appId === prev?.appId) ||
+          next.targets[0]
+        );
+      },
+    });
+
+    return { ok: true, ...this.getNetworkStatus(udid) };
+  }
+
+  async stopCdpCapture(udid = null) {
+    await this.cdpNetwork.stop({ keepEntries: true });
+    return { ok: true, ...this.getNetworkStatus(udid || this.activeUdid) };
   }
 
   async installNetworkCA(udid) {
@@ -2066,8 +2173,19 @@ export class SimulatorManager {
     };
   }
 
-  async startNetworkCapture(udid, { mitm = true, autoInstallCA = true } = {}) {
+  async startNetworkCapture(udid, { mitm = true, autoInstallCA = true, focusDomains, captureMode } = {}) {
     const targetUdid = udid || this.activeUdid;
+    if (this.cdpNetwork.running) {
+      await this.stopCdpCapture(targetUdid);
+    }
+    this.networkSource = "proxy";
+
+    if (Array.isArray(focusDomains)) {
+      this.networkProxy.setFocusDomains(focusDomains, { mode: captureMode });
+    } else if (captureMode === "focus" || captureMode === "all") {
+      this.networkProxy.setCaptureMode(captureMode);
+    }
+
     this.networkProxy.setMitmEnabled(mitm !== false);
 
     // 1-click zero-config: automatically trust Root CA in the booted simulator keychain when MITM is on
@@ -2147,21 +2265,66 @@ export class SimulatorManager {
 
   async networkAction(udid, args = {}) {
     const action = args.action || "list";
+    const activeSource = args.source === "cdp" || args.source === "proxy" ? args.source : this.networkSource;
+
     switch (action) {
       case "status":
         return { ok: true, ...this.getNetworkStatus(udid) };
+      case "set_source": {
+        this.networkSource = args.source === "cdp" ? "cdp" : "proxy";
+        if (this.networkSource === "cdp") {
+          await this.listCdpTargets(udid, { metroPorts: args.metroPorts }).catch(() => {});
+        }
+        return { ok: true, ...this.getNetworkStatus(udid) };
+      }
+      case "list_cdp_targets": {
+        const res = await this.listCdpTargets(udid, { metroPorts: args.metroPorts });
+        return { ok: true, ...res, ...this.getNetworkStatus(udid) };
+      }
+      case "set_focus":
+        this.networkProxy.setFocusDomains(args.focusDomains ?? [], { mode: args.captureMode });
+        return { ok: true, ...this.getNetworkStatus(udid) };
+      case "add_focus": {
+        const pat = args.pattern || args.host;
+        if (!pat) throw new Error("pattern or host is required for add_focus.");
+        this.networkProxy.addFocusDomain(pat, { switchToFocus: args.switchToFocus !== false });
+        return { ok: true, ...this.getNetworkStatus(udid) };
+      }
+      case "remove_focus": {
+        const pat = args.pattern || args.host;
+        if (!pat) throw new Error("pattern or host is required for remove_focus.");
+        this.networkProxy.removeFocusDomain(pat);
+        return { ok: true, ...this.getNetworkStatus(udid) };
+      }
+      case "set_capture_mode":
+        this.networkProxy.setCaptureMode(args.captureMode === "focus" ? "focus" : "all");
+        return { ok: true, ...this.getNetworkStatus(udid) };
       case "start":
+        if (activeSource === "cdp") {
+          return await this.startCdpCapture(udid, {
+            targetId: args.targetId,
+            wsUrl: args.wsUrl,
+            metroPorts: args.metroPorts,
+          });
+        }
         return await this.startNetworkCapture(udid, {
           mitm: args.mitm !== false,
           autoInstallCA: args.autoInstallCA !== false,
+          focusDomains: args.focusDomains,
+          captureMode: args.captureMode,
         });
       case "stop":
-        return await this.stopNetworkCapture();
-      case "list":
+        if (args.source === "cdp") return await this.stopCdpCapture(udid);
+        if (args.source === "proxy") return await this.stopNetworkCapture();
+        if (this.cdpNetwork.running) await this.stopCdpCapture(udid);
+        if (this.networkProxy.running || this.macProxyBackup) await this.stopNetworkCapture();
+        return { ok: true, ...this.getNetworkStatus(udid) };
+      case "list": {
+        const engine = activeSource === "cdp" ? this.cdpNetwork : this.networkProxy;
         return {
           ok: true,
           ...this.getNetworkStatus(udid),
-          ...this.networkProxy.listEntries({
+          ...engine.listEntries({
             host: args.host,
             method: args.method,
             statusClass: args.statusClass,
@@ -2170,13 +2333,17 @@ export class SimulatorManager {
             limit: args.limit,
           }),
         };
+      }
       case "detail": {
-        const entry = this.networkProxy.getEntryDetail(args.id);
+        const primary = activeSource === "cdp" ? this.cdpNetwork : this.networkProxy;
+        const fallback = activeSource === "cdp" ? this.networkProxy : this.cdpNetwork;
+        const entry = primary.getEntryDetail(args.id) || fallback.getEntryDetail(args.id);
         if (!entry) throw new Error(`Network entry #${args.id} not found.`);
         return { ok: true, entry };
       }
       case "clear":
-        this.networkProxy.clear();
+        if (activeSource === "cdp") this.cdpNetwork.clear();
+        else this.networkProxy.clear();
         return { ok: true, ...this.getNetworkStatus(udid), entries: [], total: 0, hiddenNoiseCount: 0 };
       case "set_mitm":
         this.networkProxy.setMitmEnabled(Boolean(args.mitm));

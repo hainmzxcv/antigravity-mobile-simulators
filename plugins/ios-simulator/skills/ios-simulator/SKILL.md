@@ -28,7 +28,9 @@ Use the bundled `ios-simulator` MCP tools (`sim`) to drive iOS Simulators native
 5. **Verify & debug:**
    - After state-changing actions, re-run `describe_ui` or `screenshot` to confirm the expected screen appeared.
    - If an app crashes or misbehaves, inspect `read_logs(processName="<AppName>", lastSeconds=30)` and check deep links via `app_control(action="open_url", url="...")`.
-   - To debug API calls, call `read_network(action="start")` (auto-trusts the local Root CA in the booted simulator keychain and safely toggles & restores the macOS proxy on stop/exit), then `read_network(action="list")` and `read_network(action="detail", id=...)`. Always call `read_network(action="stop")` when finished.
+   - To debug API calls, call `read_network`:
+     - **Direct App CDP (`source="cdp"`) — Zero macOS Proxy, Zero Root CA**: best for React Native / Expo apps connected to Metro (`:8081/:8082/:19000`). Call `read_network(action="list_cdp_targets")` then `read_network(action="start", source="cdp")` to inspect decrypted HTTPS directly from that single app.
+     - **App-Focused MITM Proxy (`source="proxy"`)**: works for Native Swift/Obj-C, Flutter, RN & WebView. Use `focusDomains=["*.myapp.com"]` with `captureMode="focus"` (or `action="add_focus"`) so ONLY your app's domains are decrypted & recorded while all other apps pass through silently untouched. Auto-trusts local Root CA in Simulator keychain via `simctl keychain` and safely restores macOS proxy on `read_network(action="stop")` or exit.
 
 ## Tips & Guardrails
 

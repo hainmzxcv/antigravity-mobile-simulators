@@ -459,6 +459,35 @@
           </div>
         </div>
 
+        <div class="net-source-bar">
+          <div id="netSourceSeg" class="net-source-seg" role="tablist" aria-label="Capture source">
+            <button type="button" class="net-src-btn active" data-src="proxy" role="tab" aria-selected="true" data-tip="MITM Proxy with Focus Domains — works for Native Swift, Flutter, RN &amp; WebView">Proxy</button>
+            <button type="button" class="net-src-btn" data-src="cdp" role="tab" aria-selected="false" data-tip="Direct App CDP via React Native / Expo Metro — Zero macOS Proxy, Zero Root CA">App CDP</button>
+          </div>
+          <span id="netSourceHint" class="net-source-hint">All apps</span>
+        </div>
+
+        <div id="netFocusBar" class="net-focus-bar">
+          <div class="net-focus-top">
+            <div id="netModeToggle" class="net-mode-seg" role="group" aria-label="Proxy capture scope">
+              <button type="button" class="net-mode-btn" data-mode="focus" data-tip="Only capture listed app domains — all other apps bypass proxy silently">Focus</button>
+              <button type="button" class="net-mode-btn active" data-mode="all" data-tip="Discover mode — capture requests (Apple/social apps silently bypassed) and click + Focus to lock on">All</button>
+            </div>
+            <div class="net-focus-input-wrap">
+              <input id="netFocusInput" class="net-focus-input" type="text" placeholder="Add app domain (e.g. *.myapp.com)…" autocomplete="off" spellcheck="false" />
+              <button id="btnNetFocusAdd" type="button" class="net-focus-add-btn" data-tip="Add domain to Focus allowlist" aria-label="Add focus domain">+</button>
+            </div>
+          </div>
+          <div id="netFocusChips" class="net-focus-chips hidden"></div>
+        </div>
+
+        <div id="netCdpBar" class="net-cdp-bar hidden">
+          <div id="netCdpTargetSelect" class="agy-select grow" data-value=""></div>
+          <button id="btnNetCdpRefresh" type="button" class="log-mini-icon" data-tip="Scan React Native / Expo Metro (:8081/:8082/:19000) targets" aria-label="Scan targets">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13 8a5 5 0 1 1-1.4-3.5L13 6"/><path d="M13 3.2V6h-2.8"/></svg>
+          </button>
+        </div>
+
         <div id="netCaBanner" class="net-ca-banner hidden">
           <div class="net-ca-head">
             <span class="net-ca-title">iOS Simulator HTTPS Decryption</span>
@@ -508,6 +537,7 @@
                 <span id="netDetailUrl" class="net-detail-url"></span>
               </div>
               <div class="net-detail-actions">
+                <button id="btnNetDetailFocus" type="button" class="log-mini-btn hidden" data-tip="Add this host's domain to Focus allowlist (app-only proxy)">+ Focus</button>
                 <button id="btnNetDetailCurl" type="button" class="log-mini-btn" data-tip="Copy as cURL command">cURL</button>
                 <button id="btnNetDetailBypass" type="button" class="log-mini-btn hidden" data-tip="Bypass HTTPS MITM for this SSL-pinned host">Bypass</button>
                 <button id="btnNetDetailAttach" type="button" class="log-mini-btn" data-tip="Attach this request/response to chat">Attach</button>

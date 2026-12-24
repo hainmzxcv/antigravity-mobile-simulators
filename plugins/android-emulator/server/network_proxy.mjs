@@ -18,6 +18,30 @@ const CA_KEY_PATH = path.join(CA_DIR, "agy-mitm-ca.key");
 const CA_PEM_PATH = path.join(CA_DIR, "agy-mitm-ca.pem");
 const CA_CRT_PATH = path.join(CA_DIR, "agy-mitm-ca.crt");
 const LEAF_KEY_PATH = path.join(CA_DIR, "agy-mitm-leaf.key");
+const FOCUS_CONFIG_PATH = path.join(CA_DIR, "network-focus.json");
+
+// Third-party social, OEM, and DoH hosts that enforce strict SSL pinning or H2-only ALPN
+// and should silently passthrough in Discover ("all") mode so user apps never break.
+const COMMON_SILENT_PASSTHROUGH = [
+  "*.facebook.com",
+  "*.fbcdn.net",
+  "*.fbsbx.com",
+  "*.instagram.com",
+  "*.cdninstagram.com",
+  "*.whatsapp.net",
+  "*.whatsapp.com",
+  "*.tiktokv.com",
+  "*.tiktokcdn.com",
+  "*.zalo.me",
+  "*.zaloapp.com",
+  "*.xiaomi.com",
+  "*.miui.com",
+  "*.mi.com",
+  "dns.google.com",
+  "dns.google",
+  "mozilla.cloudflare-dns.com",
+  "cloudflare-dns.com",
+];
 
 const MAX_ENTRIES = 500;
 const MAX_REQ_CAPTURE_BYTES = 256 * 1024;
@@ -85,20 +109,60 @@ function formatTimeStamp(ms) {
   return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}.${p(d.getMilliseconds(), 3)}`;
 }
 
-function sanitizeHost(host) {
+export function sanitizeHost(host) {
   return String(host || "")
     .trim()
     .replace(/^\[|\]$/g, "")
     .toLowerCase();
 }
 
-function hostMatchesPattern(host, pattern) {
+export function normalizeDomainPattern(raw) {
+  let s = String(raw || "").trim().toLowerCase();
+  if (!s) return "";
+  s = s.replace(/^https?:\/\//i, "").replace(/^wss?:\/\//i, "");
+  const slashIdx = s.indexOf("/");
+  if (slashIdx >= 0) s = s.slice(0, slashIdx);
+  // Strip trailing :port (unless IPv6 bracketed)
+  if (!s.startsWith("[")) {
+    const colonIdx = s.lastIndexOf(":");
+    if (colonIdx > 0 && /^\d+$/.test(s.slice(colonIdx + 1))) {
+      s = s.slice(0, colonIdx);
+    }
+  }
+  s = s.replace(/^\[|\]$/g, "").replace(/^\.+/, "");
+  if (s.startsWith("*.") && s.length <= 2) return "";
+  return s;
+}
+
+export function suggestFocusPattern(host) {
   const h = sanitizeHost(host);
-  const p = sanitizeHost(pattern);
-  if (!p) return false;
+  if (!h) return "";
+  if (net.isIP(h) !== 0 || h === "localhost") return h;
+  const parts = h.split(".").filter(Boolean);
+  if (parts.length <= 2) return h;
+  // Common 2-label ccSLDs like .com.vn, .co.uk, .com.au
+  const last2 = parts.slice(-2).join(".");
+  if (/^(com|net|org|edu|gov|co)\.[a-z]{2}$/i.test(last2) && parts.length >= 4) {
+    return `*.${parts.slice(-3).join(".")}`;
+  }
+  return `*.${parts.slice(-2).join(".")}`;
+}
+
+export function hostMatchesPattern(host, pattern) {
+  const h = sanitizeHost(host);
+  const p = normalizeDomainPattern(pattern);
+  if (!h || !p) return false;
   if (p.startsWith("*.")) {
     const suffix = p.slice(2);
     return h === suffix || h.endsWith("." + suffix);
+  }
+  if (p.includes("*")) {
+    const reSrc = "^" + p.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*") + "$";
+    try {
+      return new RegExp(reSrc, "i").test(h);
+    } catch {
+      return false;
+    }
   }
   return h === p;
 }
@@ -312,34 +376,173 @@ export class NetworkProxyServer {
     this.port = null;
     this.running = false;
     this.mitmEnabled = true;
-    this.passthroughHosts = new Set(defaultPassthroughHosts.map(sanitizeHost).filter(Boolean));
+    this.defaultPassthroughHosts = new Set(
+      [...COMMON_SILENT_PASSTHROUGH, ...defaultPassthroughHosts].map(normalizeDomainPattern).filter(Boolean)
+    );
+    this.manualPassthroughHosts = new Set();
+    this.focusDomains = [];
+    this.captureMode = "all"; // "all" (Discover) | "focus" (Allowlist: only focusDomains MITM'd & recorded)
+    this.silencedCount = 0;
     this.noiseHostRegex = noiseHostRegex;
     this.entries = [];
     this.entryById = new Map();
     this.nextId = 1;
     this.activeSockets = new Set();
+    this._loadFocusConfigSync();
   }
 
-  shouldPassthrough(host) {
-    if (!this.mitmEnabled) return true;
+  _loadFocusConfigSync() {
+    try {
+      if (!fs.existsSync(FOCUS_CONFIG_PATH)) return;
+      const raw = JSON.parse(fs.readFileSync(FOCUS_CONFIG_PATH, "utf8"));
+      if (Array.isArray(raw?.focusDomains)) {
+        this.focusDomains = Array.from(
+          new Set(raw.focusDomains.map(normalizeDomainPattern).filter(Boolean))
+        ).slice(0, 60);
+      }
+      if (raw?.captureMode === "focus" && this.focusDomains.length > 0) {
+        this.captureMode = "focus";
+      } else if (raw?.captureMode === "all") {
+        this.captureMode = "all";
+      }
+    } catch {
+      // ignore corrupted config
+    }
+  }
+
+  _saveFocusConfigSync() {
+    try {
+      fs.mkdirSync(CA_DIR, { recursive: true, mode: 0o700 });
+      fs.writeFileSync(
+        FOCUS_CONFIG_PATH,
+        JSON.stringify(
+          {
+            captureMode: this.captureMode,
+            focusDomains: this.focusDomains,
+            updatedAt: Date.now(),
+          },
+          null,
+          2
+        ),
+        "utf8"
+      );
+    } catch {
+      // ignore
+    }
+  }
+
+  isFocusedHost(host) {
+    if (!this.focusDomains.length) return false;
     const h = sanitizeHost(host);
-    if (!h || h === "localhost" || h === "127.0.0.1" || h === "::1") return true;
-    for (const pat of this.passthroughHosts) {
+    for (const pat of this.focusDomains) {
       if (hostMatchesPattern(h, pat)) return true;
     }
     return false;
   }
 
+  setCaptureMode(mode) {
+    const next = mode === "focus" ? "focus" : "all";
+    this.captureMode = next;
+    this._saveFocusConfigSync();
+    return this.captureMode;
+  }
+
+  setFocusDomains(domains = [], { mode } = {}) {
+    const list = Array.isArray(domains)
+      ? domains
+      : String(domains || "")
+          .split(/[,\s;]+/)
+          .filter(Boolean);
+    this.focusDomains = Array.from(new Set(list.map(normalizeDomainPattern).filter(Boolean))).slice(0, 60);
+    if (mode === "focus" || mode === "all") {
+      this.captureMode = mode;
+    } else if (this.focusDomains.length === 0 && this.captureMode === "focus") {
+      this.captureMode = "all";
+    }
+    this._saveFocusConfigSync();
+    return { captureMode: this.captureMode, focusDomains: [...this.focusDomains] };
+  }
+
+  addFocusDomain(pattern, { switchToFocus = true } = {}) {
+    const clean = normalizeDomainPattern(pattern);
+    if (!clean) return { captureMode: this.captureMode, focusDomains: [...this.focusDomains] };
+    if (!this.focusDomains.includes(clean)) {
+      this.focusDomains.push(clean);
+    }
+    // If user explicitly focuses a previously bypassed host, remove manual bypass
+    this.manualPassthroughHosts.delete(clean);
+    if (switchToFocus) {
+      this.captureMode = "focus";
+    }
+    this._saveFocusConfigSync();
+    return { captureMode: this.captureMode, focusDomains: [...this.focusDomains] };
+  }
+
+  removeFocusDomain(pattern) {
+    const clean = normalizeDomainPattern(pattern);
+    this.focusDomains = this.focusDomains.filter((d) => d !== clean);
+    if (this.focusDomains.length === 0 && this.captureMode === "focus") {
+      this.captureMode = "all";
+    }
+    this._saveFocusConfigSync();
+    return { captureMode: this.captureMode, focusDomains: [...this.focusDomains] };
+  }
+
+  /**
+   * Decide how to handle an HTTPS CONNECT target:
+   * - "mitm": intercept TLS & record HTTP requests
+   * - "tunnel": direct TLS passthrough AND record a Tunnel row (user disabled MITM or manually bypassed)
+   * - "silent_tunnel": direct TLS passthrough WITHOUT recording (non-focused app / system background host)
+   */
+  classifyConnectTarget(host) {
+    const h = sanitizeHost(host);
+    if (!h || h === "localhost" || h === "127.0.0.1" || h === "::1") {
+      return "silent_tunnel";
+    }
+    for (const pat of this.manualPassthroughHosts) {
+      if (hostMatchesPattern(h, pat)) return "tunnel";
+    }
+    if (this.captureMode === "focus" && this.focusDomains.length > 0) {
+      if (this.isFocusedHost(h)) {
+        return this.mitmEnabled ? "mitm" : "tunnel";
+      }
+      return "silent_tunnel";
+    }
+    // Discover ("all") mode
+    if (!this.mitmEnabled) return "tunnel";
+    if (this.isFocusedHost(h)) return "mitm";
+    for (const pat of this.defaultPassthroughHosts) {
+      if (hostMatchesPattern(h, pat)) return "silent_tunnel";
+    }
+    return "mitm";
+  }
+
+  shouldRecordPlainHttp(host) {
+    if (this.captureMode === "focus" && this.focusDomains.length > 0) {
+      return this.isFocusedHost(host);
+    }
+    return true;
+  }
+
+  shouldPassthrough(host) {
+    return this.classifyConnectTarget(host) !== "mitm";
+  }
+
   addPassthroughHost(host) {
-    const clean = sanitizeHost(host);
-    if (clean) this.passthroughHosts.add(clean);
-    return Array.from(this.passthroughHosts);
+    const clean = normalizeDomainPattern(host);
+    if (clean) this.manualPassthroughHosts.add(clean);
+    return this.getPassthroughHosts();
   }
 
   removePassthroughHost(host) {
-    const clean = sanitizeHost(host);
-    this.passthroughHosts.delete(clean);
-    return Array.from(this.passthroughHosts);
+    const clean = normalizeDomainPattern(host);
+    this.manualPassthroughHosts.delete(clean);
+    this.defaultPassthroughHosts.delete(clean);
+    return this.getPassthroughHosts();
+  }
+
+  getPassthroughHosts() {
+    return Array.from(new Set([...this.manualPassthroughHosts, ...this.defaultPassthroughHosts]));
   }
 
   setMitmEnabled(enabled) {
@@ -360,6 +563,7 @@ export class NetworkProxyServer {
   clear() {
     this.entries = [];
     this.entryById.clear();
+    this.silencedCount = 0;
   }
 
   getStatus() {
@@ -368,11 +572,15 @@ export class NetworkProxyServer {
       running: this.running,
       port: this.port,
       mitmEnabled: this.mitmEnabled,
+      captureMode: this.captureMode,
+      focusDomains: [...this.focusDomains],
+      silencedCount: this.silencedCount,
       caReady: fs.existsSync(paths.caPemPath),
       caPemPath: paths.caPemPath,
       caCrtPath: paths.caCrtPath,
       entryCount: this.entries.length,
-      passthroughHosts: Array.from(this.passthroughHosts),
+      passthroughHosts: this.getPassthroughHosts(),
+      manualPassthroughHosts: Array.from(this.manualPassthroughHosts),
     };
   }
 
@@ -421,6 +629,8 @@ export class NetworkProxyServer {
         error: e.error,
         sslError: Boolean(e.sslError),
         isNoise: Boolean(e.isNoise),
+        source: e.source || "proxy",
+        suggestedFocus: suggestFocusPattern(e.host),
       });
     }
 
@@ -436,6 +646,8 @@ export class NetworkProxyServer {
     if (!e) return null;
     return {
       ...e,
+      source: e.source || "proxy",
+      suggestedFocus: suggestFocusPattern(e.host),
       curl: buildCurlCommand(e),
     };
   }
@@ -564,35 +776,51 @@ export class NetworkProxyServer {
     const fullUrl = `${protocol}://${host}${isDefaultPort ? "" : `:${port}`}${reqPath}`;
     const startedAt = Date.now();
     const isNoise = Boolean(this.noiseHostRegex && this.noiseHostRegex.test(host));
+    const shouldRecord = protocol === "https" || this.shouldRecordPlainHttp(host);
+    if (!shouldRecord) {
+      this.silencedCount += 1;
+    }
 
-    const entry = this._recordEntry({
-      id: this.nextId++,
-      timestamp: startedAt,
-      time: formatTimeStamp(startedAt),
-      protocol,
-      method: clientReq.method || "GET",
-      url: fullUrl,
-      host,
-      path: reqPath,
-      status: 0,
-      statusText: "",
-      durationMs: 0,
-      reqHeaders: { ...clientReq.headers },
-      resHeaders: {},
-      reqSize: 0,
-      resSize: 0,
-      contentType: "",
-      reqBody: "",
-      reqBinary: false,
-      reqBodyTruncated: false,
-      resBody: "",
-      resBinary: false,
-      resBodyTruncated: false,
-      state: "pending",
-      error: null,
-      sslError: false,
-      isNoise,
-    });
+    const entry = shouldRecord
+      ? this._recordEntry({
+          id: this.nextId++,
+          timestamp: startedAt,
+          time: formatTimeStamp(startedAt),
+          protocol,
+          method: clientReq.method || "GET",
+          url: fullUrl,
+          host,
+          path: reqPath,
+          status: 0,
+          statusText: "",
+          durationMs: 0,
+          reqHeaders: { ...clientReq.headers },
+          resHeaders: {},
+          reqSize: 0,
+          resSize: 0,
+          contentType: "",
+          reqBody: "",
+          reqBinary: false,
+          reqBodyTruncated: false,
+          resBody: "",
+          resBinary: false,
+          resBodyTruncated: false,
+          state: "pending",
+          error: null,
+          sslError: false,
+          isNoise,
+          source: "proxy",
+        })
+      : {
+          reqSize: 0,
+          resSize: 0,
+          status: 0,
+          statusText: "",
+          resHeaders: {},
+          contentType: "",
+          state: "pending",
+          error: null,
+        };
 
     const outHeaders = { ...clientReq.headers };
     delete outHeaders["proxy-connection"];
@@ -790,8 +1018,14 @@ export class NetworkProxyServer {
       return;
     }
 
-    if (this.shouldPassthrough(host)) {
-      this._handleTunnel(host, port, clientSocket, head);
+    const mode = this.classifyConnectTarget(host);
+    if (mode === "silent_tunnel") {
+      this.silencedCount += 1;
+      this._handleTunnel(host, port, clientSocket, head, { silent: true });
+      return;
+    }
+    if (mode === "tunnel") {
+      this._handleTunnel(host, port, clientSocket, head, { silent: false });
       return;
     }
 
@@ -825,10 +1059,10 @@ export class NetworkProxyServer {
     });
   }
 
-  _handleTunnel(host, port, clientSocket, head) {
+  _handleTunnel(host, port, clientSocket, head, { silent = false } = {}) {
     const startedAt = Date.now();
     const isNoise = Boolean(this.noiseHostRegex && this.noiseHostRegex.test(host));
-    const recordTunnel = host !== "localhost" && host !== "127.0.0.1" && host !== "::1";
+    const recordTunnel = !silent && host !== "localhost" && host !== "127.0.0.1" && host !== "::1";
     const entry = recordTunnel
       ? this._recordEntry({
           id: this.nextId++,

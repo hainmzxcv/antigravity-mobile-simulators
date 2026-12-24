@@ -4,6 +4,11 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { NetworkProxyServer } from "./network_proxy.mjs";
+import {
+  CdpNetworkInspector,
+  discoverMetroTargets,
+  discoverAndroidWebViewTargets,
+} from "./cdp_network.mjs";
 
 const execFileAsync = promisify(execFile);
 
@@ -261,6 +266,12 @@ export class AndroidManager {
       defaultPassthroughHosts: ANDROID_DEFAULT_PASSTHROUGH,
       noiseHostRegex: ANDROID_NOISE_HOST_RE,
     });
+    this.cdpNetwork = new CdpNetworkInspector();
+    this.networkSource = "proxy"; // "proxy" | "cdp"
+    this.cdpTargets = [];
+    this.cdpActiveMetroPorts = [];
+    this.cdpMetroPorts = [8081, 8082, 19000, 19001];
+    this.cdpForwardCache = new Map(); // `${serial}:${socketName}` -> { serial, socketName, localPort }
     this.networkTargetSerial = null;
     this.networkTargetPort = null;
     this.networkCaPushedSerials = new Set();
@@ -276,6 +287,13 @@ export class AndroidManager {
   }
 
   dispose() {
+    this.stopNetworkCaptureSync();
+    this._cleanupWebViewForwardsSync();
+    if (this.cdpNetwork?.ws) {
+      try {
+        this.cdpNetwork.ws.close();
+      } catch {}
+    }
     for (const rec of this.recordings.values()) {
       try {
         rec.proc?.kill("SIGTERM");
@@ -2023,18 +2041,153 @@ export class AndroidManager {
   }
 
   // =========================================================================
-  // Network Inspector (Local MITM HTTP/HTTPS Proxy via adb reverse)
+  // Network Inspector (Focus-Aware MITM Proxy + Direct App CDP for RN/WebView)
   // =========================================================================
   getNetworkStatus(serial = null) {
-    const base = this.networkProxy.getStatus();
+    const proxyStatus = this.networkProxy.getStatus();
+    const cdpStatus = this.cdpNetwork.getStatus();
+    const source = this.networkSource === "cdp" ? "cdp" : "proxy";
     const targetSerial = serial || this.networkTargetSerial;
     return {
-      ...base,
+      ...proxyStatus,
+      proxyRunning: proxyStatus.running,
+      source,
+      running: source === "cdp" ? cdpStatus.running : proxyStatus.running,
+      entryCount: source === "cdp" ? cdpStatus.entryCount : proxyStatus.entryCount,
+      cdp: cdpStatus,
+      cdpTargets: this.cdpTargets,
+      activeMetroPorts: this.cdpActiveMetroPorts,
       platform: "android",
       activeSerial: this.networkTargetSerial,
       caPushed: Boolean(targetSerial && this.networkCaPushedSerials.has(targetSerial)),
       networkSecurityConfigSnippet: ANDROID_NETWORK_SECURITY_SNIPPET,
     };
+  }
+
+  _cleanupWebViewForwardsSync() {
+    if (!this.cdpForwardCache.size) return;
+    const adbBin = this._adbBin || "adb";
+    const opts = { env: EXEC_ENV, timeout: 2000, stdio: "ignore" };
+    for (const item of this.cdpForwardCache.values()) {
+      try {
+        execFileSync(adbBin, ["-s", item.serial, "forward", "--remove", `tcp:${item.localPort}`], opts);
+      } catch {}
+    }
+    this.cdpForwardCache.clear();
+  }
+
+  async _cleanupWebViewForwards() {
+    if (!this.cdpForwardCache.size) return;
+    const items = Array.from(this.cdpForwardCache.values());
+    this.cdpForwardCache.clear();
+    await Promise.all(
+      items.map((item) =>
+        this.adb(item.serial, ["forward", "--remove", `tcp:${item.localPort}`], { timeout: 3000 }).catch(() => {})
+      )
+    );
+  }
+
+  async listCdpTargets(serial = null, { metroPorts } = {}) {
+    if (Array.isArray(metroPorts) && metroPorts.length > 0) {
+      this.cdpMetroPorts = metroPorts;
+    }
+    const [metroRes, webviewTargets] = await Promise.all([
+      discoverMetroTargets({ ports: this.cdpMetroPorts }).catch(() => ({ targets: [], activeMetroPorts: [] })),
+      serial
+        ? discoverAndroidWebViewTargets({
+            serial,
+            adb: (s, a, o) => this.adb(s, a, o),
+            forwardCache: this.cdpForwardCache,
+          }).catch(() => [])
+        : Promise.resolve([]),
+    ]);
+
+    const merged = [...metroRes.targets, ...webviewTargets];
+    // Prefer Android targets (non-iPhone/iPad) and Fusebox targets first
+    merged.sort((a, b) => {
+      const score = (t) => {
+        let s = 0;
+        const dev = String(t.deviceName || "").toLowerCase();
+        if (t.kind === "metro") {
+          if (dev && !/iphone|ipad|ios/i.test(dev)) s += 4;
+          else if (/iphone|ipad|ios/i.test(dev)) s -= 2;
+          if (t.isFusebox) s += 2;
+        } else if (t.kind === "webview") {
+          s += 3;
+        } else if (t.kind === "chrome") {
+          s += 1;
+        }
+        return s;
+      };
+      return score(b) - score(a);
+    });
+
+    this.cdpTargets = merged;
+    this.cdpActiveMetroPorts = metroRes.activeMetroPorts || [];
+    return {
+      targets: this.cdpTargets,
+      activeMetroPorts: this.cdpActiveMetroPorts,
+    };
+  }
+
+  async startCdpCapture(serial, { targetId, wsUrl, metroPorts } = {}) {
+    if (this.networkProxy.running) {
+      await this.stopNetworkCapture();
+    }
+    this.networkSource = "cdp";
+
+    const discovered = await this.listCdpTargets(serial, { metroPorts });
+    let chosen = null;
+
+    if (wsUrl) {
+      chosen =
+        discovered.targets.find((t) => t.wsUrl === wsUrl) || {
+          id: `custom:${wsUrl}`,
+          kind: "custom",
+          label: wsUrl,
+          appId: "custom",
+          wsUrl,
+        };
+    } else if (targetId) {
+      const needle = String(targetId).toLowerCase();
+      chosen =
+        discovered.targets.find((t) => t.id === targetId) ||
+        discovered.targets.find((t) => (t.appId || "").toLowerCase().includes(needle)) ||
+        null;
+    } else {
+      chosen = discovered.targets[0] || null;
+    }
+
+    if (!chosen) {
+      const metroHint =
+        discovered.activeMetroPorts.length > 0
+          ? `Metro is running on :${discovered.activeMetroPorts.join(", :")}, but no app is currently connected to Metro.`
+          : `No Metro dev server (${this.cdpMetroPorts.join("/")}) or Android WebView DevTools socket was found.`;
+      throw new Error(
+        `${metroHint} Open your React Native / Expo app (or a debuggable WebView) on the device and try again.`
+      );
+    }
+
+    await this.cdpNetwork.connect(chosen, {
+      rediscoverFn: async (prev) => {
+        const next = await this.listCdpTargets(serial);
+        if (!next.targets.length) return null;
+        return (
+          next.targets.find((t) => t.kind === prev?.kind && t.appId && t.appId === prev?.appId && t.port === prev?.port) ||
+          next.targets.find((t) => t.kind === prev?.kind && t.appId && t.appId === prev?.appId) ||
+          next.targets.find((t) => t.kind === prev?.kind) ||
+          next.targets[0]
+        );
+      },
+    });
+
+    return { ok: true, ...this.getNetworkStatus(serial) };
+  }
+
+  async stopCdpCapture() {
+    await this.cdpNetwork.stop({ keepEntries: true });
+    await this._cleanupWebViewForwards();
+    return { ok: true, ...this.getNetworkStatus(this.networkTargetSerial) };
   }
 
   async _clearAndroidProxy(serial, port) {
@@ -2046,14 +2199,25 @@ export class AndroidManager {
     }
   }
 
-  async startNetworkCapture(serial, { mitm = true } = {}) {
-    if (!serial) throw new Error("A running Android emulator or device is required to start network capture.");
+  async startNetworkCapture(serial, { mitm = true, focusDomains, captureMode } = {}) {
+    if (!serial) throw new Error("A running Android emulator or device is required to start proxy network capture.");
+
+    if (this.cdpNetwork.running) {
+      await this.stopCdpCapture();
+    }
+    this.networkSource = "proxy";
 
     // Clean up any previous target device first
     if (this.networkTargetSerial && this.networkTargetSerial !== serial) {
       await this._clearAndroidProxy(this.networkTargetSerial, this.networkTargetPort);
       this.networkTargetSerial = null;
       this.networkTargetPort = null;
+    }
+
+    if (Array.isArray(focusDomains)) {
+      this.networkProxy.setFocusDomains(focusDomains, { mode: captureMode });
+    } else if (captureMode === "focus" || captureMode === "all") {
+      this.networkProxy.setCaptureMode(captureMode);
     }
 
     this.networkProxy.setMitmEnabled(mitm !== false);
@@ -2163,18 +2327,65 @@ export class AndroidManager {
 
   async networkAction(serial, args = {}) {
     const action = args.action || "list";
+    const activeSource = args.source === "cdp" || args.source === "proxy" ? args.source : this.networkSource;
+
     switch (action) {
       case "status":
         return { ok: true, ...this.getNetworkStatus(serial) };
+      case "set_source": {
+        this.networkSource = args.source === "cdp" ? "cdp" : "proxy";
+        if (this.networkSource === "cdp") {
+          await this.listCdpTargets(serial, { metroPorts: args.metroPorts }).catch(() => {});
+        }
+        return { ok: true, ...this.getNetworkStatus(serial) };
+      }
+      case "list_cdp_targets": {
+        const res = await this.listCdpTargets(serial, { metroPorts: args.metroPorts });
+        return { ok: true, ...res, ...this.getNetworkStatus(serial) };
+      }
+      case "set_focus":
+        this.networkProxy.setFocusDomains(args.focusDomains ?? [], { mode: args.captureMode });
+        return { ok: true, ...this.getNetworkStatus(serial) };
+      case "add_focus": {
+        const pat = args.pattern || args.host;
+        if (!pat) throw new Error("pattern or host is required for add_focus.");
+        this.networkProxy.addFocusDomain(pat, { switchToFocus: args.switchToFocus !== false });
+        return { ok: true, ...this.getNetworkStatus(serial) };
+      }
+      case "remove_focus": {
+        const pat = args.pattern || args.host;
+        if (!pat) throw new Error("pattern or host is required for remove_focus.");
+        this.networkProxy.removeFocusDomain(pat);
+        return { ok: true, ...this.getNetworkStatus(serial) };
+      }
+      case "set_capture_mode":
+        this.networkProxy.setCaptureMode(args.captureMode === "focus" ? "focus" : "all");
+        return { ok: true, ...this.getNetworkStatus(serial) };
       case "start":
-        return await this.startNetworkCapture(serial, { mitm: args.mitm !== false });
+        if (activeSource === "cdp") {
+          return await this.startCdpCapture(serial, {
+            targetId: args.targetId,
+            wsUrl: args.wsUrl,
+            metroPorts: args.metroPorts,
+          });
+        }
+        return await this.startNetworkCapture(serial, {
+          mitm: args.mitm !== false,
+          focusDomains: args.focusDomains,
+          captureMode: args.captureMode,
+        });
       case "stop":
-        return await this.stopNetworkCapture();
-      case "list":
+        if (args.source === "cdp") return await this.stopCdpCapture();
+        if (args.source === "proxy") return await this.stopNetworkCapture();
+        if (this.cdpNetwork.running) await this.stopCdpCapture();
+        if (this.networkProxy.running || this.networkTargetSerial) await this.stopNetworkCapture();
+        return { ok: true, ...this.getNetworkStatus(serial) };
+      case "list": {
+        const engine = activeSource === "cdp" ? this.cdpNetwork : this.networkProxy;
         return {
           ok: true,
           ...this.getNetworkStatus(serial),
-          ...this.networkProxy.listEntries({
+          ...engine.listEntries({
             host: args.host,
             method: args.method,
             statusClass: args.statusClass,
@@ -2183,13 +2394,17 @@ export class AndroidManager {
             limit: args.limit,
           }),
         };
+      }
       case "detail": {
-        const entry = this.networkProxy.getEntryDetail(args.id);
+        const primary = activeSource === "cdp" ? this.cdpNetwork : this.networkProxy;
+        const fallback = activeSource === "cdp" ? this.networkProxy : this.cdpNetwork;
+        const entry = primary.getEntryDetail(args.id) || fallback.getEntryDetail(args.id);
         if (!entry) throw new Error(`Network entry #${args.id} not found.`);
         return { ok: true, entry };
       }
       case "clear":
-        this.networkProxy.clear();
+        if (activeSource === "cdp") this.cdpNetwork.clear();
+        else this.networkProxy.clear();
         return { ok: true, ...this.getNetworkStatus(serial), entries: [], total: 0, hiddenNoiseCount: 0 };
       case "set_mitm":
         this.networkProxy.setMitmEnabled(Boolean(args.mitm));

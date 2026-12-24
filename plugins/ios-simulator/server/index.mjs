@@ -699,9 +699,9 @@ server.registerTool(
 server.registerTool(
   "read_network",
   {
-    title: "iOS Simulator Network Inspector (HTTP/HTTPS Proxy)",
+    title: "iOS Simulator Network Inspector (App CDP & Focus Proxy)",
     description:
-      "Start/stop local MITM HTTP/HTTPS network capture for iOS Simulator (1-click Root CA install via simctl keychain + automatic macOS proxy toggle & safe restore on stop/exit), list captured requests/responses, inspect full headers/JSON bodies/cURL, or bypass SSL-pinned hosts.",
+      "Inspect iOS Simulator app HTTP/HTTPS traffic using either: (1) source='cdp' — Direct App CDP for React Native/Expo (Metro :8081, zero macOS proxy toggle, zero Root CA, 100% isolated to one app), or (2) source='proxy' — Local MITM Proxy with Focus Domains allowlist (only decrypts & records your app's API domains while silently passing all other traffic untouched; 1-click simctl keychain Root CA + safe macOS proxy restore).",
     inputSchema: {
       device: z.string().optional().describe("Simulator UDID or name. Defaults to active booted simulator."),
       action: z
@@ -716,20 +716,43 @@ server.registerTool(
           "bypass_host",
           "unbypass_host",
           "set_mitm",
+          "set_source",
+          "set_focus",
+          "add_focus",
+          "remove_focus",
+          "set_capture_mode",
+          "list_cdp_targets",
         ])
         .optional()
         .describe("Action to perform (default 'list')."),
+      source: z
+        .enum(["proxy", "cdp"])
+        .optional()
+        .describe("Capture source: 'proxy' (MITM Proxy with Focus Domains) or 'cdp' (Direct React Native/Expo Metro CDP — no proxy/CA)."),
+      captureMode: z
+        .enum(["focus", "all"])
+        .optional()
+        .describe("Proxy scope mode: 'focus' (only capture focusDomains; silently passthrough all other apps) or 'all' (discover mode)."),
+      focusDomains: z
+        .array(z.string())
+        .optional()
+        .describe("Allowlist of domain patterns (e.g. ['*.myapp.com', '192.168.1.*']) for Focus mode."),
+      pattern: z.string().optional().describe("Single domain pattern for action='add_focus' or 'remove_focus'."),
+      switchToFocus: z.boolean().optional().describe("When action='add_focus', automatically switch captureMode to 'focus' (default true)."),
+      targetId: z.string().optional().describe("CDP target ID or appId substring for action='start' with source='cdp'."),
+      wsUrl: z.string().optional().describe("Explicit CDP webSocketDebuggerUrl override for source='cdp'."),
+      metroPorts: z.array(z.number().int()).optional().describe("Custom Metro ports to probe (default [8081, 8082, 19000, 19001])."),
       id: z.number().int().optional().describe("Entry ID when action='detail'."),
-      host: z.string().optional().describe("Host filter (action='list') or domain to bypass/unbypass."),
+      host: z.string().optional().describe("Host filter (action='list') or domain for bypass/focus actions."),
       method: z.string().optional().describe("HTTP method filter (e.g. 'GET', 'POST') when action='list'."),
       statusClass: z
         .enum(["ALL", "2xx", "3xx", "4xx", "5xx", "ERR"])
         .optional()
         .describe("Status class filter when action='list'."),
       grep: z.string().optional().describe("Substring filter on URL/host/status/error when action='list'."),
-      hideNoise: z.boolean().optional().describe("Hide Apple/macOS background telemetry domains when action='list'."),
+      hideNoise: z.boolean().optional().describe("Hide Apple/macOS/Metro background noise when action='list'."),
       limit: z.number().int().min(1).max(500).optional().describe("Max entries returned when action='list' (default 80)."),
-      mitm: z.boolean().optional().describe("Enable HTTPS MITM decryption (default true); false uses Tunnel mode."),
+      mitm: z.boolean().optional().describe("Enable HTTPS MITM decryption in proxy mode (default true); false uses Tunnel mode."),
     },
   },
   async (args = {}) => {
@@ -1041,7 +1064,8 @@ server.registerTool(
   "app_network",
   {
     title: "App Network Inspector",
-    description: "App-only: control local MITM HTTP/HTTPS proxy and fetch captured traffic for the Side Pane Network drawer.",
+    description:
+      "App-only: control Focus-aware MITM proxy and Direct App CDP inspector for the Side Pane Network drawer.",
     inputSchema: {
       udid: z.string().optional(),
       action: z
@@ -1056,8 +1080,22 @@ server.registerTool(
           "bypass_host",
           "unbypass_host",
           "set_mitm",
+          "set_source",
+          "set_focus",
+          "add_focus",
+          "remove_focus",
+          "set_capture_mode",
+          "list_cdp_targets",
         ])
         .optional(),
+      source: z.enum(["proxy", "cdp"]).optional(),
+      captureMode: z.enum(["focus", "all"]).optional(),
+      focusDomains: z.array(z.string()).optional(),
+      pattern: z.string().optional(),
+      switchToFocus: z.boolean().optional(),
+      targetId: z.string().optional(),
+      wsUrl: z.string().optional(),
+      metroPorts: z.array(z.number()).optional(),
       id: z.number().optional(),
       host: z.string().optional(),
       method: z.string().optional(),

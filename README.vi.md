@@ -27,7 +27,7 @@
 - **Không cửa sổ nổi (Embedded / Headless)** — Chạy iOS Simulator ngay cả khi tắt `Simulator.app` và khởi động Android AVD ở chế độ nhúng (`-no-window`) ngay trong giao diện Antigravity.
 - **Mượt 60/120fps chuẩn native** — Stream phần cứng H.264 bằng VideoToolbox trên iOS (`sim-streamer`) và `scrcpy-server` trên Android, giải mã trực tiếp bằng GPU qua WebCodecs (`VideoDecoder` + `<canvas>`).
 - **UI Inspector → Đính kèm thẳng vào Chat** — Di chuột soi từng thành phần giao diện (`AXLabel`/`AXUniqueId` trên iOS, `resource-id`/`content-desc` trên Android) và gửi ảnh cắt kèm metadata component vào khung chat để AI sửa code chính xác.
-- **Network Inspector tích hợp sẵn (HTTP/HTTPS MITM Proxy)** — Proxy thuần Node.js (`127.0.0.1`, không cần cài mitmproxy/Charles ngoài), tự giải mã HTTPS, format JSON đẹp mắt, phát hiện SSL Pinning & `Bypass Host`, xuất `cURL`, đính kèm request/response thẳng vào Chat, và tự động khôi phục proxy sạch sẽ khi dừng/tắt.
+- **Network Inspector chuyên debug app (Không cần tool ngoài)** — Hỗ trợ 2 chế độ tách biệt cho app của bạn: **(1) Direct App CDP** cho React Native / Expo (Metro Fusebox/Hermes) & Android WebView (**0 Proxy, 0 Root CA, không cần sửa `network_security_config.xml`**); và **(2) MITM Proxy với Focus Domains** (`*.myapp.com`) + tự bỏ qua âm thầm mọi app khác (Facebook, Zalo, ngân hàng, hệ thống) mà không làm lỗi app nào. Có sẵn format JSON, WebSocket, `+ Focus`, `Bypass Host`, xuất `cURL` và **Attach vào Chat**.
 - **Đồng bộ đa cửa sổ theo thời gian thực** — Mở đồng thời ở Global Sidebar và Side Pane trong cuộc hội thoại, tự động đồng bộ trạng thái boot, tắt máy, đổi thiết bị và cài đặt ngay lập tức.
 - **28 MCP Tools cho AI tự động hóa** — Kèm sẵn `SKILL.md` và `AGENTS.md` để AI Agent trong Antigravity tự chụp màn hình, đọc cây giao diện, bấm, cuộn, nhập liệu, giả lập GPS/Pin/Mạng, bắt request API và đọc Logcat/iOS Logs.
 
@@ -45,7 +45,7 @@
 | **UI Inspector → Chat** | Soi cây Accessibility trực tiếp trên màn hình + **Attach to Chat** | Soi Android View Hierarchy trực tiếp trên màn hình + **Attach to Chat** |
 | **Extended Controls** | Trình quản lý Apps & Deep Links, giả lập GPS, quyền riêng tư, clipboard, gửi Push APNs | Đầy đủ **Extended Controls**: **GPS (Quick + Custom Presets)**, Pin, Mạng di động, Cuộc gọi/SMS, Vân tay, Snapshots, Dev Toggles |
 | **Log & Chẩn đoán** | Trình xem **iOS Logs trực quan** (lọc theo app/process, khung `15s`–`5m`, lọc cấp độ chính xác/tối thiểu, `Live`, ẩn daemon hệ thống, `Clear`, Attach vào Chat) + `read_logs` | Trình xem **Logcat trực quan** (lọc theo app & `Foreground app`, lọc cấp độ chính xác/tối thiểu, `Live`, lọc nhiễu HAL/máy thật, tìm kiếm, Attach vào Chat) + `read_logs` |
-| **Bắt Network (MITM)** | **HTTP/HTTPS MITM Proxy** thuần Node.js, 1-click tin cậy Root CA qua `simctl keychain`, tự bật/khôi phục proxy macOS an toàn (bỏ qua Apple & Antigravity), xem JSON, `cURL`, `Bypass` SSL Pinning, Attach Chat + `read_network` | **HTTP/HTTPS MITM Proxy** thuần Node.js qua `adb reverse` + `http_proxy` (tự dọn khi dừng), 1-click đẩy CA + mẫu `network_security_config.xml`, xem JSON, `cURL`, `Bypass` SSL Pinning, Attach Chat + `read_network` |
+| **Bắt Network (App CDP + Focus Proxy)** | **Direct App CDP** (Metro RN/Expo — **0 Proxy, 0 CA**) + **MITM Proxy Focus Domains** (`*.myapp.com`, bỏ qua âm thầm app khác), 1-click tin cậy CA qua `simctl keychain`, tự khôi phục proxy macOS an toàn, JSON, `cURL`, `+ Focus`, `Bypass`, Attach Chat + `read_network` | **Direct App CDP** (Metro RN/Expo & Android WebView — **0 Proxy, 0 CA, không sửa manifest**) + **MITM Proxy Focus Domains** (`*.myapp.com`, bỏ qua âm thầm app khác) qua `adb reverse` + tự dọn `http_proxy`, 1-click đẩy CA, JSON, `cURL`, `+ Focus`, `Bypass`, Attach Chat + `read_network` |
 | **Chế độ khởi động** | Chạy ngầm không cần mở cửa sổ `Simulator.app` | **Boot Embedded** (`-no-window`), Cold Boot, Windowed Boot, Wipe Data, Stop AVD |
 | **Đồng bộ giao diện** | Tự động đồng bộ giữa Side Pane & Global Sidebar | WebSocket Event Sync Bus đồng bộ tức thời giữa mọi phiên đang mở |
 
@@ -83,13 +83,13 @@
   </tr>
 </table>
 
-### Trình bắt Network (HTTP/HTTPS MITM Proxy) & Extended Controls
+### Network Inspector chuyên debug App (Direct App CDP & Focus Proxy) & Extended Controls
 
 <table>
   <tr>
     <td width="50%">
-      <img src="./assets/network-inspector.png" alt="Trình bắt Network HTTP/HTTPS MITM Proxy tích hợp sẵn với xem JSON và phát hiện SSL Pinning" />
-      <p align="center"><sub><b>Network Inspector (Android &amp; iOS)</b> — Giải mã HTTP/HTTPS trực tiếp, lọc Method/Status/Search, chế độ Clean ẩn nhiễu, phát hiện SSL Pinning &amp; Bypass Host, format JSON, Copy cURL &amp; đính kèm Chat.</sub></p>
+      <img src="./assets/network-inspector.png" alt="Network Inspector chuyên debug app hỗ trợ Focus Domains, Direct App CDP và xem JSON" />
+      <p align="center"><sub><b>Network Inspector (Android &amp; iOS)</b> — Chuyển nhanh giữa <b>App CDP</b> (0 Proxy / 0 CA cho React Native, Expo &amp; WebView) và <b>Proxy Focus Domains</b> (chỉ bắt <code>*.example.dev</code>, bỏ qua âm thầm app khác), xem JSON, <code>+ Focus</code>, Copy cURL &amp; đính kèm Chat.</sub></p>
     </td>
     <td width="50%">
       <img src="./assets/android-extended-controls.png" alt="Extended Controls trên Android Emulator — GPS Quick Presets và Custom Locations" />
@@ -193,7 +193,7 @@ Cả hai plugin cung cấp bộ **14 MCP Tools mỗi nền tảng (tổng 28 too
 | **Quản lý Ứng dụng** | `app_control` | `app_control` | Liệt kê, cài đặt (`.app`/`.apk`), gỡ cài đặt, mở/tắt app, mở deep link (`open_url`) |
 | **Cài đặt & Giả lập** | `device_settings` | `device_settings` | Dark/Light mode, GPS giả lập, pin, mạng, SMS/cuộc gọi, vân tay, clipboard, push, snapshots |
 | **Nhật ký hệ thống** | `read_logs` | `read_logs` | Đọc unified logs (iOS) và Logcat (Android) có lọc theo tag, process hoặc mức độ |
-| **Bắt Network API** | `read_network` | `read_network` | Bật/tắt MITM proxy nội bộ, cài Root CA, lọc & đọc chi tiết HTTP/HTTPS request/response, cURL, bypass SSL Pinning |
+| **Bắt Network API** | `read_network` | `read_network` | Bật/tắt **Direct App CDP** (Metro RN/Expo & Android WebView — 0 Proxy, 0 CA) hoặc **Focus Domains MITM Proxy** (chỉ giải mã domain app mình), đọc headers/body & cURL, bypass SSL Pinning |
 
 ---
 

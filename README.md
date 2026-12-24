@@ -27,7 +27,7 @@ Switch less. Ship mobile apps faster. **Antigravity Mobile Simulators** brings b
 - **Zero floating windows** — Boot iOS Simulators headless via CoreSimulator or Android AVDs embedded (`-no-window`), rendered natively inside Antigravity.
 - **Native-feeling 60/120fps interactivity** — Hardware VideoToolbox H.264 on iOS (`sim-streamer`) and `scrcpy-server` H.264 on Android, decoded directly on GPU via WebCodecs (`VideoDecoder` + `<canvas>`).
 - **Point & Attach UI Inspector** — Hover over any UI element, inspect its accessibility/view hierarchy, and attach a cropped screenshot + component metadata straight into your Antigravity chat prompt.
-- **Built-in HTTP/HTTPS Network Inspector (Zero External Deps)** — Pure-Node local MITM proxy (`127.0.0.1`) with per-host TLS decryption, JSON pretty-printing, WebSocket capture, SSL Pinning `Bypass Host`, `Copy cURL`, **Attach to Chat**, and automatic proxy cleanup/restore on stop or exit.
+- **App-Focused HTTP/HTTPS Network Inspector (Zero External Deps)** — Two dedicated app-debugging modes: **(1) Direct App CDP** for React Native / Expo (Metro Fusebox/Hermes) & Android WebView with **zero proxy, zero Root CA, and zero `network_security_config.xml`**; and **(2) MITM Proxy with Focus Domains** (`*.myapp.com`) + smart silent passthrough so other apps (social, banking, OS) are never intercepted or broken. Includes JSON pretty-printing, WebSocket capture, `+ Focus`, `Bypass Host`, `Copy cURL`, and **Attach to Chat**.
 - **Synchronized Multi-Pane Sessions** — Open simulators simultaneously in the Global Sidebar and any conversation Side Pane with instant real-time state sync (boot, stop, switch device, rotate, settings).
 - **Autonomous AI QA & Debugging** — 14 iOS MCP tools + 14 Android MCP tools with companion `SKILL.md` guides and `AGENTS.md` rules so Antigravity agents operate simulators and diagnose API failures accurately out of the box.
 
@@ -45,7 +45,7 @@ Switch less. Ship mobile apps faster. **Antigravity Mobile Simulators** brings b
 | **UI Inspector → Chat** | Live Accessibility overlay (`AXLabel`, `AXUniqueId`, `AXValue`, logical pt) + **Attach to Chat** | Live Android View Hierarchy overlay (`resource-id`, `content-desc`, `text`, px bounds) + **Attach to Chat** |
 | **Extended Controls** | Apps & Deep Links drawer, simulated GPS, privacy grants, clipboard, simulated APNs push | Full **Extended Controls** drawer: **GPS (Quick + Custom Presets)**, Battery, Cellular/Network, Phone/SMS, Fingerprint, Snapshots, Dev Toggles |
 | **Logs & Diagnostics** | Interactive **iOS Logs Viewer** (app/process filter, `15s`–`5m` window, exact/min level filter, `Live` mode, daemon `Clean`, `Clear`, Attach to Chat) + `read_logs` | Interactive **Logcat Viewer** (app & `Foreground app` filter, exact/min level filter, `Live` mode, HAL `Clean`, search, Attach to Chat) + `read_logs` |
-| **Network Inspector (MITM)** | Pure-Node **HTTP/HTTPS MITM Proxy** with 1-click `simctl keychain` CA trust, safe macOS `networksetup` auto-toggle & atomic restore, JSON viewer, `cURL`, SSL Pinning `Bypass`, Attach to Chat + `read_network` | Pure-Node **HTTP/HTTPS MITM Proxy** via automatic `adb reverse` + device `http_proxy` (auto-cleaned on stop), 1-click CA push + `network_security_config.xml` snippet, JSON viewer, `cURL`, `Bypass`, Attach to Chat + `read_network` |
+| **Network Inspector (App CDP + Focus Proxy)** | **Direct App CDP** (Metro RN/Expo — **0 Proxy, 0 CA**) + Pure-Node **MITM Proxy with Focus Domains** (`*.myapp.com`, smart silent passthrough), 1-click `simctl keychain` CA trust, safe macOS proxy auto-restore, JSON viewer, `cURL`, `+ Focus`, `Bypass`, Attach to Chat + `read_network` | **Direct App CDP** (Metro RN/Expo & Android WebView — **0 Proxy, 0 CA, 0 manifest edit**) + Pure-Node **MITM Proxy with Focus Domains** (`*.myapp.com`, smart silent passthrough) via `adb reverse` + auto-cleaned `http_proxy`, 1-click CA push, JSON viewer, `cURL`, `+ Focus`, `Bypass`, Attach to Chat + `read_network` |
 | **Headless / Embedded Boot** | Works even with `Simulator.app` closed or minimized | **Boot Embedded** (`-no-window`), Cold Boot, Windowed Boot, Wipe Data, Stop AVD |
 | **Multi-Pane Sync** | Seamless Side Pane & Global Sidebar state updates | Real-time WebSocket Event Sync Bus across Side Pane & Global Sidebar |
 
@@ -83,13 +83,13 @@ Switch less. Ship mobile apps faster. **Antigravity Mobile Simulators** brings b
   </tr>
 </table>
 
-### Network Inspector (HTTP/HTTPS MITM Proxy) & Extended Controls
+### App-Focused Network Inspector (Direct App CDP & Focus Proxy) & Extended Controls
 
 <table>
   <tr>
     <td width="50%">
-      <img src="./assets/network-inspector.png" alt="Built-in HTTP/HTTPS Network Inspector with JSON response viewer and SSL Pinning detection" />
-      <p align="center"><sub><b>Network Inspector (Android &amp; iOS)</b> — Live HTTP/HTTPS MITM decryption, method/status/search filters, noise Clean toggle, SSL Pinning detection &amp; Bypass Host, JSON pretty-printer, Copy cURL &amp; Attach to Chat.</sub></p>
+      <img src="./assets/network-inspector.png" alt="App-Focused HTTP/HTTPS Network Inspector with Proxy Focus Domains, Direct App CDP, and JSON viewer" />
+      <p align="center"><sub><b>Network Inspector (Android &amp; iOS)</b> — Switch between <b>App CDP</b> (Zero Proxy / Zero CA for React Native, Expo &amp; WebView) and <b>Proxy Focus Domains</b> (<code>*.example.dev</code> allowlist + silent passthrough), JSON viewer, <code>+ Focus</code>, <code>Copy cURL</code> &amp; Attach to Chat.</sub></p>
     </td>
     <td width="50%">
       <img src="./assets/android-extended-controls.png" alt="Android Extended Controls Drawer — GPS Quick Presets and Custom Locations" />
@@ -193,7 +193,7 @@ Both plugins expose a clean, symmetric set of **14 agent-callable MCP tools each
 | **Apps & Links** | `app_control` | `app_control` | List, install (`.app`/`.apk`), uninstall, launch, terminate, deep links (`open_url`) |
 | **Environment** | `device_settings` | `device_settings` | Dark/light mode, mock GPS, battery, cellular, SMS/call, fingerprint, clipboard, push, snapshots, status bar |
 | **Diagnostics** | `read_logs` | `read_logs` | Filtered iOS unified logs & Android Logcat by tag, process, priority, or pattern |
-| **Network Traffic** | `read_network` | `read_network` | Start/stop local HTTP/HTTPS MITM proxy, trust/push Root CA, filter requests, inspect full headers/bodies & cURL, bypass SSL-pinned hosts |
+| **Network Traffic** | `read_network` | `read_network` | Start/stop **Direct App CDP** (Metro RN/Expo & Android WebView — 0 Proxy, 0 CA) or **Focus Domains MITM Proxy** (`captureMode: "focus"` allowlist + silent passthrough), inspect headers/bodies & cURL, bypass pinned hosts |
 
 ---
 
