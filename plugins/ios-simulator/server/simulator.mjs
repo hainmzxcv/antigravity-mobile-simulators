@@ -510,11 +510,13 @@ export class SimulatorManager {
     const prev = this.axeLocks.get(udid) || Promise.resolve();
     const next = prev.catch(() => {}).then(() => fn());
     this.axeLocks.set(udid, next);
-    next.finally(() => {
-      if (this.axeLocks.get(udid) === next) {
-        this.axeLocks.delete(udid);
-      }
-    });
+    next
+      .finally(() => {
+        if (this.axeLocks.get(udid) === next) {
+          this.axeLocks.delete(udid);
+        }
+      })
+      .catch(() => {});
     return next;
   }
 
@@ -1339,6 +1341,10 @@ export class SimulatorManager {
   async describeUI(udid, { mode = "compact", x, y, view = "reading", web = false, includeFull = false } = {}) {
     if (!(await this.hasAxe())) {
       throw new Error("AXe CLI is required for describe_ui. Install with: brew install cameroncooke/axe/axe");
+    }
+    if (!udid) {
+      const target = await this.resolveUdid(udid);
+      udid = target.udid;
     }
     const display = await this.getDisplayInfo(udid);
 

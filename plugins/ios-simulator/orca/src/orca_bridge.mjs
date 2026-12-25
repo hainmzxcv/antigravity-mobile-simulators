@@ -835,24 +835,37 @@ async function handleAttachContext({
 }
 
 // ============================================================================
-// Safe Result Sizing Helper (keeps panel RPC replies under Orca's 1 MiB cap)
+// Strict JSON Sanitizer & Result Sizing Helper (Orca strict JSON + 1 MiB cap)
 // ============================================================================
 const MAX_RPC_REPLY_BYTES = 940_000;
 
 function ensureFitsRpcLimit(result) {
-  if (!result || typeof result !== "object") return result;
+  if (result === null || result === undefined) return null;
+  if (typeof result === "boolean" || typeof result === "string") return result;
+  if (typeof result === "number") return Number.isFinite(result) ? result : null;
+  if (typeof result !== "object") return String(result);
+
   let serialized;
   try {
-    serialized = JSON.stringify(result);
+    serialized = JSON.stringify(result, (_k, v) =>
+      typeof v === "bigint" ? Number(v) : v
+    );
   } catch {
-    return result;
+    return {
+      isError: true,
+      content: [{ type: "text", text: "Failed to serialize tool response as JSON" }],
+    };
   }
+  if (!serialized) return null;
+
+  // Always round-trip through JSON.parse so Orca's strict JSON IPC validator never
+  // rejects objects containing `undefined` keys, NaN/Infinity, Dates, or non-plain objects.
+  const clone = JSON.parse(serialized);
   if (Buffer.byteLength(serialized, "utf8") <= MAX_RPC_REPLY_BYTES) {
-    return result;
+    return clone;
   }
 
-  // Deep clone and trim oversized base64/body fields cleanly rather than failing with too_large
-  const clone = JSON.parse(serialized);
+  // Trim oversized base64/body/tree fields cleanly rather than failing with too_large
   if (Array.isArray(clone.content)) {
     for (const block of clone.content) {
       if (block?.type === "text" && typeof block.text === "string" && block.text.length > 180_000) {
@@ -870,6 +883,16 @@ function ensureFitsRpcLimit(result) {
     }
     if (Array.isArray(sc.lines) && sc.lines.length > 600) {
       sc.lines = sc.lines.slice(-600);
+    }
+    const uiTarget = sc.result && typeof sc.result === "object" ? sc.result : sc;
+    if (Buffer.byteLength(JSON.stringify(clone), "utf8") > MAX_RPC_REPLY_BYTES) {
+      if (uiTarget.rawTree) delete uiTarget.rawTree;
+      if (Array.isArray(uiTarget.fullElements) && uiTarget.fullElements.length > 1500) {
+        uiTarget.fullElements = uiTarget.fullElements.slice(0, 1500);
+      }
+      if (Array.isArray(uiTarget.elements) && uiTarget.elements.length > 1500) {
+        uiTarget.elements = uiTarget.elements.slice(0, 1500);
+      }
     }
   }
   return clone;

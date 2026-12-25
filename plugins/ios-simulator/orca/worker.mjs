@@ -36143,6 +36143,7 @@ var SimulatorManager = class {
       if (this.axeLocks.get(udid) === next) {
         this.axeLocks.delete(udid);
       }
+    }).catch(() => {
     });
     return next;
   }
@@ -36811,6 +36812,10 @@ var SimulatorManager = class {
   async describeUI(udid, { mode = "compact", x, y, view = "reading", web = false, includeFull = false } = {}) {
     if (!await this.hasAxe()) {
       throw new Error("AXe CLI is required for describe_ui. Install with: brew install cameroncooke/axe/axe");
+    }
+    if (!udid) {
+      const target = await this.resolveUdid(udid);
+      udid = target.udid;
     }
     const display = await this.getDisplayInfo(udid);
     if (mode === "point" && x !== void 0 && y !== void 0) {
@@ -45187,17 +45192,27 @@ async function handleAttachContext({
 }
 var MAX_RPC_REPLY_BYTES = 94e4;
 function ensureFitsRpcLimit(result) {
-  if (!result || typeof result !== "object") return result;
+  if (result === null || result === void 0) return null;
+  if (typeof result === "boolean" || typeof result === "string") return result;
+  if (typeof result === "number") return Number.isFinite(result) ? result : null;
+  if (typeof result !== "object") return String(result);
   let serialized;
   try {
-    serialized = JSON.stringify(result);
+    serialized = JSON.stringify(
+      result,
+      (_k, v2) => typeof v2 === "bigint" ? Number(v2) : v2
+    );
   } catch {
-    return result;
+    return {
+      isError: true,
+      content: [{ type: "text", text: "Failed to serialize tool response as JSON" }]
+    };
   }
-  if (Buffer.byteLength(serialized, "utf8") <= MAX_RPC_REPLY_BYTES) {
-    return result;
-  }
+  if (!serialized) return null;
   const clone2 = JSON.parse(serialized);
+  if (Buffer.byteLength(serialized, "utf8") <= MAX_RPC_REPLY_BYTES) {
+    return clone2;
+  }
   if (Array.isArray(clone2.content)) {
     for (const block of clone2.content) {
       if (block?.type === "text" && typeof block.text === "string" && block.text.length > 18e4) {
@@ -45218,6 +45233,16 @@ function ensureFitsRpcLimit(result) {
     }
     if (Array.isArray(sc.lines) && sc.lines.length > 600) {
       sc.lines = sc.lines.slice(-600);
+    }
+    const uiTarget = sc.result && typeof sc.result === "object" ? sc.result : sc;
+    if (Buffer.byteLength(JSON.stringify(clone2), "utf8") > MAX_RPC_REPLY_BYTES) {
+      if (uiTarget.rawTree) delete uiTarget.rawTree;
+      if (Array.isArray(uiTarget.fullElements) && uiTarget.fullElements.length > 1500) {
+        uiTarget.fullElements = uiTarget.fullElements.slice(0, 1500);
+      }
+      if (Array.isArray(uiTarget.elements) && uiTarget.elements.length > 1500) {
+        uiTarget.elements = uiTarget.elements.slice(0, 1500);
+      }
     }
   }
   return clone2;
