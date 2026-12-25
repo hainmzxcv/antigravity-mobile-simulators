@@ -23,15 +23,22 @@ const execFileAsync = promisify(execFile);
 // Orca hard limits (verified from stablyai/orca):
 //   - orca.panels.post: 200 posts / 10s, 256 KiB payload cap
 //   - plugin.request:   120 msgs / 10s, 64 KiB input, 1 MiB output
+//
+// Adaptive zero-latency streaming strategy:
+//   - Burst phase (< 95 posts in last 10s): flush EVERY frame immediately (0ms)
+//     so taps, typing, and scroll starts match native 60/120fps WebSocket feel.
+//   - Sustained motion (>= 95 posts in 10s): smoothly widen fixed-cadence batches
+//     (28ms -> 52ms -> 68ms, carrying 2-4 H.264 frames/post) aligned to `_lastPostAt`
+//     (no idle-timer drift) so the panel's VSync timestamp pacer plays back every
+//     frame smoothly at full 60/120fps while staying safely under 200 posts/10s.
 
-const MAX_POSTS_PER_10S = 180; // Keep 20 posts/10s headroom below Orca's 200 cap
+const MAX_POSTS_PER_10S = 188; // Safe headroom under Orca's 200 posts/10s cap
 const POST_WINDOW_MS = 10_000;
-const VIDEO_BATCH_CADENCE_MS = 55; // ~18 posts/sec => carries 3-4 H.264 frames/post = smooth 60fps
-const TEXT_FLUSH_DELAY_MS = 12;
-const MAX_POST_JSON_BYTES = 215_000; // Safe headroom under Orca's 256 KiB post limit
+const TEXT_FLUSH_DELAY_MS = 4;
+const MAX_POST_JSON_BYTES = 220_000; // Safe headroom under Orca's 256 KiB post limit
 const CHUNK_SPLIT_THRESHOLD = 165_000;
 const CHUNK_PART_SIZE = 155_000;
-const MAX_QUEUED_FRAME_BYTES = 520_000;
+const MAX_QUEUED_FRAME_BYTES = 1_200_000; // ~60 frames headroom; never splice mid-GOP P-frames
 
 export class VirtualWsClient extends EventEmitter {
   constructor({ sessionId, panelId, post }) {
@@ -46,13 +53,32 @@ export class VirtualWsClient extends EventEmitter {
     this._texts = [];
     this._queuedBytes = 0;
     this._flushTimer = null;
+    this._flushTargetAt = 0;
+    this._lastPostAt = 0;
     this._postTimestamps = [];
     this._chunkSeq = 1;
     this._closeMeta = null;
+    this._dropUntilKeyframe = false;
+    this._replayTimers = new Set();
   }
 
   get bufferedAmount() {
     return this._queuedBytes;
+  }
+
+  _recentPostCount(now) {
+    while (this._postTimestamps.length > 0 && now - this._postTimestamps[0] >= POST_WINDOW_MS) {
+      this._postTimestamps.shift();
+    }
+    return this._postTimestamps.length;
+  }
+
+  _getAdaptiveVideoCadenceMs(now) {
+    const used = this._recentPostCount(now);
+    if (used < 95) return 0; // Burst: immediate 0ms frame delivery (~1.5s of 60fps)
+    if (used < 135) return 28; // Ramp: 2 frames/post (~35 posts/s)
+    if (used < 170) return 52; // Sustained: 3 frames/post (~19.2 posts/s, steady-state 60/120fps)
+    return 68; // Cushion: lets 10s sliding window recover cleanly without hitting 200 cap
   }
 
   send(data, opts = {}) {
@@ -64,23 +90,47 @@ export class VirtualWsClient extends EventEmitter {
     if (isBinary) {
       const buf = Buffer.isBuffer(data) ? data : Buffer.from(data);
       const flags = buf.length >= 5 ? buf[4] : 0;
-      const isConfigOrKey = Boolean(flags & 0x03);
-      const b64 = buf.toString("base64");
+      const isKey = Boolean(flags & 0x01);
+      const isConfig = Boolean(flags & 0x02);
+      const isConfigOrKey = isKey || isConfig;
 
-      // Drop stale queued P-frames if panel IPC is congested so video stays low-latency
-      if (!isConfigOrKey && this._queuedBytes > MAX_QUEUED_FRAME_BYTES) {
-        let dropped = false;
-        for (let i = 0; i < this._frames.length; i++) {
-          if (!this._frames[i].important) {
-            const [removed] = this._frames.splice(i, 1);
-            this._queuedBytes = Math.max(0, this._queuedBytes - removed.size);
-            dropped = true;
-            break;
+      // H.264-safe congestion recovery: never splice a single P-frame out of the middle
+      // of a GOP. If we shed due to extreme backlog, wait cleanly for the next IDR keyframe.
+      if (this._dropUntilKeyframe && !isConfigOrKey) {
+        return;
+      }
+      if (isKey) {
+        this._dropUntilKeyframe = false;
+        // Safe to supersede any older queued video frames before a fresh IDR keyframe
+        if (this._frames.length > 0) {
+          const kept = [];
+          let keptBytes = 0;
+          for (const entry of this._frames) {
+            if (entry.isConfig) {
+              kept.push(entry);
+              keptBytes += entry.size;
+            }
+          }
+          this._frames = kept;
+          this._queuedBytes = keptBytes;
+        }
+      } else if (!isConfig && this._queuedBytes > MAX_QUEUED_FRAME_BYTES) {
+        // Extreme backlog (>1.2MB): drop queued P-frames cleanly and wait for next keyframe
+        const kept = [];
+        let keptBytes = 0;
+        for (const entry of this._frames) {
+          if (entry.isConfig) {
+            kept.push(entry);
+            keptBytes += entry.size;
           }
         }
-        if (!dropped) return;
+        this._frames = kept;
+        this._queuedBytes = keptBytes;
+        this._dropUntilKeyframe = true;
+        return;
       }
 
+      const b64 = buf.toString("base64");
       if (b64.length > CHUNK_SPLIT_THRESHOLD) {
         const cid = `c${this._chunkSeq++}`;
         const total = Math.ceil(b64.length / CHUNK_PART_SIZE);
@@ -89,7 +139,8 @@ export class VirtualWsClient extends EventEmitter {
           this._frames.push({
             payload: { cid, idx, total, b: part },
             size: part.length + 48,
-            important: isConfigOrKey,
+            isConfig,
+            isContinuation: idx > 0,
           });
           this._queuedBytes += part.length + 48;
         }
@@ -97,13 +148,23 @@ export class VirtualWsClient extends EventEmitter {
         this._frames.push({
           payload: { b: b64 },
           size: b64.length + 12,
-          important: isConfigOrKey,
+          isConfig,
+          isContinuation: false,
         });
         this._queuedBytes += b64.length + 12;
       }
 
       if (!this._buffering) {
-        this._scheduleFlush(VIDEO_BATCH_CADENCE_MS);
+        const now = Date.now();
+        const cadence = isConfig ? 0 : this._getAdaptiveVideoCadenceMs(now);
+        if (cadence === 0 && this._canPostNow(now)) {
+          this._clearFlushTimer();
+          this._flush();
+        } else {
+          // Fixed-cadence alignment from `_lastPostAt` prevents +16.6ms drift!
+          const remaining = Math.max(0, cadence - (now - this._lastPostAt));
+          this._scheduleFlush(remaining);
+        }
       }
       return;
     }
@@ -111,7 +172,13 @@ export class VirtualWsClient extends EventEmitter {
     const txt = typeof data === "string" ? data : String(data ?? "");
     this._texts.push(txt);
     if (!this._buffering) {
-      this._scheduleFlush(TEXT_FLUSH_DELAY_MS);
+      const now = Date.now();
+      if (this._recentPostCount(now) < 160 && this._canPostNow(now)) {
+        this._clearFlushTimer();
+        this._flush();
+      } else {
+        this._scheduleFlush(TEXT_FLUSH_DELAY_MS);
+      }
     }
   }
 
@@ -120,7 +187,7 @@ export class VirtualWsClient extends EventEmitter {
    * directly into the `stream.open` response, then enables asynchronous
    * `orca.panels.post("stream.batch")` streaming.
    */
-  drainInitialAndArm(graceMs = 30) {
+  drainInitialAndArm(graceMs = 10) {
     const texts = this._texts.splice(0, this._texts.length);
     const frames = [];
     let approxBytes = texts.reduce((acc, s) => acc + s.length + 4, 0);
@@ -149,15 +216,55 @@ export class VirtualWsClient extends EventEmitter {
     };
   }
 
+  _clearReplayTimers() {
+    for (const t of this._replayTimers) clearTimeout(t);
+    this._replayTimers.clear();
+  }
+
+  _emitPanelMessage(m) {
+    if (this._closed || this.readyState !== 1 || !m || typeof m !== "object") return;
+    if (typeof m.bin === "string") {
+      this.emit("message", Buffer.from(m.bin, "base64"), true);
+    } else if (typeof m.txt === "string") {
+      this.emit("message", Buffer.from(m.txt, "utf8"), false);
+    }
+  }
+
   deliverFromPanel(messages) {
-    if (this._closed || this.readyState !== 1 || !Array.isArray(messages)) return;
+    if (this._closed || this.readyState !== 1 || !Array.isArray(messages) || messages.length === 0) {
+      return;
+    }
+
+    // If a new batch contains an urgent non-move event (e.g. touch up/down/key),
+    // cancel any pending spaced move timers and emit in exact chronological order.
+    const hasUrgent = messages.some((m) => !m?.dt);
+    if (hasUrgent && this._replayTimers.size > 0) {
+      this._clearReplayTimers();
+    }
+
+    let offsetMs = 0;
     for (const m of messages) {
       if (!m || typeof m !== "object") continue;
-      if (typeof m.bin === "string") {
-        this.emit("message", Buffer.from(m.bin, "base64"), true);
-      } else if (typeof m.txt === "string") {
-        this.emit("message", Buffer.from(m.txt, "utf8"), false);
+      const dt = Number.isFinite(m.dt) && m.dt > 0 ? Math.min(Math.round(m.dt), 16) : 0;
+      if (dt > 0 && offsetMs + dt <= 36) {
+        offsetMs += dt;
+        const timer = setTimeout(() => {
+          this._replayTimers.delete(timer);
+          this._emitPanelMessage(m);
+        }, offsetMs);
+        if (timer.unref) timer.unref();
+        this._replayTimers.add(timer);
+      } else {
+        this._emitPanelMessage(m);
       }
+    }
+  }
+
+  _clearFlushTimer() {
+    if (this._flushTimer) {
+      clearTimeout(this._flushTimer);
+      this._flushTimer = null;
+      this._flushTargetAt = 0;
     }
   }
 
@@ -166,10 +273,8 @@ export class VirtualWsClient extends EventEmitter {
     this._closed = true;
     this.readyState = 3; // CLOSED
     this._closeMeta = { code, reason };
-    if (this._flushTimer) {
-      clearTimeout(this._flushTimer);
-      this._flushTimer = null;
-    }
+    this._clearFlushTimer();
+    this._clearReplayTimers();
     if (!this._buffering) {
       const texts = this._texts.splice(0, this._texts.length);
       this._emitPost({
@@ -190,10 +295,8 @@ export class VirtualWsClient extends EventEmitter {
     if (this._closed) return;
     this._closed = true;
     this.readyState = 3; // CLOSED
-    if (this._flushTimer) {
-      clearTimeout(this._flushTimer);
-      this._flushTimer = null;
-    }
+    this._clearFlushTimer();
+    this._clearReplayTimers();
     this._frames.length = 0;
     this._texts.length = 0;
     this._queuedBytes = 0;
@@ -202,30 +305,32 @@ export class VirtualWsClient extends EventEmitter {
 
   _scheduleFlush(delayMs) {
     if (this._closed || this._buffering) return;
+    const wait = Math.max(0, Math.round(delayMs));
+    const targetAt = Date.now() + wait;
     if (this._flushTimer) {
-      if (delayMs <= TEXT_FLUSH_DELAY_MS) {
+      if (targetAt + 2 < this._flushTargetAt) {
         clearTimeout(this._flushTimer);
         this._flushTimer = null;
       } else {
         return;
       }
     }
+    this._flushTargetAt = targetAt;
     this._flushTimer = setTimeout(() => {
       this._flushTimer = null;
+      this._flushTargetAt = 0;
       this._flush();
-    }, delayMs);
+    }, wait);
     if (this._flushTimer.unref) this._flushTimer.unref();
   }
 
   _canPostNow(now) {
-    while (this._postTimestamps.length > 0 && now - this._postTimestamps[0] >= POST_WINDOW_MS) {
-      this._postTimestamps.shift();
-    }
-    return this._postTimestamps.length < MAX_POSTS_PER_10S;
+    return this._recentPostCount(now) < MAX_POSTS_PER_10S;
   }
 
   _emitPost(payload) {
     const now = Date.now();
+    this._lastPostAt = now;
     this._postTimestamps.push(now);
     try {
       this._post(
@@ -244,7 +349,7 @@ export class VirtualWsClient extends EventEmitter {
 
     const now = Date.now();
     if (!this._canPostNow(now)) {
-      const waitMs = Math.max(25, this._postTimestamps[0] + POST_WINDOW_MS + 40 - now);
+      const waitMs = Math.max(20, this._postTimestamps[0] + POST_WINDOW_MS + 25 - now);
       this._scheduleFlush(waitMs);
       return;
     }
@@ -284,7 +389,11 @@ export class VirtualWsClient extends EventEmitter {
     }
 
     if (this._frames.length > 0 || this._texts.length > 0) {
-      this._scheduleFlush(VIDEO_BATCH_CADENCE_MS);
+      // Immediately flush continuation chunks of a split keyframe so the panel
+      // never waits an extra batch interval to reassemble a single frame!
+      const nextIsContinuation = Boolean(this._frames[0]?.isContinuation);
+      const nextDelay = nextIsContinuation ? 0 : this._getAdaptiveVideoCadenceMs(Date.now());
+      this._scheduleFlush(nextDelay);
     }
   }
 }

@@ -974,8 +974,8 @@ function createVideoDecoder() {
   wsState.decoder = new VideoDecoder({
     output: (videoFrame) => {
       try {
-        // Never drop frame #0 before first paint; once live, shed excess backlog cleanly
-        if (wsState.gotFirstFrame && wsState.decoder && wsState.decoder.decodeQueueSize > 1) return;
+        // Never drop frame #0 before first paint; shed only genuine decoder backlog (>2)
+        if (wsState.gotFirstFrame && wsState.decoder && wsState.decoder.decodeQueueSize > 2) return;
         const fw = videoFrame.displayWidth || videoFrame.codedWidth;
         const fh = videoFrame.displayHeight || videoFrame.codedHeight;
         if (fw > 0 && fh > 0) {

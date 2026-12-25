@@ -123,11 +123,34 @@ function parseStreamUrl(rawUrl) {
 // ============================================================================
 // Implements the subset of the standard WebSocket API used by Android & iOS
 // streaming + event bus clients, backed by Orca worker IPC:
-// - Incoming H.264 NAL units & control JSON arrive via `orca.panels.post("stream.batch")`
-//   (up to 200 posts / 10s, 256 KiB each, with automatic multi-chunk reassembly).
-// - Outgoing touch/key/control frames flush via `window.orca.plugin.request("stream.send")`
-//   with continuous-move coalescing (~85ms cadence) to stay comfortably within
-//   Orca's 120 msg / 10s panel-to-host budget without dropping clicks or keys.
+// - Incoming H.264 NAL units & control JSON arrive via `orca.panels.post("stream.batch")`.
+//   Single-frame burst posts deliver with 0ms delay; multi-frame steady-state batches
+//   pass through a timestamp-accurate `requestAnimationFrame` VSync playout pacer so
+//   every frame renders smoothly at full 60/120 FPS with zero decoder queue drops.
+// - Outgoing touch/key/control frames use an adaptive token-bucket scheduler:
+//   0ms immediate flush for taps/clicks/keys, 60Hz (16ms) burst touch drags, smoothly
+//   adapting with preserved multi-point trajectories on sustained drags to stay
+//   comfortably within Orca's 120 msg / 10s panel-to-host budget.
+
+const SEND_WINDOW_MS = 10_000;
+const MAX_SENDS_PER_10S = 106; // Keep headroom under Orca's 120 req/10s cap for tool RPCs
+const FLAG_CONFIG = 0x02;
+
+function parsePacketMeta(ab) {
+  if (!ab || ab.byteLength < 17) {
+    return { buf: ab, isConfig: false, tsMs: null };
+  }
+  const view = new DataView(ab);
+  const flags = view.getUint8(4);
+  const isConfig = Boolean(flags & FLAG_CONFIG);
+  let tsMs = null;
+  try {
+    tsMs = Number(view.getBigUint64(9, false)) / 1000;
+  } catch {
+    tsMs = null;
+  }
+  return { buf: ab, isConfig, tsMs };
+}
 
 class OrcaVirtualWebSocket {
   static CONNECTING = 0;
@@ -147,12 +170,23 @@ class OrcaVirtualWebSocket {
     this._sessionId = null;
     this._closed = false;
     this._chunkBuffers = new Map();
+
+    // VSync video playout pacer state
+    this._videoQueue = [];
+    this._paceRaf = null;
+    this._anchorWall = 0;
+    this._anchorTsMs = null;
+
+    // Adaptive low-latency input state
     this._urgentQueue = [];
-    this._moveMap = new Map();
+    this._moveTrail = [];
+    this._lastMoveSampleAt = 0;
     this._flushTimer = null;
+    this._flushTargetAt = 0;
     this._flushing = false;
     this._lastSendAt = 0;
     this._rateLimitUntil = 0;
+    this._sendTimestamps = [];
 
     ensureOrcaStreamRouter();
     void this._open();
@@ -182,7 +216,7 @@ class OrcaVirtualWebSocket {
         this._handleWorkerBatch(res);
       }
       // Flush anything queued during handshake
-      if (this._urgentQueue.length > 0 || this._moveMap.size > 0) {
+      if (this._urgentQueue.length > 0 || this._moveTrail.length > 0) {
         this._scheduleFlush(0);
       }
     } catch (err) {
@@ -197,6 +231,95 @@ class OrcaVirtualWebSocket {
     }
   }
 
+  _deliverVideoPacket(pkt, now) {
+    if (this._closed || this.readyState === OrcaVirtualWebSocket.CLOSED) return;
+    if (!pkt.isConfig && pkt.tsMs !== null) {
+      this._anchorWall = now;
+      this._anchorTsMs = pkt.tsMs;
+    }
+    if (typeof this.onmessage === "function") {
+      this.onmessage({ data: pkt.buf });
+    }
+  }
+
+  _startVideoPacer() {
+    if (this._paceRaf !== null || this._closed || this._videoQueue.length === 0) return;
+    if (typeof requestAnimationFrame !== "function") {
+      while (this._videoQueue.length > 0) {
+        this._deliverVideoPacket(this._videoQueue.shift(), performance.now());
+      }
+      return;
+    }
+
+    const step = (now) => {
+      this._paceRaf = null;
+      if (this._closed || this.readyState === OrcaVirtualWebSocket.CLOSED) {
+        this._videoQueue.length = 0;
+        return;
+      }
+
+      // Always flush leading config packets immediately before video frames
+      while (this._videoQueue.length > 0 && this._videoQueue[0].isConfig) {
+        this._deliverVideoPacket(this._videoQueue.shift(), now);
+      }
+
+      if (this._videoQueue.length > 0) {
+        const qLen = this._videoQueue.length;
+        // Adaptive catch-up keeps glass-to-glass latency tight without dropping P-frames
+        const speed = qLen >= 10 ? 1.5 : qLen >= 6 ? 1.25 : 1.0;
+        const maxPerTick = qLen >= 10 ? 2 : 1;
+        let delivered = 0;
+
+        while (this._videoQueue.length > 0 && delivered < maxPerTick) {
+          const next = this._videoQueue[0];
+          if (next.isConfig) {
+            this._deliverVideoPacket(this._videoQueue.shift(), now);
+            continue;
+          }
+
+          if (this._anchorTsMs === null || next.tsMs === null) {
+            this._deliverVideoPacket(this._videoQueue.shift(), now);
+            delivered++;
+            continue;
+          }
+
+          const deltaTs = next.tsMs - this._anchorTsMs;
+          // Re-anchor cleanly on stream restart, idle resume, or clock jump
+          if (deltaTs < 0 || deltaTs > 500) {
+            this._deliverVideoPacket(this._videoQueue.shift(), now);
+            delivered++;
+            continue;
+          }
+
+          const elapsed = (now - this._anchorWall) * speed;
+          // +3.5ms VSync tolerance aligns 60fps streams cleanly to both 60Hz & 120Hz displays
+          if (elapsed + 3.5 >= deltaTs) {
+            this._videoQueue.shift();
+            // Advance anchor by target timestamp delta (clamped) to prevent cumulative drift
+            const nextAnchorWall =
+              Math.abs(now - (this._anchorWall + deltaTs / speed)) <= 24
+                ? this._anchorWall + deltaTs / speed
+                : now;
+            this._anchorWall = nextAnchorWall;
+            this._anchorTsMs = next.tsMs;
+            if (typeof this.onmessage === "function") {
+              this.onmessage({ data: next.buf });
+            }
+            delivered++;
+          } else {
+            break;
+          }
+        }
+      }
+
+      if (this._videoQueue.length > 0 && !this._closed) {
+        this._paceRaf = requestAnimationFrame(step);
+      }
+    };
+
+    this._paceRaf = requestAnimationFrame(step);
+  }
+
   _handleWorkerBatch(payload) {
     if (this._closed || this.readyState === OrcaVirtualWebSocket.CLOSED) return;
 
@@ -208,7 +331,8 @@ class OrcaVirtualWebSocket {
       }
     }
 
-    if (Array.isArray(payload.frames)) {
+    if (Array.isArray(payload.frames) && payload.frames.length > 0) {
+      const assembled = [];
       for (const item of payload.frames) {
         if (!item) continue;
         let fullB64 = null;
@@ -219,13 +343,56 @@ class OrcaVirtualWebSocket {
         } else if (item.cid && typeof item.b === "string") {
           fullB64 = this._appendChunk(item);
         }
-        if (fullB64 && typeof this.onmessage === "function") {
+        if (fullB64) {
           try {
-            const ab = base64ToArrayBuffer(fullB64);
-            this.onmessage({ data: ab });
+            assembled.push(parsePacketMeta(base64ToArrayBuffer(fullB64)));
           } catch {
             // skip malformed frame
           }
+        }
+      }
+
+      if (assembled.length > 0) {
+        const now = performance.now();
+        // If panel is hidden (rAF paused), drain immediately so memory never grows
+        if (typeof document !== "undefined" && document.hidden) {
+          while (this._videoQueue.length > 0) {
+            this._deliverVideoPacket(this._videoQueue.shift(), now);
+          }
+          for (const pkt of assembled) {
+            this._deliverVideoPacket(pkt, now);
+          }
+        } else if (this._videoQueue.length === 0) {
+          // Zero-latency fast path for single-frame bursts or due frames; if a
+          // steady-state multi-frame batch arrives early before the next VSync slot,
+          // hand the whole batch to the rAF pacer to avoid double-drawing in 1 frame.
+          let idx = 0;
+          while (idx < assembled.length && assembled[idx].isConfig) {
+            this._deliverVideoPacket(assembled[idx++], now);
+          }
+          const remainingCount = assembled.length - idx;
+          let deferFirstToPacer = false;
+          if (remainingCount >= 2 && this._anchorTsMs !== null && assembled[idx].tsMs !== null) {
+            const gapTs = assembled[idx].tsMs - this._anchorTsMs;
+            const gapWall = now - this._anchorWall;
+            if (gapTs > 0 && gapTs <= 100 && gapWall + 3.5 < gapTs) {
+              deferFirstToPacer = true;
+            }
+          }
+          if (!deferFirstToPacer && idx < assembled.length) {
+            this._deliverVideoPacket(assembled[idx++], now);
+          }
+          while (idx < assembled.length) {
+            this._videoQueue.push(assembled[idx++]);
+          }
+          if (this._videoQueue.length > 0) {
+            this._startVideoPacer();
+          }
+        } else {
+          for (const pkt of assembled) {
+            this._videoQueue.push(pkt);
+          }
+          this._startVideoPacer();
         }
       }
     }
@@ -259,6 +426,39 @@ class OrcaVirtualWebSocket {
     return null;
   }
 
+  _recentSendCount(now) {
+    while (this._sendTimestamps.length > 0 && now - this._sendTimestamps[0] >= SEND_WINDOW_MS) {
+      this._sendTimestamps.shift();
+    }
+    return this._sendTimestamps.length;
+  }
+
+  _getAdaptiveMoveCadenceMs(now) {
+    const used = this._recentSendCount(now);
+    if (used < 55) return 16; // 60Hz real-time drag burst
+    if (used < 80) return 35; // ~28Hz with multi-point trajectory replay
+    if (used < 100) return 60; // ~16Hz with multi-point trajectory replay
+    return 95; // Safety floor under Orca's 120 req/10s cap
+  }
+
+  _pushMoveSample(item) {
+    const now = performance.now();
+    // Preserve up to 4 trajectory points spaced >= 8ms so scroll velocity & fling stay crisp
+    if (this._moveTrail.length > 0 && now - this._lastMoveSampleAt < 8) {
+      this._moveTrail[this._moveTrail.length - 1] = { item, t: now };
+    } else {
+      this._moveTrail.push({ item, t: now });
+      this._lastMoveSampleAt = now;
+      if (this._moveTrail.length > 4) {
+        this._moveTrail.shift();
+      }
+    }
+    const wallNow = Date.now();
+    const cadence = this._getAdaptiveMoveCadenceMs(wallNow);
+    const remaining = Math.max(0, cadence - (wallNow - this._lastSendAt));
+    this._scheduleFlush(remaining);
+  }
+
   send(data) {
     if (this._closed || this.readyState !== OrcaVirtualWebSocket.OPEN) return;
 
@@ -271,30 +471,27 @@ class OrcaVirtualWebSocket {
       const b64 = bytesToBase64(bytes);
       const item = { bin: b64 };
 
-      // Check iOS 20-byte touch move signature: byte0 in (1, 2), byte1 === 1 ('m')
+      // Check iOS 12/20-byte touch move signature: byte0 in (1, 2), byte1 === 1 ('m')
       const isMove = bytes.length >= 2 && (bytes[0] === 1 || bytes[0] === 2) && bytes[1] === 1;
       if (isMove) {
-        this._moveMap.set(`bin:${bytes[0]}`, item);
-        this._scheduleFlush(85);
+        this._pushMoveSample(item);
       } else {
-        // Flush pending moves right before a DOWN/UP/KEY so gesture endpoint is exact
+        // Flush pending moves right before a DOWN/UP/KEY so gesture endpoint is exact (0ms!)
         this._drainMovesIntoUrgent();
         this._urgentQueue.push(item);
-        this._scheduleFlush(6);
+        this._scheduleFlush(0);
       }
       return;
     }
 
     // 2) JSON text command (Android scrcpy control & iOS JSON control)
     const str = typeof data === "string" ? data : String(data ?? "");
-    let moveKey = null;
+    let isMove = false;
     if (str.includes('"phase":"m"') || str.includes('"phase": "m"')) {
       try {
         const parsed = JSON.parse(str);
-        if (parsed?.type === "touch" && parsed.phase === "m") {
-          moveKey = `touch:${parsed.pointerId ?? 1}`;
-        } else if (parsed?.type === "touch2" && parsed.phase === "m") {
-          moveKey = "touch2";
+        if ((parsed?.type === "touch" || parsed?.type === "touch2") && parsed.phase === "m") {
+          isMove = true;
         }
       } catch {
         // treat as urgent text
@@ -302,32 +499,43 @@ class OrcaVirtualWebSocket {
     }
 
     const item = { txt: str };
-    if (moveKey) {
-      this._moveMap.set(moveKey, item);
-      this._scheduleFlush(85);
+    if (isMove) {
+      this._pushMoveSample(item);
     } else {
       this._drainMovesIntoUrgent();
       this._urgentQueue.push(item);
-      this._scheduleFlush(6);
+      this._scheduleFlush(0);
     }
   }
 
   _drainMovesIntoUrgent() {
-    if (this._moveMap.size === 0) return;
-    for (const item of this._moveMap.values()) {
-      this._urgentQueue.push(item);
-    }
-    this._moveMap.clear();
+    if (this._moveTrail.length === 0) return;
+    // When followed immediately by DOWN/UP, keep only the final move sample (0ms extra lag)
+    const last = this._moveTrail[this._moveTrail.length - 1];
+    this._urgentQueue.push(last.item);
+    this._moveTrail.length = 0;
   }
 
   _scheduleFlush(delayMs) {
     if (this._closed || !this._sessionId) return;
     const now = Date.now();
     const earliest = Math.max(now + delayMs, this._rateLimitUntil);
-    const wait = Math.max(0, earliest - now);
+    const wait = Math.max(0, Math.round(earliest - now));
 
+    // Zero-delay fast path for urgent clicks/keys/burst moves when idle
+    if (wait === 0 && !this._flushing && this._recentSendCount(now) < MAX_SENDS_PER_10S) {
+      if (this._flushTimer !== null) {
+        clearTimeout(this._flushTimer);
+        this._flushTimer = null;
+        this._flushTargetAt = 0;
+      }
+      void this._flush();
+      return;
+    }
+
+    const targetAt = now + wait;
     if (this._flushTimer !== null) {
-      if (delayMs <= 10 && wait <= 10) {
+      if (targetAt + 2 < this._flushTargetAt) {
         clearTimeout(this._flushTimer);
         this._flushTimer = null;
       } else {
@@ -335,19 +543,26 @@ class OrcaVirtualWebSocket {
       }
     }
 
+    this._flushTargetAt = targetAt;
     this._flushTimer = setTimeout(() => {
       this._flushTimer = null;
+      this._flushTargetAt = 0;
       void this._flush();
     }, wait);
   }
 
   async _flush() {
     if (this._flushing || this._closed || !this._sessionId) return;
-    if (this._urgentQueue.length === 0 && this._moveMap.size === 0) return;
+    if (this._urgentQueue.length === 0 && this._moveTrail.length === 0) return;
 
     const now = Date.now();
     if (now < this._rateLimitUntil) {
       this._scheduleFlush(this._rateLimitUntil - now);
+      return;
+    }
+    if (this._recentSendCount(now) >= MAX_SENDS_PER_10S) {
+      const waitMs = Math.max(25, this._sendTimestamps[0] + SEND_WINDOW_MS + 30 - now);
+      this._scheduleFlush(waitMs);
       return;
     }
 
@@ -356,15 +571,21 @@ class OrcaVirtualWebSocket {
     while (this._urgentQueue.length > 0 && batch.length < 32) {
       batch.push(this._urgentQueue.shift());
     }
-    if (batch.length < 32 && this._moveMap.size > 0) {
-      for (const item of this._moveMap.values()) {
-        batch.push(item);
+    if (batch.length < 32 && this._moveTrail.length > 0) {
+      let prevT = this._moveTrail[0].t;
+      for (let i = 0; i < this._moveTrail.length && batch.length < 32; i++) {
+        const entry = this._moveTrail[i];
+        const dt = i === 0 ? 0 : Math.max(0, Math.min(16, Math.round(entry.t - prevT)));
+        prevT = entry.t;
+        batch.push(dt > 0 ? { ...entry.item, dt } : entry.item);
       }
-      this._moveMap.clear();
+      this._moveTrail.length = 0;
     }
 
     try {
-      this._lastSendAt = Date.now();
+      const sentAt = Date.now();
+      this._lastSendAt = sentAt;
+      this._sendTimestamps.push(sentAt);
       await window.orca.plugin.request(
         "stream.send",
         { sessionId: this._sessionId, messages: batch },
@@ -372,19 +593,25 @@ class OrcaVirtualWebSocket {
       );
     } catch (err) {
       if (err?.code === "rate_limited") {
-        const retryMs = Math.min(Math.max(Number(err.retryAfterMs) || 400, 150), 2500);
+        const retryMs = Math.min(Math.max(Number(err.retryAfterMs) || 350, 120), 2500);
         this._rateLimitUntil = Date.now() + retryMs;
         // Re-queue non-move urgent items so clicks/keys are never lost
-        const urgentRestored = batch.filter((m) => !(m.txt && m.txt.includes('"phase":"m"')));
+        const urgentRestored = batch.filter((m) => !m.dt && !(m.txt && m.txt.includes('"phase":"m"')));
         if (urgentRestored.length > 0) {
           this._urgentQueue.unshift(...urgentRestored);
         }
       }
     } finally {
       this._flushing = false;
-      if (!this._closed && (this._urgentQueue.length > 0 || this._moveMap.size > 0)) {
-        const gap = Math.max(85 - (Date.now() - this._lastSendAt), 10);
-        this._scheduleFlush(this._urgentQueue.length > 0 ? 12 : gap);
+      if (!this._closed && (this._urgentQueue.length > 0 || this._moveTrail.length > 0)) {
+        const wallNow = Date.now();
+        if (this._urgentQueue.length > 0) {
+          this._scheduleFlush(0);
+        } else {
+          const cadence = this._getAdaptiveMoveCadenceMs(wallNow);
+          const gap = Math.max(0, cadence - (wallNow - this._lastSendAt));
+          this._scheduleFlush(gap);
+        }
       }
     }
   }
@@ -392,17 +619,23 @@ class OrcaVirtualWebSocket {
   _finalizeLocalClose(code, reason) {
     if (this._closed) return;
     this._closed = true;
+    if (this._paceRaf !== null && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(this._paceRaf);
+      this._paceRaf = null;
+    }
     if (this._flushTimer !== null) {
       clearTimeout(this._flushTimer);
       this._flushTimer = null;
+      this._flushTargetAt = 0;
     }
     if (this._sessionId) {
       activeVirtualSockets.delete(this._sessionId);
       this._sessionId = null;
     }
+    this._videoQueue.length = 0;
     this._chunkBuffers.clear();
     this._urgentQueue.length = 0;
-    this._moveMap.clear();
+    this._moveTrail.length = 0;
     this.readyState = OrcaVirtualWebSocket.CLOSED;
     if (typeof this.onclose === "function") {
       this.onclose({ type: "close", code, reason });

@@ -1593,8 +1593,8 @@ function createVideoDecoder() {
   wsState.decoder = new VideoDecoder({
     output: (videoFrame) => {
       try {
-        // Never waste GPU time drawing an already-obsolete frame if a newer frame is queued
-        if (wsState.decoder && wsState.decoder.decodeQueueSize > 0) {
+        // Shed only genuine decoder backlog (>2) so paced multi-frame catch-ups never drop
+        if (wsState.gotFirstFrame && wsState.decoder && wsState.decoder.decodeQueueSize > 2) {
           return;
         }
         drawVideoFrameToCanvas(videoFrame);
@@ -1729,8 +1729,8 @@ function handleBinaryPacket(arrayBuf) {
   const isKey = Boolean(flags & FLAG_KEYFRAME);
   if (wsState.awaitingKeyframe && !isKey) return;
 
-  // Keep glass-to-glass latency locked under 1 frame if browser tab temporarily stalls
-  if (wsState.decoder.decodeQueueSize > 2 && !isKey) {
+  // Keep glass-to-glass latency locked if browser tab genuinely stalls (>8 queued frames)
+  if (wsState.decoder.decodeQueueSize > 8 && !isKey) {
     wsState.awaitingKeyframe = true;
     if (wsState.socket && wsState.socket.readyState === WebSocket.OPEN) {
       wsState.socket.send(JSON.stringify({ type: "keyframe" }));
