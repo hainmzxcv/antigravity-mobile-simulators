@@ -91,10 +91,11 @@ function safeTokenEqual(a, b) {
  * localhost WebSockets with zero-copy efficiency and instant keyframe join.
  */
 class NativeH264Stream {
-  constructor(udid, { fps = 60, scale = 0.55 } = {}) {
+  constructor(udid, { fps = 60, scale = 0.55, virtualMode = false } = {}) {
     this.udid = udid;
     this.fps = fps;
     this.scale = scale;
+    this.virtualMode = Boolean(virtualMode);
     this.proc = null;
     this.clients = new Set();
     this.buf = Buffer.alloc(0);
@@ -102,6 +103,7 @@ class NativeH264Stream {
     this.stopTimer = null;
     this.lastError = null;
     this._keyQueue = Promise.resolve();
+    this._lastAutoKeyframeAt = 0;
   }
 
   addClient(ws) {
@@ -112,6 +114,9 @@ class NativeH264Stream {
     this.clients.add(ws);
     ws._awaitingKeyframe = true;
     ws._sentConfig = false;
+    if (ws.isVirtual) {
+      ws.onRequestKeyframe = () => this.requestKeyframe();
+    }
 
     this.ensureStarted();
 
@@ -349,21 +354,23 @@ class NativeH264Stream {
       return;
     }
 
-    const proc = spawn(
-      streamerBin,
-      [
-        "--udid",
-        this.udid,
-        "--fps",
-        String(this.fps),
-        "--scale",
-        String(this.scale),
-      ],
-      {
-        env: EXEC_ENV,
-        stdio: ["pipe", "pipe", "pipe"],
-      }
-    );
+    const args = [
+      "--udid",
+      this.udid,
+      "--fps",
+      String(this.fps),
+      "--scale",
+      String(this.scale),
+    ];
+    if (this.virtualMode) {
+      // Right-size bitrate for Orca's 256 KiB IPC post cap so 60/120fps app transitions
+      // never chunk-split or trigger congestion while staying crisp in the sidebar pane.
+      args.push("--bitrate", String(this.fps >= 90 ? 5_000_000 : 3_500_000));
+    }
+    const proc = spawn(streamerBin, args, {
+      env: EXEC_ENV,
+      stdio: ["pipe", "pipe", "pipe"],
+    });
     proc.stdin.on("error", () => {});
     this.proc = proc;
 
@@ -437,9 +444,18 @@ class NativeH264Stream {
         continue;
       }
 
-      // Drop frames early if this client's socket is congested so latency never drifts
-      if (ws.bufferedAmount > 128 * 1024) {
-        ws._awaitingKeyframe = true;
+      // For real TCP sockets, shed early on socket backpressure and immediately ask
+      // VideoToolbox for a fresh IDR keyframe so recovery takes ~4ms instead of 3s.
+      // VirtualWsClient manages its own batch staging & H.264-safe congestion control.
+      if (!ws.isVirtual && !isKey && ws.bufferedAmount > 128 * 1024) {
+        if (!ws._awaitingKeyframe) {
+          ws._awaitingKeyframe = true;
+          const now = Date.now();
+          if (now - this._lastAutoKeyframeAt > 400) {
+            this._lastAutoKeyframeAt = now;
+            this.requestKeyframe();
+          }
+        }
         continue;
       }
 
@@ -595,7 +611,7 @@ export class LocalStreamServer {
 
       let stream = this.streams.get(udid);
       if (!stream) {
-        stream = new NativeH264Stream(udid, { fps, scale });
+        stream = new NativeH264Stream(udid, { fps, scale, virtualMode: this.virtualMode });
         this.streams.set(udid, stream);
       } else {
         stream.setFps(fps);

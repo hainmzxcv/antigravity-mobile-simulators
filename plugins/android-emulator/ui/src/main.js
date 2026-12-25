@@ -974,32 +974,35 @@ function createVideoDecoder() {
   wsState.decoder = new VideoDecoder({
     output: (videoFrame) => {
       try {
-        // Never drop frame #0 before first paint; shed only genuine decoder backlog (>2)
-        if (wsState.gotFirstFrame && wsState.decoder && wsState.decoder.decodeQueueSize > 2) return;
-        const fw = videoFrame.displayWidth || videoFrame.codedWidth;
-        const fh = videoFrame.displayHeight || videoFrame.codedHeight;
-        if (fw > 0 && fh > 0) {
-          if (els.liveCanvas.width !== fw || els.liveCanvas.height !== fh) {
-            els.liveCanvas.width = fw;
-            els.liveCanvas.height = fh;
-            // Sync orientation seamlessly if video stream rotated
-            if (state.display) {
-              const streamLand = fw > fh;
-              const dispLand = state.display.width > state.display.height;
-              if (streamLand !== dispLand) {
-                const nw = state.display.height;
-                const nh = state.display.width;
-                state.display = {
-                  ...state.display,
-                  width: nw,
-                  height: nh,
-                  orientation: streamLand ? "landscape" : "portrait",
-                };
-                fitViewport();
+        // Never drop frame #0 before first paint; shed canvas blit only under genuine decoder backlog (>4)
+        // while still keeping idle-timer / motion metrics alive below.
+        const skipDraw = wsState.gotFirstFrame && wsState.decoder && wsState.decoder.decodeQueueSize > 4;
+        if (!skipDraw) {
+          const fw = videoFrame.displayWidth || videoFrame.codedWidth;
+          const fh = videoFrame.displayHeight || videoFrame.codedHeight;
+          if (fw > 0 && fh > 0) {
+            if (els.liveCanvas.width !== fw || els.liveCanvas.height !== fh) {
+              els.liveCanvas.width = fw;
+              els.liveCanvas.height = fh;
+              // Sync orientation seamlessly if video stream rotated
+              if (state.display) {
+                const streamLand = fw > fh;
+                const dispLand = state.display.width > state.display.height;
+                if (streamLand !== dispLand) {
+                  const nw = state.display.height;
+                  const nh = state.display.width;
+                  state.display = {
+                    ...state.display,
+                    width: nw,
+                    height: nh,
+                    orientation: streamLand ? "landscape" : "portrait",
+                  };
+                  fitViewport();
+                }
               }
             }
+            canvasCtx.drawImage(videoFrame, 0, 0, fw, fh);
           }
-          canvasCtx.drawImage(videoFrame, 0, 0, fw, fh);
         }
       } finally {
         videoFrame.close();
@@ -1032,29 +1035,37 @@ function createVideoDecoder() {
         updateStreamMetaLabel(null);
       }
 
-      if (dt >= 3 && dt <= 105) {
+      // Keep active-motion idle timeout alive on every decoded frame (even catch-up ticks < 3ms)
+      const refreshIdleTimer = () => {
+        if (wsState.idleMetaTimer) clearTimeout(wsState.idleMetaTimer);
+        wsState.idleMetaTimer = setTimeout(() => {
+          wsState.idleMetaTimer = null;
+          wsState.isActiveMotion = false;
+          wsState.burstCount = 0;
+          wsState.burstStartMs = 0;
+          wsState.motionDeltas = [];
+          wsState.displayedFps = null;
+          updateStreamMetaLabel(null);
+        }, 1200);
+      };
+
+      if (wsState.isActiveMotion) {
+        refreshIdleTimer();
+      }
+
+      if (dt >= 3 && dt <= 140) {
         if (wsState.burstCount === 0) wsState.burstStartMs = now;
         wsState.burstCount += 1;
         wsState.motionDeltas.push({ t: now, dt });
 
         const activated =
           !wsState.isActiveMotion &&
-          wsState.burstCount >= 10 &&
-          now - wsState.burstStartMs >= 260;
+          wsState.burstCount >= 8 &&
+          now - wsState.burstStartMs >= 220;
         if (activated) wsState.isActiveMotion = true;
 
         if (wsState.isActiveMotion) {
-          if (wsState.idleMetaTimer) clearTimeout(wsState.idleMetaTimer);
-          wsState.idleMetaTimer = setTimeout(() => {
-            wsState.idleMetaTimer = null;
-            wsState.isActiveMotion = false;
-            wsState.burstCount = 0;
-            wsState.burstStartMs = 0;
-            wsState.motionDeltas = [];
-            wsState.displayedFps = null;
-            updateStreamMetaLabel(null);
-          }, 1000);
-
+          refreshIdleTimer();
           if (activated || now - wsState.lastMetaUpdate > 220) {
             wsState.lastMetaUpdate = now;
             const rawFps = computeActiveFps(now);
@@ -1067,7 +1078,7 @@ function createVideoDecoder() {
             }
           }
         }
-      } else if (dt > 105) {
+      } else if (dt > 140) {
         wsState.burstCount = 0;
         wsState.burstStartMs = 0;
       }

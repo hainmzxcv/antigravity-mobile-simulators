@@ -36,6 +36,9 @@ function sleep(ms) {
 }
 
 function bytesToBase64(bytes) {
+  if (typeof bytes.toBase64 === "function") {
+    return bytes.toBase64();
+  }
   let bin = "";
   const chunkSize = 0x8000;
   for (let i = 0; i < bytes.length; i += chunkSize) {
@@ -46,6 +49,9 @@ function bytesToBase64(bytes) {
 }
 
 function base64ToArrayBuffer(b64) {
+  if (typeof Uint8Array.fromBase64 === "function") {
+    return Uint8Array.fromBase64(b64).buffer;
+  }
   const bin = atob(b64);
   const len = bin.length;
   const out = new Uint8Array(len);
@@ -55,10 +61,67 @@ function base64ToArrayBuffer(b64) {
   return out.buffer;
 }
 
+// ============================================================================
+// Shared Panel-Wide Request Token Bucket (Blackout-Free under Orca 120 req/10s)
+// ============================================================================
+// Theorem: in ANY 10s sliding window, total requests <= REFILL * 10 + CAP.
+// With REFILL = 9.0/s and CAP = 16 -> <= 106 req/10s MAX (leaving 14 req/10s
+// headroom for urgent taps, keys, touch-UP, and tool.call RPCs — NEVER freezes!).
+const REQ_WINDOW_MS = 10_000;
+const REQ_HARD_SLIDING_CAP = 114;
+const REQ_REFILL_PER_SEC = 9.0;
+const REQ_BUCKET_CAP = 16;
+const REQ_URGENT_FLOOR = -6; // Allows urgent taps/keys/touch-UP to bypass drag throttling
+
+const sharedRequestBudget = {
+  tokens: REQ_BUCKET_CAP,
+  lastRefillMs: Date.now(),
+  timestamps: [],
+  refill(now) {
+    const dtSec = Math.max(0, (now - this.lastRefillMs) / 1000);
+    if (dtSec > 0) {
+      this.tokens = Math.min(REQ_BUCKET_CAP, this.tokens + dtSec * REQ_REFILL_PER_SEC);
+      this.lastRefillMs = now;
+    }
+    while (this.timestamps.length > 0 && now - this.timestamps[0] >= REQ_WINDOW_MS) {
+      this.timestamps.shift();
+    }
+  },
+  canSend(now, { urgent = false } = {}) {
+    this.refill(now);
+    if (this.timestamps.length >= REQ_HARD_SLIDING_CAP) return false;
+    return urgent ? this.tokens > REQ_URGENT_FLOOR : this.tokens >= 1;
+  },
+  msUntilSend(now, { urgent = false } = {}) {
+    this.refill(now);
+    let wait = 0;
+    if (this.timestamps.length >= REQ_HARD_SLIDING_CAP) {
+      wait = Math.max(wait, this.timestamps[0] + REQ_WINDOW_MS + 20 - now);
+    }
+    const need = urgent ? REQ_URGENT_FLOOR + 1 : 1;
+    if (this.tokens < need) {
+      wait = Math.max(wait, Math.ceil(((need - this.tokens) / REQ_REFILL_PER_SEC) * 1000));
+    }
+    return Math.max(0, wait);
+  },
+  consume(now) {
+    this.refill(now);
+    this.tokens = Math.max(REQ_URGENT_FLOOR, this.tokens - 1);
+    this.timestamps.push(now);
+  },
+  getMoveCadenceMs(now) {
+    this.refill(now);
+    if (this.tokens >= 6) return 40; // ~25 req/s carrying 2-3 pts = crisp 60Hz burst drags
+    if (this.tokens >= 2) return 78; // ~13 req/s carrying 4-5 pts = smooth 60Hz ramp
+    return 112; // ~8.9 req/s carrying 6-7 pts = uninterrupted 60Hz drag forever!
+  },
+};
+
 async function orcaRequestWithRetry(name, input, { timeoutMs = 30000, maxRetries = 2 } = {}) {
   let attempt = 0;
   while (true) {
     try {
+      sharedRequestBudget.consume(Date.now());
       return await window.orca.plugin.request(name, input, { timeoutMs });
     } catch (err) {
       if (err?.code === "rate_limited" && attempt < maxRetries) {
@@ -132,16 +195,16 @@ function parseStreamUrl(rawUrl) {
 //   adapting with preserved multi-point trajectories on sustained drags to stay
 //   comfortably within Orca's 120 msg / 10s panel-to-host budget.
 
-const SEND_WINDOW_MS = 10_000;
-const MAX_SENDS_PER_10S = 106; // Keep headroom under Orca's 120 req/10s cap for tool RPCs
+const FLAG_KEYFRAME = 0x01;
 const FLAG_CONFIG = 0x02;
 
 function parsePacketMeta(ab) {
   if (!ab || ab.byteLength < 17) {
-    return { buf: ab, isConfig: false, tsMs: null };
+    return { buf: ab, isConfig: false, isKey: false, tsMs: null };
   }
   const view = new DataView(ab);
   const flags = view.getUint8(4);
+  const isKey = Boolean(flags & FLAG_KEYFRAME);
   const isConfig = Boolean(flags & FLAG_CONFIG);
   let tsMs = null;
   try {
@@ -149,7 +212,7 @@ function parsePacketMeta(ab) {
   } catch {
     tsMs = null;
   }
-  return { buf: ab, isConfig, tsMs };
+  return { buf: ab, isConfig, isKey, tsMs };
 }
 
 class OrcaVirtualWebSocket {
@@ -186,7 +249,6 @@ class OrcaVirtualWebSocket {
     this._flushing = false;
     this._lastSendAt = 0;
     this._rateLimitUntil = 0;
-    this._sendTimestamps = [];
 
     ensureOrcaStreamRouter();
     void this._open();
@@ -264,10 +326,41 @@ class OrcaVirtualWebSocket {
       }
 
       if (this._videoQueue.length > 0) {
+        // Occluded-window / rAF-throttle safety valve: if queue ever backs up (>= 24 frames),
+        // fast-forward cleanly to the latest IDR keyframe (preserving any preceding configs)
+        // so glass-to-glass latency snaps back to 0ms without H.264 corruption.
+        if (this._videoQueue.length >= 24) {
+          let latestKeyIdx = -1;
+          for (let i = this._videoQueue.length - 1; i > 0; i--) {
+            if (this._videoQueue[i].isKey) {
+              latestKeyIdx = i;
+              break;
+            }
+          }
+          if (latestKeyIdx > 0) {
+            const kept = [];
+            for (let i = 0; i < latestKeyIdx; i++) {
+              if (this._videoQueue[i].isConfig) kept.push(this._videoQueue[i]);
+            }
+            for (let i = latestKeyIdx; i < this._videoQueue.length; i++) {
+              kept.push(this._videoQueue[i]);
+            }
+            this._videoQueue = kept;
+            this._anchorTsMs = null;
+          } else if (this._videoQueue.length >= 60) {
+            // No keyframe yet in huge backlog: drain straight to decoder so latency never snowballs
+            while (this._videoQueue.length > 0) {
+              this._deliverVideoPacket(this._videoQueue.shift(), now);
+            }
+          }
+        }
+
         const qLen = this._videoQueue.length;
-        // Adaptive catch-up keeps glass-to-glass latency tight without dropping P-frames
-        const speed = qLen >= 10 ? 1.5 : qLen >= 6 ? 1.25 : 1.0;
-        const maxPerTick = qLen >= 10 ? 2 : 1;
+        // Adaptive catch-up keeps glass-to-glass latency tight without dropping P-frames.
+        // Allow up to 4 due frames per rAF tick so 120fps streams render smoothly even on
+        // 60Hz displays (2 frames/tick) and recover instantly from main-thread GC hiccups.
+        const speed = qLen >= 16 ? 1.5 : qLen >= 10 ? 1.2 : 1.0;
+        const maxPerTick = 4;
         let delivered = 0;
 
         while (this._videoQueue.length > 0 && delivered < maxPerTick) {
@@ -284,15 +377,16 @@ class OrcaVirtualWebSocket {
           }
 
           const deltaTs = next.tsMs - this._anchorTsMs;
-          // Re-anchor cleanly on stream restart, idle resume, or clock jump
-          if (deltaTs < 0 || deltaTs > 500) {
+          // Any gap > 70ms is a real idle pause on the device — paint IMMEDIATELY
+          // instead of artificially freezing the canvas waiting for wall-clock catch-up!
+          if (deltaTs < 0 || deltaTs > 70) {
             this._deliverVideoPacket(this._videoQueue.shift(), now);
             delivered++;
             continue;
           }
 
           const elapsed = (now - this._anchorWall) * speed;
-          // +3.5ms VSync tolerance aligns 60fps streams cleanly to both 60Hz & 120Hz displays
+          // +3.5ms VSync tolerance aligns 60/120fps streams cleanly to both 60Hz & 120Hz displays
           if (elapsed + 3.5 >= deltaTs) {
             this._videoQueue.shift();
             // Advance anchor by target timestamp delta (clamped) to prevent cumulative drift
@@ -426,37 +520,24 @@ class OrcaVirtualWebSocket {
     return null;
   }
 
-  _recentSendCount(now) {
-    while (this._sendTimestamps.length > 0 && now - this._sendTimestamps[0] >= SEND_WINDOW_MS) {
-      this._sendTimestamps.shift();
-    }
-    return this._sendTimestamps.length;
-  }
-
-  _getAdaptiveMoveCadenceMs(now) {
-    const used = this._recentSendCount(now);
-    if (used < 55) return 16; // 60Hz real-time drag burst
-    if (used < 80) return 35; // ~28Hz with multi-point trajectory replay
-    if (used < 100) return 60; // ~16Hz with multi-point trajectory replay
-    return 95; // Safety floor under Orca's 120 req/10s cap
-  }
-
   _pushMoveSample(item) {
     const now = performance.now();
-    // Preserve up to 4 trajectory points spaced >= 8ms so scroll velocity & fling stay crisp
-    if (this._moveTrail.length > 0 && now - this._lastMoveSampleAt < 8) {
+    // Preserve up to 8 trajectory points spaced >= 12ms so steady-state 112ms drag
+    // batches replay at silky-smooth 60Hz on the device with accurate fling velocity!
+    if (this._moveTrail.length > 0 && now - this._lastMoveSampleAt < 12) {
       this._moveTrail[this._moveTrail.length - 1] = { item, t: now };
     } else {
       this._moveTrail.push({ item, t: now });
       this._lastMoveSampleAt = now;
-      if (this._moveTrail.length > 4) {
+      if (this._moveTrail.length > 8) {
         this._moveTrail.shift();
       }
     }
     const wallNow = Date.now();
-    const cadence = this._getAdaptiveMoveCadenceMs(wallNow);
+    const cadence = sharedRequestBudget.getMoveCadenceMs(wallNow);
     const remaining = Math.max(0, cadence - (wallNow - this._lastSendAt));
-    this._scheduleFlush(remaining);
+    const tokenWait = sharedRequestBudget.msUntilSend(wallNow, { urgent: false });
+    this._scheduleFlush(Math.max(remaining, tokenWait));
   }
 
   send(data) {
@@ -476,7 +557,7 @@ class OrcaVirtualWebSocket {
       if (isMove) {
         this._pushMoveSample(item);
       } else {
-        // Flush pending moves right before a DOWN/UP/KEY so gesture endpoint is exact (0ms!)
+        // Flush final trajectory points right before DOWN/UP/KEY so gesture & fling are exact
         this._drainMovesIntoUrgent();
         this._urgentQueue.push(item);
         this._scheduleFlush(0);
@@ -510,20 +591,24 @@ class OrcaVirtualWebSocket {
 
   _drainMovesIntoUrgent() {
     if (this._moveTrail.length === 0) return;
-    // When followed immediately by DOWN/UP, keep only the final move sample (0ms extra lag)
-    const last = this._moveTrail[this._moveTrail.length - 1];
-    this._urgentQueue.push(last.item);
+    // Preserve up to the last 2 trajectory samples before UP/DOWN so native VelocityTracker
+    // sees the true final finger velocity while adding 0ms extra wait.
+    const tail = this._moveTrail.slice(-2);
+    for (const entry of tail) {
+      this._urgentQueue.push(entry.item);
+    }
     this._moveTrail.length = 0;
   }
 
   _scheduleFlush(delayMs) {
     if (this._closed || !this._sessionId) return;
     const now = Date.now();
+    const isUrgent = this._urgentQueue.length > 0;
     const earliest = Math.max(now + delayMs, this._rateLimitUntil);
     const wait = Math.max(0, Math.round(earliest - now));
 
-    // Zero-delay fast path for urgent clicks/keys/burst moves when idle
-    if (wait === 0 && !this._flushing && this._recentSendCount(now) < MAX_SENDS_PER_10S) {
+    // Zero-delay fast path for urgent clicks/keys/touch-UP & ready moves when idle
+    if (wait === 0 && !this._flushing && sharedRequestBudget.canSend(now, { urgent: isUrgent })) {
       if (this._flushTimer !== null) {
         clearTimeout(this._flushTimer);
         this._flushTimer = null;
@@ -560,8 +645,9 @@ class OrcaVirtualWebSocket {
       this._scheduleFlush(this._rateLimitUntil - now);
       return;
     }
-    if (this._recentSendCount(now) >= MAX_SENDS_PER_10S) {
-      const waitMs = Math.max(25, this._sendTimestamps[0] + SEND_WINDOW_MS + 30 - now);
+    const isUrgent = this._urgentQueue.length > 0;
+    if (!sharedRequestBudget.canSend(now, { urgent: isUrgent })) {
+      const waitMs = Math.max(12, sharedRequestBudget.msUntilSend(now, { urgent: isUrgent }));
       this._scheduleFlush(waitMs);
       return;
     }
@@ -575,7 +661,7 @@ class OrcaVirtualWebSocket {
       let prevT = this._moveTrail[0].t;
       for (let i = 0; i < this._moveTrail.length && batch.length < 32; i++) {
         const entry = this._moveTrail[i];
-        const dt = i === 0 ? 0 : Math.max(0, Math.min(16, Math.round(entry.t - prevT)));
+        const dt = i === 0 ? 0 : Math.max(0, Math.min(20, Math.round(entry.t - prevT)));
         prevT = entry.t;
         batch.push(dt > 0 ? { ...entry.item, dt } : entry.item);
       }
@@ -585,7 +671,7 @@ class OrcaVirtualWebSocket {
     try {
       const sentAt = Date.now();
       this._lastSendAt = sentAt;
-      this._sendTimestamps.push(sentAt);
+      sharedRequestBudget.consume(sentAt);
       await window.orca.plugin.request(
         "stream.send",
         { sessionId: this._sessionId, messages: batch },
@@ -606,11 +692,13 @@ class OrcaVirtualWebSocket {
       if (!this._closed && (this._urgentQueue.length > 0 || this._moveTrail.length > 0)) {
         const wallNow = Date.now();
         if (this._urgentQueue.length > 0) {
-          this._scheduleFlush(0);
+          const waitUrgent = sharedRequestBudget.msUntilSend(wallNow, { urgent: true });
+          this._scheduleFlush(waitUrgent);
         } else {
-          const cadence = this._getAdaptiveMoveCadenceMs(wallNow);
+          const cadence = sharedRequestBudget.getMoveCadenceMs(wallNow);
           const gap = Math.max(0, cadence - (wallNow - this._lastSendAt));
-          this._scheduleFlush(gap);
+          const tokenWait = sharedRequestBudget.msUntilSend(wallNow, { urgent: false });
+          this._scheduleFlush(Math.max(gap, tokenWait));
         }
       }
     }

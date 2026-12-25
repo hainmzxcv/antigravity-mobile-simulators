@@ -240,11 +240,12 @@ function nalusToAvcc(nalus) {
 // Scrcpy 3.3.4 Hardware H.264 Stream + Binary Input Controller
 // =============================================================================
 class ScrcpyH264Stream {
-  constructor(serial, manager, { fps = 60, maxSize = 1600 } = {}) {
+  constructor(serial, manager, { fps = 60, maxSize = 1600, virtualMode = false } = {}) {
     this.serial = serial;
     this.manager = manager;
     this.fps = fps;
-    this.maxSize = maxSize;
+    this.maxSize = virtualMode ? Math.min(maxSize, 1080) : maxSize;
+    this.virtualMode = Boolean(virtualMode);
     this.clients = new Set();
 
     this.proc = null;
@@ -484,7 +485,12 @@ class ScrcpyH264Stream {
 
     const adbBin = await this.manager.resolveAdb();
     if (isStale()) return;
-    const bitRate = this.fps >= 90 ? 14_000_000 : 10_000_000;
+    // Right-size H.264 bitrate in Orca isolated-IPC mode so 60/120fps batches stay well
+    // under Orca's 256 KiB post cap during heavy app-launch transitions without splitting.
+    const bitRate = this.virtualMode
+      ? (this.fps >= 90 ? 5_500_000 : 4_000_000)
+      : (this.fps >= 90 ? 14_000_000 : 10_000_000);
+    const effectiveMaxSize = this.virtualMode ? Math.min(this.maxSize, 1080) : this.maxSize;
     const serverArgs = [
       "-s",
       this.serial,
@@ -500,10 +506,10 @@ class ScrcpyH264Stream {
       "audio=false",
       "control=true",
       "video_codec=h264",
-      `max_size=${this.maxSize}`,
+      `max_size=${effectiveMaxSize}`,
       `max_fps=${this.fps}`,
       `video_bit_rate=${bitRate}`,
-      "video_codec_options=i-frame-interval=2",
+      this.virtualMode ? "video_codec_options=i-frame-interval=1" : "video_codec_options=i-frame-interval=2",
       "send_dummy_byte=true",
       "send_device_meta=true",
       "send_codec_meta=true",
@@ -807,7 +813,12 @@ class ScrcpyH264Stream {
         if (!isKey) continue;
         ws._awaitingKeyframe = false;
       }
-      if (ws.bufferedAmount > 512 * 1024 && !isKey) continue;
+      // VirtualWsClient manages its own H.264-safe congestion policy; for real TCP WS,
+      // if a P-frame is dropped on backpressure, wait cleanly for next IDR keyframe.
+      if (!ws.isVirtual && ws.bufferedAmount > 512 * 1024 && !isKey) {
+        ws._awaitingKeyframe = true;
+        continue;
+      }
       ws.send(framePkt, { binary: true });
     }
   }
@@ -1223,7 +1234,11 @@ export class AndroidStreamServer {
       const display = await this.manager.getDisplayInfo(serial).catch(() => null);
       let stream = this.streams.get(serial);
       if (!stream) {
-        stream = new ScrcpyH264Stream(serial, this.manager, { fps, maxSize });
+        stream = new ScrcpyH264Stream(serial, this.manager, {
+          fps,
+          maxSize,
+          virtualMode: this.virtualMode,
+        });
         stream.onDeviceOffline = (offSerial) => {
           this.stopForSerial(offSerial, { notify: true, reason: "Device went offline" });
         };

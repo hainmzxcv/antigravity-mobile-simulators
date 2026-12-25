@@ -37904,10 +37904,11 @@ function safeTokenEqual(a, b) {
   return crypto3.timingSafeEqual(bufA, bufB);
 }
 var NativeH264Stream = class _NativeH264Stream {
-  constructor(udid, { fps = 60, scale = 0.55 } = {}) {
+  constructor(udid, { fps = 60, scale = 0.55, virtualMode = false } = {}) {
     this.udid = udid;
     this.fps = fps;
     this.scale = scale;
+    this.virtualMode = Boolean(virtualMode);
     this.proc = null;
     this.clients = /* @__PURE__ */ new Set();
     this.buf = Buffer.alloc(0);
@@ -37915,6 +37916,7 @@ var NativeH264Stream = class _NativeH264Stream {
     this.stopTimer = null;
     this.lastError = null;
     this._keyQueue = Promise.resolve();
+    this._lastAutoKeyframeAt = 0;
   }
   addClient(ws) {
     if (this.stopTimer) {
@@ -37924,6 +37926,9 @@ var NativeH264Stream = class _NativeH264Stream {
     this.clients.add(ws);
     ws._awaitingKeyframe = true;
     ws._sentConfig = false;
+    if (ws.isVirtual) {
+      ws.onRequestKeyframe = () => this.requestKeyframe();
+    }
     this.ensureStarted();
     if (this.lastConfigPacket && ws.readyState === 1) {
       ws.send(this.lastConfigPacket, { binary: true });
@@ -38159,21 +38164,21 @@ key ${code} 0
       this.notifyError(this.lastError);
       return;
     }
-    const proc = spawn3(
-      streamerBin,
-      [
-        "--udid",
-        this.udid,
-        "--fps",
-        String(this.fps),
-        "--scale",
-        String(this.scale)
-      ],
-      {
-        env: EXEC_ENV4,
-        stdio: ["pipe", "pipe", "pipe"]
-      }
-    );
+    const args = [
+      "--udid",
+      this.udid,
+      "--fps",
+      String(this.fps),
+      "--scale",
+      String(this.scale)
+    ];
+    if (this.virtualMode) {
+      args.push("--bitrate", String(this.fps >= 90 ? 5e6 : 35e5));
+    }
+    const proc = spawn3(streamerBin, args, {
+      env: EXEC_ENV4,
+      stdio: ["pipe", "pipe", "pipe"]
+    });
     proc.stdin.on("error", () => {
     });
     this.proc = proc;
@@ -38234,8 +38239,15 @@ key ${code} 0
         ws._sentConfig = true;
         continue;
       }
-      if (ws.bufferedAmount > 128 * 1024) {
-        ws._awaitingKeyframe = true;
+      if (!ws.isVirtual && !isKey && ws.bufferedAmount > 128 * 1024) {
+        if (!ws._awaitingKeyframe) {
+          ws._awaitingKeyframe = true;
+          const now = Date.now();
+          if (now - this._lastAutoKeyframeAt > 400) {
+            this._lastAutoKeyframeAt = now;
+            this.requestKeyframe();
+          }
+        }
         continue;
       }
       if (ws._awaitingKeyframe) {
@@ -38371,7 +38383,7 @@ var LocalStreamServer = class {
       }
       let stream = this.streams.get(udid);
       if (!stream) {
-        stream = new NativeH264Stream(udid, { fps, scale });
+        stream = new NativeH264Stream(udid, { fps, scale, virtualMode: this.virtualMode });
         this.streams.set(udid, stream);
       } else {
         stream.setFps(fps);
@@ -43467,19 +43479,74 @@ var StreamableHTTPServerTransport = class {
 
 // orca/src/orca_bridge.mjs
 var execFileAsync6 = promisify6(execFile6);
-var MAX_POSTS_PER_10S = 188;
 var POST_WINDOW_MS = 1e4;
+var POST_HARD_SLIDING_CAP = 192;
+var POST_REFILL_PER_SEC = 17;
+var POST_BUCKET_CAP = 18;
+var POST_URGENT_FLOOR = -2;
+var POST_STEADY_INTERVAL_MS = Math.ceil(1e3 / POST_REFILL_PER_SEC);
 var TEXT_FLUSH_DELAY_MS = 4;
 var MAX_POST_JSON_BYTES = 22e4;
 var CHUNK_SPLIT_THRESHOLD = 165e3;
 var CHUNK_PART_SIZE = 155e3;
-var MAX_QUEUED_FRAME_BYTES = 12e5;
+var MAX_QUEUED_FRAME_BYTES = 26e5;
+var SharedPostBudget = class {
+  constructor() {
+    this._tokens = POST_BUCKET_CAP;
+    this._lastRefillMs = Date.now();
+    this._timestamps = [];
+  }
+  _refill(now) {
+    const dtSec = Math.max(0, (now - this._lastRefillMs) / 1e3);
+    if (dtSec > 0) {
+      this._tokens = Math.min(POST_BUCKET_CAP, this._tokens + dtSec * POST_REFILL_PER_SEC);
+      this._lastRefillMs = now;
+    }
+    while (this._timestamps.length > 0 && now - this._timestamps[0] >= POST_WINDOW_MS) {
+      this._timestamps.shift();
+    }
+  }
+  availableTokens(now) {
+    this._refill(now);
+    return this._tokens;
+  }
+  canPostNow(now, { urgent = false } = {}) {
+    this._refill(now);
+    if (this._timestamps.length >= POST_HARD_SLIDING_CAP) return false;
+    return urgent ? this._tokens > POST_URGENT_FLOOR : this._tokens >= 1;
+  }
+  msUntilAvailable(now, { urgent = false } = {}) {
+    this._refill(now);
+    let wait = 0;
+    if (this._timestamps.length >= POST_HARD_SLIDING_CAP) {
+      wait = Math.max(wait, this._timestamps[0] + POST_WINDOW_MS + 20 - now);
+    }
+    const need = urgent ? POST_URGENT_FLOOR + 1 : 1;
+    if (this._tokens < need) {
+      wait = Math.max(wait, Math.ceil((need - this._tokens) / POST_REFILL_PER_SEC * 1e3));
+    }
+    return Math.max(0, wait);
+  }
+  consume(now) {
+    this._refill(now);
+    this._tokens = Math.max(POST_URGENT_FLOOR, this._tokens - 1);
+    this._timestamps.push(now);
+  }
+  getVideoCadenceMs(now) {
+    this._refill(now);
+    if (this._tokens >= 7) return 0;
+    if (this._tokens >= 2) return 30;
+    return POST_STEADY_INTERVAL_MS;
+  }
+};
 var VirtualWsClient = class extends EventEmitter {
-  constructor({ sessionId, panelId, post }) {
+  constructor({ sessionId, panelId, post, postBudget = null }) {
     super();
+    this.isVirtual = true;
     this.sessionId = sessionId;
     this.panelId = panelId || null;
     this._post = post;
+    this._budget = postBudget || new SharedPostBudget();
     this.readyState = 1;
     this._closed = false;
     this._buffering = true;
@@ -43489,27 +43556,17 @@ var VirtualWsClient = class extends EventEmitter {
     this._flushTimer = null;
     this._flushTargetAt = 0;
     this._lastPostAt = 0;
-    this._postTimestamps = [];
     this._chunkSeq = 1;
     this._closeMeta = null;
     this._dropUntilKeyframe = false;
-    this._replayTimers = /* @__PURE__ */ new Set();
+    this._replayEntries = [];
+    this.onRequestKeyframe = null;
   }
+  // Batch staging bytes are normal in VirtualWsClient, NOT TCP socket backpressure.
+  // Only report non-zero bufferedAmount under genuine emergency overflow so upstream
+  // stream servers never trip their 128 KB TCP drop thresholds and stall waiting for keyframes.
   get bufferedAmount() {
-    return this._queuedBytes;
-  }
-  _recentPostCount(now) {
-    while (this._postTimestamps.length > 0 && now - this._postTimestamps[0] >= POST_WINDOW_MS) {
-      this._postTimestamps.shift();
-    }
-    return this._postTimestamps.length;
-  }
-  _getAdaptiveVideoCadenceMs(now) {
-    const used = this._recentPostCount(now);
-    if (used < 95) return 0;
-    if (used < 135) return 28;
-    if (used < 170) return 52;
-    return 68;
+    return this._queuedBytes > MAX_QUEUED_FRAME_BYTES ? this._queuedBytes : 0;
   }
   send(data, opts = {}) {
     if (this._closed || this.readyState !== 1) return;
@@ -43524,8 +43581,9 @@ var VirtualWsClient = class extends EventEmitter {
         return;
       }
       if (isKey) {
+        const wasDropping = this._dropUntilKeyframe;
         this._dropUntilKeyframe = false;
-        if (this._frames.length > 0) {
+        if (wasDropping || this._frames.length >= 20 || this._queuedBytes > 5e5) {
           const kept = [];
           let keptBytes = 0;
           for (const entry of this._frames) {
@@ -43549,6 +43607,10 @@ var VirtualWsClient = class extends EventEmitter {
         this._frames = kept;
         this._queuedBytes = keptBytes;
         this._dropUntilKeyframe = true;
+        try {
+          this.onRequestKeyframe?.();
+        } catch {
+        }
         return;
       }
       const b64 = buf.toString("base64");
@@ -43576,13 +43638,14 @@ var VirtualWsClient = class extends EventEmitter {
       }
       if (!this._buffering) {
         const now = Date.now();
-        const cadence = isConfig ? 0 : this._getAdaptiveVideoCadenceMs(now);
-        if (cadence === 0 && this._canPostNow(now)) {
+        const cadence = isConfig ? 0 : this._budget.getVideoCadenceMs(now);
+        if (cadence === 0 && this._budget.canPostNow(now, { urgent: isConfig })) {
           this._clearFlushTimer();
           this._flush();
         } else {
-          const remaining = Math.max(0, cadence - (now - this._lastPostAt));
-          this._scheduleFlush(remaining);
+          const cadenceWait = Math.max(0, cadence - (now - this._lastPostAt));
+          const tokenWait = this._budget.msUntilAvailable(now, { urgent: isConfig });
+          this._scheduleFlush(Math.max(cadenceWait, tokenWait));
         }
       }
       return;
@@ -43591,11 +43654,11 @@ var VirtualWsClient = class extends EventEmitter {
     this._texts.push(txt);
     if (!this._buffering) {
       const now = Date.now();
-      if (this._recentPostCount(now) < 160 && this._canPostNow(now)) {
+      if (this._budget.canPostNow(now, { urgent: true })) {
         this._clearFlushTimer();
         this._flush();
       } else {
-        this._scheduleFlush(TEXT_FLUSH_DELAY_MS);
+        this._scheduleFlush(Math.max(TEXT_FLUSH_DELAY_MS, this._budget.msUntilAvailable(now, { urgent: true })));
       }
     }
   }
@@ -43628,9 +43691,14 @@ var VirtualWsClient = class extends EventEmitter {
       } : {}
     };
   }
-  _clearReplayTimers() {
-    for (const t of this._replayTimers) clearTimeout(t);
-    this._replayTimers.clear();
+  _clearReplayTimers({ flushPending = false } = {}) {
+    const entries = this._replayEntries.splice(0, this._replayEntries.length);
+    for (const entry of entries) {
+      clearTimeout(entry.timer);
+      if (flushPending) {
+        this._emitPanelMessage(entry.msg);
+      }
+    }
   }
   _emitPanelMessage(m2) {
     if (this._closed || this.readyState !== 1 || !m2 || typeof m2 !== "object") return;
@@ -43644,22 +43712,23 @@ var VirtualWsClient = class extends EventEmitter {
     if (this._closed || this.readyState !== 1 || !Array.isArray(messages) || messages.length === 0) {
       return;
     }
-    const hasUrgent = messages.some((m2) => !m2?.dt);
-    if (hasUrgent && this._replayTimers.size > 0) {
-      this._clearReplayTimers();
+    if (this._replayEntries.length > 0) {
+      this._clearReplayTimers({ flushPending: true });
     }
     let offsetMs = 0;
     for (const m2 of messages) {
       if (!m2 || typeof m2 !== "object") continue;
-      const dt = Number.isFinite(m2.dt) && m2.dt > 0 ? Math.min(Math.round(m2.dt), 16) : 0;
-      if (dt > 0 && offsetMs + dt <= 36) {
+      const dt = Number.isFinite(m2.dt) && m2.dt > 0 ? Math.min(Math.round(m2.dt), 22) : 0;
+      if (dt > 0 && offsetMs + dt <= 115) {
         offsetMs += dt;
-        const timer = setTimeout(() => {
-          this._replayTimers.delete(timer);
+        const entry = { msg: m2, timer: null };
+        entry.timer = setTimeout(() => {
+          const idx = this._replayEntries.indexOf(entry);
+          if (idx >= 0) this._replayEntries.splice(idx, 1);
           this._emitPanelMessage(m2);
         }, offsetMs);
-        if (timer.unref) timer.unref();
-        this._replayTimers.add(timer);
+        if (entry.timer.unref) entry.timer.unref();
+        this._replayEntries.push(entry);
       } else {
         this._emitPanelMessage(m2);
       }
@@ -43678,7 +43747,7 @@ var VirtualWsClient = class extends EventEmitter {
     this.readyState = 3;
     this._closeMeta = { code, reason };
     this._clearFlushTimer();
-    this._clearReplayTimers();
+    this._clearReplayTimers({ flushPending: false });
     if (!this._buffering) {
       const texts = this._texts.splice(0, this._texts.length);
       this._emitPost({
@@ -43699,7 +43768,7 @@ var VirtualWsClient = class extends EventEmitter {
     this._closed = true;
     this.readyState = 3;
     this._clearFlushTimer();
-    this._clearReplayTimers();
+    this._clearReplayTimers({ flushPending: false });
     this._frames.length = 0;
     this._texts.length = 0;
     this._queuedBytes = 0;
@@ -43725,13 +43794,10 @@ var VirtualWsClient = class extends EventEmitter {
     }, wait);
     if (this._flushTimer.unref) this._flushTimer.unref();
   }
-  _canPostNow(now) {
-    return this._recentPostCount(now) < MAX_POSTS_PER_10S;
-  }
   _emitPost(payload) {
     const now = Date.now();
     this._lastPostAt = now;
-    this._postTimestamps.push(now);
+    this._budget.consume(now);
     try {
       this._post(
         "stream.batch",
@@ -43745,8 +43811,9 @@ var VirtualWsClient = class extends EventEmitter {
     if (this._closed || this._buffering) return;
     if (this._frames.length === 0 && this._texts.length === 0) return;
     const now = Date.now();
-    if (!this._canPostNow(now)) {
-      const waitMs = Math.max(20, this._postTimestamps[0] + POST_WINDOW_MS + 25 - now);
+    const isUrgent = this._texts.length > 0 || Boolean(this._frames[0]?.isConfig);
+    if (!this._budget.canPostNow(now, { urgent: isUrgent })) {
+      const waitMs = Math.max(8, this._budget.msUntilAvailable(now, { urgent: isUrgent }));
       this._scheduleFlush(waitMs);
       return;
     }
@@ -43781,9 +43848,11 @@ var VirtualWsClient = class extends EventEmitter {
       });
     }
     if (this._frames.length > 0 || this._texts.length > 0) {
+      const afterNow = Date.now();
       const nextIsContinuation = Boolean(this._frames[0]?.isContinuation);
-      const nextDelay = nextIsContinuation ? 0 : this._getAdaptiveVideoCadenceMs(Date.now());
-      this._scheduleFlush(nextDelay);
+      const tokenWait = this._budget.msUntilAvailable(afterNow, { urgent: nextIsContinuation });
+      const cadenceWait = nextIsContinuation ? 0 : this._budget.getVideoCadenceMs(afterNow);
+      this._scheduleFlush(Math.max(cadenceWait, tokenWait));
     }
   }
 };
@@ -44173,6 +44242,7 @@ function createOrcaWorker({
     }
     const disposables = [];
     const sessions = /* @__PURE__ */ new Map();
+    const sharedPostBudget = new SharedPostBudget();
     let mcpHttpHandle = null;
     let statusTimer = null;
     let statusBusy = false;
@@ -44309,7 +44379,8 @@ function createOrcaWorker({
         const client = new VirtualWsClient({
           sessionId,
           panelId,
-          post: (event, payload, opts) => orca.panels.post(event, payload, opts)
+          post: (event, payload, opts) => orca.panels.post(event, payload, opts),
+          postBudget: sharedPostBudget
         });
         sessions.set(sessionId, { client, panelId, channel });
         client.once("close", () => {

@@ -1593,11 +1593,12 @@ function createVideoDecoder() {
   wsState.decoder = new VideoDecoder({
     output: (videoFrame) => {
       try {
-        // Shed only genuine decoder backlog (>2) so paced multi-frame catch-ups never drop
-        if (wsState.gotFirstFrame && wsState.decoder && wsState.decoder.decodeQueueSize > 2) {
-          return;
+        // Shed canvas blit only under genuine decoder backlog (>4) so paced 120fps catch-ups
+        // never drop paints or starve the active-motion idle timer below.
+        const skipDraw = wsState.gotFirstFrame && wsState.decoder && wsState.decoder.decodeQueueSize > 4;
+        if (!skipDraw) {
+          drawVideoFrameToCanvas(videoFrame);
         }
-        drawVideoFrameToCanvas(videoFrame);
       } finally {
         videoFrame.close();
       }
@@ -1613,35 +1614,42 @@ function createVideoDecoder() {
         updateStreamMetaLabel(null);
       }
 
-      // Hysteresis: require sustained continuous motion (>= 10 consecutive frames over >= 260ms)
+      const refreshIdleTimer = () => {
+        if (wsState.idleMetaTimer) clearTimeout(wsState.idleMetaTimer);
+        wsState.idleMetaTimer = setTimeout(() => {
+          wsState.idleMetaTimer = null;
+          wsState.isActiveMotion = false;
+          wsState.burstCount = 0;
+          wsState.burstStartMs = 0;
+          wsState.motionDeltas = [];
+          wsState.displayedFps = null;
+          if (state.transportMode === "h264-ws" && wsState.gotFirstFrame) {
+            updateStreamMetaLabel(null);
+          }
+        }, 1200);
+      };
+
+      if (wsState.isActiveMotion) {
+        refreshIdleTimer();
+      }
+
+      // Hysteresis: require sustained continuous motion (>= 8 consecutive frames over >= 220ms)
       // so short micro-bursts like a blinking text cursor caret never flicker the badge to FPS.
-      if (dt >= 3 && dt <= 105) {
+      if (dt >= 3 && dt <= 140) {
         if (wsState.burstCount === 0) wsState.burstStartMs = now;
         wsState.burstCount += 1;
         wsState.motionDeltas.push({ t: now, dt });
 
         const justActivated =
           !wsState.isActiveMotion &&
-          wsState.burstCount >= 10 &&
-          now - wsState.burstStartMs >= 260;
+          wsState.burstCount >= 8 &&
+          now - wsState.burstStartMs >= 220;
         if (justActivated) {
           wsState.isActiveMotion = true;
         }
 
         if (wsState.isActiveMotion) {
-          if (wsState.idleMetaTimer) clearTimeout(wsState.idleMetaTimer);
-          wsState.idleMetaTimer = setTimeout(() => {
-            wsState.idleMetaTimer = null;
-            wsState.isActiveMotion = false;
-            wsState.burstCount = 0;
-            wsState.burstStartMs = 0;
-            wsState.motionDeltas = [];
-            wsState.displayedFps = null;
-            if (state.transportMode === "h264-ws" && wsState.gotFirstFrame) {
-              updateStreamMetaLabel(null);
-            }
-          }, 1000);
-
+          refreshIdleTimer();
           if (justActivated || now - wsState.lastMetaUpdate > 220) {
             wsState.lastMetaUpdate = now;
             const rawFps = computeActiveFps(now);
@@ -1654,7 +1662,7 @@ function createVideoDecoder() {
             }
           }
         }
-      } else if (dt > 105) {
+      } else if (dt > 140) {
         wsState.burstCount = 0;
         wsState.burstStartMs = 0;
         if (!wsState.isActiveMotion) {
