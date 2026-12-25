@@ -1,10 +1,12 @@
 import fs from "node:fs/promises";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import * as esbuild from "esbuild";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, "..");
+const require = createRequire(import.meta.url);
 
 async function build() {
   const result = await esbuild.build({
@@ -21,11 +23,10 @@ async function build() {
   });
 
   const jsCode = result.outputFiles[0].text;
-  let uplotCss = "";
-  try {
-    uplotCss = await fs.readFile(path.join(root, "node_modules/uplot/dist/uPlot.min.css"), "utf8");
-  } catch {
-    // uplot CSS optional fallback
+  const uplotCssPath = require.resolve("uplot/dist/uPlot.min.css");
+  const uplotCss = await fs.readFile(uplotCssPath, "utf8");
+  if (!uplotCss.includes(".uplot canvas")) {
+    throw new Error(`Resolved uPlot CSS appears invalid: ${uplotCssPath}`);
   }
   const cssCode = `${uplotCss}\n${await fs.readFile(path.join(__dirname, "src/styles.css"), "utf8")}`;
   const template = await fs.readFile(path.join(__dirname, "src/template.html"), "utf8");
