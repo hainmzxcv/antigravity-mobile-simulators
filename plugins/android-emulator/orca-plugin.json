@@ -1,0 +1,107 @@
+{
+  "manifestVersion": 2,
+  "execution": "trusted-worker",
+  "id": "android-emulator",
+  "name": "Android Emulator",
+  "version": "1.1.0",
+  "description": "Live 60/120fps H.264 Android Emulator & USB device workbench inside Orca with Extended Controls, Logcat, Network Inspector, UI Layout Inspector, Hardware Monitor, CPU Flame Graph, and Perfetto Automation.",
+  "author": {
+    "name": "hainm",
+    "url": "https://github.com/hainmzxcv"
+  },
+  "repository": "https://github.com/hainmzxcv/antigravity-mobile-simulators",
+  "homepage": "https://github.com/hainmzxcv/antigravity-mobile-simulators",
+  "license": "MIT",
+  "icon": "assets/icon.png",
+  "engines": {
+    "orca": ">=1.4.291"
+  },
+  "pluginApi": 1,
+  "main": "orca/worker.mjs",
+  "capabilities": [
+    { "kind": "workspace:read" },
+    { "kind": "agent:read" },
+    { "kind": "terminal:send" },
+    { "kind": "notifications:show" },
+    { "kind": "storage:own" },
+    { "kind": "settings:own" }
+  ],
+  "contributes": {
+    "panels": [
+      {
+        "id": "android-emulator-panel",
+        "title": "Android Emulator",
+        "icon": {
+          "path": "M8 3h8a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM9.8 9.2 8.7 7.6M14.2 9.2 15.3 7.6M8.8 13.5a3.2 3.2 0 0 1 6.4 0ZM10.5 18h3",
+          "viewBox": "0 0 24 24",
+          "mode": "stroke"
+        },
+        "entry": "ui/app.html",
+        "ui": "html",
+        "whenHidden": "keep"
+      }
+    ],
+    "commands": [
+      {
+        "id": "android-emulator.refresh",
+        "title": "Android Emulator: Refresh Device Status"
+      },
+      {
+        "id": "android-emulator.screenshot",
+        "title": "Android Emulator: Capture Screenshot"
+      },
+      {
+        "id": "android-emulator.cold-startup",
+        "title": "Android Emulator: Run Perfetto Cold Startup Benchmark"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "device-status",
+        "text": "Android",
+        "icon": "activity",
+        "tone": "neutral",
+        "tooltip": "Android Emulator & USB devices — click to refresh status",
+        "command": "android-emulator.refresh"
+      }
+    ],
+    "settings": [
+      {
+        "key": "screenshotDir",
+        "title": "Screenshot Save Folder",
+        "description": "Default directory where captured Android screenshots are saved (leave empty for ~/Desktop).",
+        "type": "string",
+        "default": "",
+        "placeholder": "~/Desktop"
+      },
+      {
+        "key": "videoDir",
+        "title": "Video Recording Save Folder",
+        "description": "Default directory where recorded Android screen videos are saved (leave empty for ~/Desktop).",
+        "type": "string",
+        "default": "",
+        "placeholder": "~/Desktop"
+      },
+      {
+        "key": "attachToAgentTerminal",
+        "title": "Stage Attached Context in Active Agent Terminal",
+        "description": "When clicking Attach in the panel, stage inspected UI / network / profiler context into the active Orca agent terminal (without pressing Enter) in addition to copying to clipboard.",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "mcpServerEnabled",
+        "title": "Expose Local MCP Server to Orca Agents",
+        "description": "Serve Android Emulator MCP tools on http://127.0.0.1:47921/mcp so coding agents in Orca can control emulators and share live profiler/network state.",
+        "type": "boolean",
+        "default": true
+      }
+    ],
+    "mcpServers": [
+      {
+        "name": "android-emulator",
+        "url": "http://127.0.0.1:47921/mcp"
+      }
+    ]
+  }
+}

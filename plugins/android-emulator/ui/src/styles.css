@@ -7039,3 +7039,27 @@ html, body {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+/* Orca isolated-frame theme harmonization (inherits active Orca theme tokens) */
+:root[data-host="orca"] {
+  --bg-1: var(--orca-background, #141517);
+  --bg-2: var(--orca-card, #1b1c1f);
+  --bg-3: var(--orca-muted, #24262b);
+  --text-1: var(--orca-foreground, #ededef);
+  --text-2: var(--orca-muted-foreground, #9a9da6);
+  --border-1: var(--orca-border, rgba(255, 255, 255, 0.095));
+  --border-2: color-mix(in srgb, var(--orca-border, rgba(255, 255, 255, 0.095)) 60%, transparent);
+  --font: var(--orca-font-sans, -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif);
+  --font-mono: var(--orca-font-mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace);
+}
+
+:root[data-host="orca"][data-theme="light"] {
+  color-scheme: light;
+  --bg-1: var(--orca-background, #fafafa);
+  --bg-2: var(--orca-card, #ffffff);
+  --bg-3: var(--orca-muted, #f1f2f5);
+  --text-1: var(--orca-foreground, #141517);
+  --text-2: var(--orca-muted-foreground, #5b5f6a);
+  --border-1: var(--orca-border, rgba(20, 21, 23, 0.1));
+  --border-2: color-mix(in srgb, var(--orca-border, rgba(20, 21, 23, 0.1)) 60%, transparent);
+}

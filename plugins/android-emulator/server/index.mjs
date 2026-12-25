@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { execFile } from "node:child_process";
+import fsSync from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -23,8 +24,20 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const APP_URI = "ui://android-emulator/app.html";
 const APP_HTML_PATH =
   process.env.ANDROID_EMULATOR_APP_HTML || path.resolve(__dirname, "../ui/app.html");
-const GPS_PRESETS_PATH = path.resolve(__dirname, "../data/gps-presets.json");
-const SETTINGS_PATH = path.resolve(__dirname, "../data/settings.json");
+
+function resolveDefaultDataDir() {
+  if (process.env.MOBILE_SIM_DATA_DIR) {
+    return path.resolve(process.env.MOBILE_SIM_DATA_DIR);
+  }
+  if (process.env.ORCA_PLUGIN_WORKER === "1") {
+    return path.join(os.homedir(), ".orca-mobile-simulators", "android-emulator");
+  }
+  return path.resolve(__dirname, "../data");
+}
+
+let activeDataDir = resolveDefaultDataDir();
+const getGpsPresetsPath = () => path.join(activeDataDir, "gps-presets.json");
+const getSettingsPath = () => path.join(activeDataDir, "settings.json");
 const DEFAULT_CAPTURE_DIR = path.join(os.homedir(), "Desktop");
 
 function resolveUserDir(rawPath, fallback = DEFAULT_CAPTURE_DIR) {
@@ -48,7 +61,7 @@ function formatDisplayDir(absPath) {
 async function loadPluginSettings() {
   let saved = {};
   try {
-    const raw = await fs.readFile(SETTINGS_PATH, "utf8");
+    const raw = await fs.readFile(getSettingsPath(), "utf8");
     const parsed = JSON.parse(raw);
     if (parsed && typeof parsed === "object") saved = parsed;
   } catch {
@@ -89,9 +102,10 @@ async function savePluginSettings(patch = {}) {
     }
   }
 
-  await fs.mkdir(path.dirname(SETTINGS_PATH), { recursive: true });
+  const settingsPath = getSettingsPath();
+  await fs.mkdir(path.dirname(settingsPath), { recursive: true });
   await fs.writeFile(
-    SETTINGS_PATH,
+    settingsPath,
     JSON.stringify({ screenshotDir: nextScreenshot, videoDir: nextVideo }, null, 2),
     "utf8"
   );
@@ -166,7 +180,7 @@ async function openHostFolder(rawPath) {
 
 async function loadGpsPresets() {
   try {
-    const raw = await fs.readFile(GPS_PRESETS_PATH, "utf8");
+    const raw = await fs.readFile(getGpsPresetsPath(), "utf8");
     const arr = JSON.parse(raw);
     if (!Array.isArray(arr)) return [];
     return arr
@@ -184,8 +198,9 @@ async function loadGpsPresets() {
 }
 
 async function writeGpsPresets(list) {
-  await fs.mkdir(path.dirname(GPS_PRESETS_PATH), { recursive: true });
-  await fs.writeFile(GPS_PRESETS_PATH, JSON.stringify(list, null, 2), "utf8");
+  const presetsPath = getGpsPresetsPath();
+  await fs.mkdir(path.dirname(presetsPath), { recursive: true });
+  await fs.writeFile(presetsPath, JSON.stringify(list, null, 2), "utf8");
   return list;
 }
 
@@ -224,9 +239,18 @@ async function deleteGpsPreset(id) {
 
 const android = new AndroidManager();
 const streamServer = new AndroidStreamServer(android);
-const profiler = new AndroidProfiler(android, path.resolve(__dirname, "../data"));
+const profiler = new AndroidProfiler(android, activeDataDir);
 const MAX_COMPONENT_SNAPSHOTS = 32;
 const componentSnapshots = new Map();
+
+function getComponentSnapshot(uriOrId) {
+  const raw = String(uriOrId || "").trim();
+  if (!raw) return null;
+  if (componentSnapshots.has(raw)) return componentSnapshots.get(raw);
+  const m = raw.match(/component\/([a-f0-9]+)\.(?:png|jpg|jpeg)$/i);
+  if (m && componentSnapshots.has(m[1])) return componentSnapshots.get(m[1]);
+  return null;
+}
 
 function saveComponentSnapshot({ base64, mimeType = "image/png", label = "Android Component" }) {
   const clean = String(base64 || "")
@@ -257,6 +281,15 @@ const server = new McpServer({
   name: "android-emulator",
   version: "1.0.0",
 });
+
+// Capture all registered tools (both server.registerTool and registerAppTool) so Orca's
+// trusted-worker and Streamable HTTP MCP server reuse the exact same registry.
+const registeredTools = new Map();
+const _origRegisterTool = server.registerTool.bind(server);
+server.registerTool = (name, config, handler) => {
+  registeredTools.set(name, { config, handler });
+  return _origRegisterTool(name, config, handler);
+};
 
 function getResourceMeta() {
   const conn = streamServer.getConnectionInfo();
@@ -298,7 +331,7 @@ function registerUiResource() {
   );
 }
 
-function registerComponentSnapshotResource() {
+function registerComponentSnapshotResource(targetServer = server) {
   const template = new ResourceTemplate("android-emulator://component/{id}.png", {
     list: async () => ({
       resources: Array.from(componentSnapshots.values()).map((entry) => ({
@@ -311,7 +344,7 @@ function registerComponentSnapshotResource() {
     }),
   });
 
-  server.registerResource(
+  targetServer.registerResource(
     "android-component-snapshot",
     template,
     {
@@ -2049,6 +2082,86 @@ registerAppTool(
   }
 );
 
+function isDirectCliEntry() {
+  if (process.env.ORCA_PLUGIN_WORKER === "1") return false;
+  if (!process.argv[1]) return false;
+  try {
+    const selfPath = fsSync.realpathSync(fileURLToPath(import.meta.url));
+    const entryPath = fsSync.realpathSync(path.resolve(process.argv[1]));
+    return selfPath === entryPath && path.basename(selfPath) === "index.mjs";
+  } catch {
+    return false;
+  }
+}
+
+export const pluginRuntime = {
+  name: "android-emulator",
+  version: "1.0.0",
+  manager: android,
+  streamServer,
+  profiler,
+  getDataDir: () => activeDataDir,
+  setDataDir(dir) {
+    if (!dir) return activeDataDir;
+    activeDataDir = path.resolve(dir);
+    profiler.setDataDir(activeDataDir);
+    return activeDataDir;
+  },
+  getToolNames: () => Array.from(registeredTools.keys()),
+  async invokeTool(name, rawArgs = {}) {
+    const entry = registeredTools.get(String(name || ""));
+    if (!entry) {
+      return {
+        isError: true,
+        content: [{ type: "text", text: `Unknown tool: ${name}` }],
+      };
+    }
+    let parsedArgs = rawArgs && typeof rawArgs === "object" ? rawArgs : {};
+    if (entry.config?.inputSchema) {
+      const schema =
+        typeof entry.config.inputSchema.safeParse === "function"
+          ? entry.config.inputSchema
+          : z.object(entry.config.inputSchema);
+      const parsed = schema.safeParse(parsedArgs);
+      if (!parsed.success) {
+        const msg = parsed.error.issues
+          .map((i) => `${i.path.join(".") || "input"}: ${i.message}`)
+          .join("; ");
+        return {
+          isError: true,
+          content: [{ type: "text", text: `Invalid arguments for ${name}: ${msg}` }],
+        };
+      }
+      parsedArgs = parsed.data;
+    }
+    return entry.handler(parsedArgs);
+  },
+  createMcpServer({ includeAppTools = false } = {}) {
+    const mcp = new McpServer({
+      name: "android-emulator",
+      version: "1.0.0",
+    });
+    for (const [name, entry] of registeredTools.entries()) {
+      const vis = entry.config?._meta?.ui?.visibility;
+      const isAppOnly = Array.isArray(vis) && vis.length > 0 && !vis.includes("model");
+      if (isAppOnly && !includeAppTools) continue;
+      const { _meta, ...restConfig } = entry.config || {};
+      mcp.registerTool(name, restConfig, entry.handler);
+    }
+    registerComponentSnapshotResource(mcp);
+    return mcp;
+  },
+  getComponentSnapshot,
+  loadPluginSettings,
+  savePluginSettings,
+  dispose() {
+    profiler.dispose();
+    streamServer.dispose();
+    android.stopNetworkCaptureSync();
+    android._cleanupWebViewForwardsSync();
+  },
+};
+
 async function main() {
   try {
     await streamServer.ensureRunning();
@@ -2057,7 +2170,7 @@ async function main() {
   }
 
   registerUiResource();
-  registerComponentSnapshotResource();
+  registerComponentSnapshotResource(server);
 
   const cleanupNetwork = () => {
     profiler.dispose();
@@ -2078,7 +2191,9 @@ async function main() {
   await server.connect(transport);
 }
 
-main().catch((err) => {
-  process.stderr.write(`android-emulator MCP server fatal error: ${err?.stack || err}\n`);
-  process.exit(1);
-});
+if (isDirectCliEntry()) {
+  main().catch((err) => {
+    process.stderr.write(`android-emulator MCP server fatal error: ${err?.stack || err}\n`);
+    process.exit(1);
+  });
+}

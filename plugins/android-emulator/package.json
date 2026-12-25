@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "build:ui": "node ui/build.mjs",
-    "build": "npm run build:ui"
+    "build:orca": "node orca/build.mjs",
+    "build": "npm run build:ui && npm run build:orca"
   },
   "dependencies": {
     "@modelcontextprotocol/ext-apps": "^1.7.5",

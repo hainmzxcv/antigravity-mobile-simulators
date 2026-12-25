@@ -2,13 +2,13 @@
 
 # Antigravity Mobile Simulators
 
-**Bộ plugin iOS Simulator & Android Emulator 60/120fps tích hợp trực tiếp vào Google Antigravity.**
+**Bộ plugin iOS Simulator & Android Emulator 60/120fps tích hợp trực tiếp vào Google Antigravity và Orca Desktop.**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 [![Platform](https://img.shields.io/badge/Platform-macOS%20%7C%20Linux-1f2328.svg)](#tính-năng-nổi-bật)
-[![Antigravity](https://img.shields.io/badge/Antigravity-MCP%20Apps-6366f1.svg)](#kiến-trúc-hệ-thống)
+[![Hosts](https://img.shields.io/badge/Hosts-Antigravity%20%7C%20Orca-6366f1.svg)](#tích-hợp-trên-orca-desktop)
 [![Streaming](https://img.shields.io/badge/Streaming-60%20%2F%20120%20FPS%20H.264-22c55e.svg)](#tính-năng-nổi-bật)
-[![MCP Tools](https://img.shields.io/badge/MCP%20Tools-28%20Tools-f59e0b.svg)](#danh-sách-28-mcp-tools)
+[![MCP Tools](https://img.shields.io/badge/MCP%20Tools-31%20Tools-f59e0b.svg)](#danh-sách-28-mcp-tools)
 
 [English](./README.md) · **Tiếng Việt** · [Hướng dẫn cài đặt](./docs/INSTALL.vi.md) · [Prompt cho AI](./docs/AI_INSTALL_PROMPTS.md)
 
@@ -143,6 +143,41 @@ Hãy clone repo https://github.com/hainmzxcv/antigravity-mobile-simulators.git v
 
 > Xem thêm bộ prompt đầy đủ (cài riêng từng nền tảng, cập nhật, tự chẩn đoán lỗi, và các prompt kiểm thử mobile với AI) tại **[docs/AI_INSTALL_PROMPTS.md](./docs/AI_INSTALL_PROMPTS.md)**.
 > Xem hướng dẫn cài đặt thủ công, nâng cấp, gỡ cài đặt và xử lý lỗi chi tiết tại **[docs/INSTALL.vi.md](./docs/INSTALL.vi.md)**.
+
+---
+
+## Tích hợp trên Orca Desktop
+
+Cả hai plugin đều đi kèm **Orca Plugin Manifest v2** chính thức (`orca-plugin.json`, `execution: "trusted-worker"`, `engines.orca: ">=1.4.291"`) và worker đóng gói sẵn không cần `node_modules` (`orca/worker.mjs`) — tái sử dụng toàn bộ giao diện AGY Minimal, stream H.264, Hardware Monitor, Perfetto Automation và Network Inspector mà không nhân bản mã nguồn.
+
+### Tính năng khi chạy trong Orca
+
+- **Sidebar Panel giữ trạng thái (`whenHidden: "keep"`)** — Icon riêng cho Android & iOS trên thanh sidebar phải, tự động đồng bộ theme Dark/Light theo `--orca-*`, stream video H.264 60fps theo batch và gộp thao tác chạm/phím hoàn toàn qua IPC chuẩn của Orca (tuân thủ 100% cơ chế chặn mạng cô lập của Orca isolated frame).
+- **Thanh trạng thái (Status Bar) & Command Palette** — Hiển thị thiết bị đang chạy ngay trên thanh status bar của Orca cùng các lệnh nhanh: làm mới trạng thái, chụp ảnh màn hình, và chạy benchmark Cold Startup Perfetto.
+- **1-Click Attach thẳng vào Agent Terminal đang mở** — Khi bấm **Attach** trên UI Inspector, Network, Log hay Profiler, plugin tự lưu ảnh cắt vào `~/.orca-mobile-simulators/<plugin>/attachments/`, copy vào clipboard và điền sẵn vào terminal của AI agent đang chạy trong Orca (Claude Code, Codex, Gemini, Cursor) với `enter: false` (không tự gửi).
+- **Tích hợp sẵn MCP Server nội bộ (`From plugins`)** — Mỗi worker mở sẵn Streamable HTTP MCP server chỉ lắng nghe `127.0.0.1` (`http://127.0.0.1:47921/mcp` cho Android, `http://127.0.0.1:47922/mcp` cho iOS), dùng chung trạng thái trực tiếp với panel. Bật trong **Orca → Settings → MCP servers → From plugins**.
+- **Orca Settings & Thông báo Desktop** — Tuỳ chỉnh thư mục lưu ảnh/video, bật/tắt tự điền terminal và bật/tắt MCP server ngay trong phần Cài đặt của Orca; nhận thông báo desktop khi Perfetto Automation hoặc Flight Recorder hoàn tất.
+
+### Cài đặt vào Orca
+
+```bash
+# Cách 1: Cài trực tiếp từ GitHub qua Orca CLI
+orca plugin install https://github.com/hainmzxcv/antigravity-mobile-simulators/tree/main/plugins/android-emulator
+orca plugin install https://github.com/hainmzxcv/antigravity-mobile-simulators/tree/main/plugins/ios-simulator
+
+# Cách 2: Cài từ thư mục clone (tự build UI + Orca worker + kiểm tra manifest)
+./scripts/install.sh --all --orca
+
+# Cách 3: Cài đồng thời cho cả Antigravity và Orca
+./scripts/install.sh --all --host all --install-deps -y
+
+# Cách 4: Chế độ dev live-reload trong Orca
+orca plugin dev load ./plugins/android-emulator
+orca plugin dev load ./plugins/ios-simulator
+```
+
+> Orca sẽ hiển thị đầy đủ danh sách quyền (`workspace:read`, `agent:read`, `terminal:send`, `notifications:show`, `storage:own`, `settings:own`) để bạn xác nhận trước khi kích hoạt.
+> Mọi dữ liệu runtime và binary native iOS tự biên dịch đều được lưu bên ngoài thư mục plugin tại `~/.orca-mobile-simulators/` để đảm bảo toàn vẹn chữ ký nội dung của Orca.
 
 ---
 

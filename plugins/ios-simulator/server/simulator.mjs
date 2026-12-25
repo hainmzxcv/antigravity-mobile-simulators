@@ -7,10 +7,10 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { NetworkProxyServer, writeHostClipboard } from "./network_proxy.mjs";
 import { CdpNetworkInspector, discoverMetroTargets } from "./cdp_network.mjs";
+import { resolveNativeBin } from "./native_bins.mjs";
 
 const execFileAsync = promisify(execFile);
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const SIM_STREAMER_BIN = path.resolve(__dirname, "../bin/sim-streamer");
+const getSimStreamerBin = () => resolveNativeBin("sim-streamer");
 const MAC_PROXY_BACKUP_PATH = path.join(os.homedir(), ".gemini", "antigravity-mobile-ca", "macos-proxy-backup.json");
 
 const IOS_DEFAULT_PASSTHROUGH = [
@@ -1607,10 +1607,14 @@ export class SimulatorManager {
     };
     const spec = hidSpecs[key];
     if (spec) {
+      const streamerBin = getSimStreamerBin();
+      if (!streamerBin) {
+        throw new Error("Native sim-streamer binary not found. Run build-native.sh or install AXe (`brew install cameroncooke/axe/axe`).");
+      }
       if (spec.kind === "switch") {
         const nextMuted = !this.muteSwitchState.get(udid);
         this.muteSwitchState.set(udid, nextMuted);
-        await runCmd(SIM_STREAMER_BIN, [
+        await runCmd(streamerBin, [
           "--udid",
           udid,
           "--hid-op",
@@ -1624,7 +1628,7 @@ export class SimulatorManager {
         duration !== undefined && duration > 0
           ? Math.max(20, Math.min(5000, Math.round(duration * 1000)))
           : spec.defaultHoldMs;
-      await runCmd(SIM_STREAMER_BIN, [
+      await runCmd(streamerBin, [
         "--udid",
         udid,
         "--hid",

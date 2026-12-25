@@ -1,8 +1,8 @@
 import {
-  App,
   applyDocumentTheme,
   applyHostStyleVariables,
 } from "@modelcontextprotocol/ext-apps";
+import { createHostApp, createHostWebSocket } from "./host_bridge.js";
 import {
   NET_METHOD_OPTIONS,
   NET_SORT_OPTIONS,
@@ -26,7 +26,7 @@ import { createProfilerController } from "./profiler.js";
 const FLAG_KEYFRAME = 0x01;
 const FLAG_CONFIG = 0x02;
 
-const app = new App({ name: "Android Emulator", version: "1.0.0" }, {});
+const app = createHostApp({ name: "Android Emulator", version: "1.0.0" });
 
 const $ = (id) => document.getElementById(id);
 
@@ -1287,7 +1287,7 @@ function connectStream() {
 
   const serial = dev.serial;
   const url = `${wsOrigin}/?serial=${encodeURIComponent(serial)}&fps=${state.targetFps}&maxSize=1600`;
-  const ws = new WebSocket(url);
+  const ws = createHostWebSocket(url);
   ws.binaryType = "arraybuffer";
   wsState.socket = ws;
 
@@ -1454,7 +1454,7 @@ function connectEventBus(wsOrigin) {
 
   eventBusState.origin = wsOrigin;
   try {
-    const ws = new WebSocket(`${wsOrigin}/?channel=events`);
+    const ws = createHostWebSocket(`${wsOrigin}/?channel=events`);
     eventBusState.socket = ws;
 
     ws.onmessage = (ev) => {

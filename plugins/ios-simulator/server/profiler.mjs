@@ -6,9 +6,10 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 
+import { resolveNativeBin } from "./native_bins.mjs";
+
 const execFileAsync = promisify(execFile);
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const SIM_PROFILER_BIN = path.resolve(__dirname, "../bin/sim-profiler");
+const getSimProfilerBin = () => resolveNativeBin("sim-profiler");
 
 const MAX_SAMPLES = 360;
 const WATCHDOG_TIMEOUT_MS = 18000;
@@ -322,6 +323,10 @@ export class IosProfiler {
     this.captures = [];
   }
 
+  setDataDir(rootDataDir) {
+    this.dataDir = path.join(rootDataDir, "profiler");
+  }
+
   dispose() {
     this.stop();
     if (this.cpuRecording?.proc) {
@@ -365,11 +370,7 @@ export class IosProfiler {
       }
     } catch {}
 
-    let hasNativeProfiler = false;
-    try {
-      await fs.access(SIM_PROFILER_BIN);
-      hasNativeProfiler = true;
-    } catch {}
+    const hasNativeProfiler = Boolean(getSimProfilerBin());
 
     this.hardwareInfo = {
       platform: "ios",
@@ -430,12 +431,8 @@ export class IosProfiler {
 
     await this.getHardwareInfo(udid).catch(() => {});
 
-    // Prefer compiled native `bin/sim-profiler` (<0.5ms/tick)
-    let hasBin = false;
-    try {
-      await fs.access(SIM_PROFILER_BIN);
-      hasBin = true;
-    } catch {}
+    // Prefer compiled native `sim-profiler` (<0.5ms/tick)
+    const hasBin = Boolean(getSimProfilerBin());
 
     if (hasBin) {
       this._spawnNativeDaemon();
@@ -485,7 +482,12 @@ export class IosProfiler {
   _spawnNativeDaemon() {
     const args = ["--udid", this.udid, "--interval", String(this.intervalMs)];
     if (this.targetPid > 0) args.push("--pid", String(this.targetPid));
-    const child = spawn(SIM_PROFILER_BIN, args, { stdio: ["pipe", "pipe", "ignore"] });
+    const bin = getSimProfilerBin();
+    if (!bin) {
+      this._startPsFallback();
+      return;
+    }
+    const child = spawn(bin, args, { stdio: ["pipe", "pipe", "ignore"] });
     this.daemonProc = child;
     this.daemonBuf = "";
 

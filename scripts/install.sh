@@ -5,6 +5,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
 TARGET_DIR="${HOME}/.gemini/config/plugins"
+HOST="antigravity" # antigravity | orca | all
 MODE="copy" # copy | symlink
 INSTALL_IOS=false
 INSTALL_ANDROID=false
@@ -43,6 +44,10 @@ Plugin selection:
   --ios            Install only the iOS Simulator plugin (macOS + Xcode required)
   --android        Install only the Android Emulator plugin (macOS / Linux)
 
+Host selection:
+  --host <target>  Target host: antigravity (default), orca, or all
+  --orca           Shorthand for --host orca (install into Orca Desktop)
+
 Install options:
   --copy           Copy standalone plugin bundles into Antigravity (default)
   --symlink        Symlink plugins from this repo (recommended for contributors)
@@ -54,6 +59,8 @@ Install options:
 
 Examples:
   ./scripts/install.sh --all --install-deps -y
+  ./scripts/install.sh --all --orca
+  ./scripts/install.sh --all --host all --install-deps -y
   ./scripts/install.sh --android -y
   ./scripts/install.sh --all --symlink
 EOF
@@ -73,6 +80,17 @@ while [ $# -gt 0 ]; do
     --android)
       INSTALL_ANDROID=true
       SELECTION_EXPLICIT=true
+      ;;
+    --orca)
+      HOST="orca"
+      ;;
+    --host)
+      shift
+      [ $# -gt 0 ] || fail "Missing host after --host (expected: antigravity, orca, or all)"
+      case "$1" in
+        antigravity|orca|all) HOST="$1" ;;
+        *) fail "Invalid --host value '$1' (expected: antigravity, orca, or all)" ;;
+      esac
       ;;
     --symlink)
       MODE="symlink"
@@ -202,6 +220,7 @@ install_ios_plugin() {
     rsync -a --delete \
       --exclude='node_modules' \
       --exclude='data' \
+      --exclude='.orca' \
       --exclude='bin/sim-streamer' \
       --exclude='bin/sim-profiler' \
       --exclude='.DS_Store' \
@@ -273,6 +292,7 @@ install_android_plugin() {
     rsync -a --delete \
       --exclude='node_modules' \
       --exclude='data' \
+      --exclude='.orca' \
       --exclude='.DS_Store' \
       "${src}/" "${dst}/"
     success "Copied bundle to ${dst} (preserved custom data/)"
@@ -283,20 +303,80 @@ install_android_plugin() {
   refresh_mcp_server "android-emulator_emu"
 }
 
+install_orca_plugins() {
+  printf "\n${C_BOLD}━━━ Installing for Orca Desktop ━━━${C_RESET}\n"
+
+  if ! command -v orca >/dev/null 2>&1; then
+    fail "Orca CLI ('orca') not found in PATH. Install Orca Desktop first (https://orca.dev)."
+  fi
+  success "Orca CLI detected ($(command -v orca))"
+
+  # Build UI & bundled Orca trusted-worker from repo root (keeps plugins/* free of node_modules symlinks)
+  if [ ! -d "${REPO_ROOT}/node_modules" ]; then
+    info "Installing build dependencies at repository root..."
+    (cd "$REPO_ROOT" && npm install --no-audit --no-fund >/dev/null)
+  fi
+
+  local plugins_to_install=()
+  if [ "$INSTALL_ANDROID" = true ]; then
+    info "Building Android Emulator UI + Orca worker..."
+    (cd "$REPO_ROOT" && npm run build:android >/dev/null)
+    orca plugin validate "${REPO_ROOT}/plugins/android-emulator" --json >/dev/null
+    success "Android Emulator Orca bundle validated"
+    plugins_to_install+=("${REPO_ROOT}/plugins/android-emulator")
+  fi
+
+  if [ "$INSTALL_IOS" = true ]; then
+    info "Building iOS Simulator UI + Orca worker..."
+    (cd "$REPO_ROOT" && npm run build:ios >/dev/null)
+    orca plugin validate "${REPO_ROOT}/plugins/ios-simulator" --json >/dev/null
+    success "iOS Simulator Orca bundle validated"
+    if [ "$SKIP_NATIVE" = false ] && [ "$OS_NAME" = "Darwin" ]; then
+      info "Ensuring native iOS helpers in ~/.orca-mobile-simulators/ios-simulator/bin (outside plugin dir)..."
+      node -e "import('${REPO_ROOT}/plugins/ios-simulator/server/native_bins.mjs').then(m => m.ensureNativeHelpers())" >/dev/null 2>&1 || true
+    fi
+    plugins_to_install+=("${REPO_ROOT}/plugins/ios-simulator")
+  fi
+
+  for plugin_dir in "${plugins_to_install[@]}"; do
+    local pname
+    pname="$(basename "$plugin_dir")"
+    info "Loading '${pname}' into Orca (orca plugin dev load)..."
+    if orca plugin dev load "$plugin_dir"; then
+      success "Loaded '${pname}' into Orca"
+    else
+      local rc=$?
+      if [ "$rc" -eq 3 ]; then
+        warn "Orca requires your explicit approval to grant capabilities for '${pname}'."
+        warn "Review the capabilities printed above, then approve in Orca → Settings → Plugins or re-run with --approve <fingerprint>."
+      else
+        warn "orca plugin dev load exited with code ${rc} for '${pname}'."
+      fi
+    fi
+  done
+}
+
 printf "${C_BOLD}Antigravity Mobile Simulators — Installer${C_RESET}\n"
-printf "${C_DIM}Target directory: %s (%s mode)${C_RESET}\n\n" "$TARGET_DIR" "$MODE"
+printf "${C_DIM}Host: %s · Target directory: %s (%s mode)${C_RESET}\n\n" "$HOST" "$TARGET_DIR" "$MODE"
 
 check_node
 
-if [ "$INSTALL_IOS" = true ]; then
-  install_ios_plugin
+if [ "$HOST" = "antigravity" ] || [ "$HOST" = "all" ]; then
+  if [ "$INSTALL_IOS" = true ]; then
+    install_ios_plugin
+  fi
+
+  if [ "$INSTALL_ANDROID" = true ]; then
+    install_android_plugin
+  fi
 fi
 
-if [ "$INSTALL_ANDROID" = true ]; then
-  install_android_plugin
+if [ "$HOST" = "orca" ] || [ "$HOST" = "all" ]; then
+  install_orca_plugins
 fi
 
 printf "\n${C_GREEN}${C_BOLD}Done! Installation complete.${C_RESET}\n"
+if [ "$HOST" = "antigravity" ] || [ "$HOST" = "all" ]; then
 cat <<EOF
 
 Next steps inside Antigravity:
@@ -304,6 +384,19 @@ Next steps inside Antigravity:
      (If Antigravity was already open before first install, restart Antigravity once to discover new plugins.)
   2. Open the live pane from the left sidebar ("iOS Simulator" / "Android Emulator"), the side pane "+" menu,
      or simply ask Antigravity: "Open iOS Simulator" / "Open Android Emulator".
-  3. Run diagnostics anytime:
-     ./scripts/doctor.sh
+EOF
+fi
+if [ "$HOST" = "orca" ] || [ "$HOST" = "all" ]; then
+cat <<EOF
+
+Next steps inside Orca:
+  1. Open the right sidebar in Orca and click the "Android Emulator" or "iOS Simulator" icon.
+  2. Enable the bundled MCP server(s) in Orca → Settings → MCP servers → From plugins
+     (http://127.0.0.1:47921/mcp for Android, http://127.0.0.1:47922/mcp for iOS) so Claude Code, Codex,
+     Gemini, or Cursor can drive your emulators directly.
+EOF
+fi
+cat <<EOF
+  • Run diagnostics anytime:
+    ./scripts/doctor.sh
 EOF

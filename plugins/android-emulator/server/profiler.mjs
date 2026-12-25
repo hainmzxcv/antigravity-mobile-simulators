@@ -985,7 +985,14 @@ export class AndroidProfiler {
 
     // Perfetto Automation engine (scenarios, SQL analyzer, baseline diff, anomaly trigger)
     this.automation = new PerfettoAutomation(androidManager, this, dataDir);
-    this.automation.ensureLoaded().catch(() => {});
+    if (process.env.ORCA_PLUGIN_WORKER !== "1") {
+      this.automation.ensureLoaded().catch(() => {});
+    }
+  }
+
+  setDataDir(rootDataDir) {
+    this.dataDir = path.join(rootDataDir, "profiler");
+    this.automation?.setDataDir(rootDataDir);
   }
 
   dispose() {

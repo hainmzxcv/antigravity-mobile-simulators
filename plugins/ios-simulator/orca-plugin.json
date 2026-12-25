@@ -1,0 +1,103 @@
+{
+  "manifestVersion": 2,
+  "execution": "trusted-worker",
+  "id": "ios-simulator",
+  "name": "iOS Simulator",
+  "version": "1.1.0",
+  "description": "Live 60/120fps H.264 macOS iOS Simulator workbench inside Orca with native IndigoHID touch/keyboard, Layout Inspector, Unified Logs, Network Inspector, Hardware Monitor, and Xcode Instruments Profiler.",
+  "author": {
+    "name": "hainm",
+    "url": "https://github.com/hainmzxcv"
+  },
+  "repository": "https://github.com/hainmzxcv/antigravity-mobile-simulators",
+  "homepage": "https://github.com/hainmzxcv/antigravity-mobile-simulators",
+  "license": "MIT",
+  "icon": "assets/icon.png",
+  "engines": {
+    "orca": ">=1.4.291"
+  },
+  "pluginApi": 1,
+  "main": "orca/worker.mjs",
+  "capabilities": [
+    { "kind": "workspace:read" },
+    { "kind": "agent:read" },
+    { "kind": "terminal:send" },
+    { "kind": "notifications:show" },
+    { "kind": "storage:own" },
+    { "kind": "settings:own" }
+  ],
+  "contributes": {
+    "panels": [
+      {
+        "id": "ios-simulator-panel",
+        "title": "iOS Simulator",
+        "icon": {
+          "path": "M7 2h10a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2ZM10.5 5.5h3M10.5 9.5 15 12l-4.5 2.5ZM10 18.5h4",
+          "viewBox": "0 0 24 24",
+          "mode": "stroke"
+        },
+        "entry": "ui/app.html",
+        "ui": "html",
+        "whenHidden": "keep"
+      }
+    ],
+    "commands": [
+      {
+        "id": "ios-simulator.refresh",
+        "title": "iOS Simulator: Refresh Simulator Status"
+      },
+      {
+        "id": "ios-simulator.screenshot",
+        "title": "iOS Simulator: Capture Screenshot"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "device-status",
+        "text": "iOS Sim",
+        "icon": "activity",
+        "tone": "neutral",
+        "tooltip": "iOS Simulator — click to refresh status",
+        "command": "ios-simulator.refresh"
+      }
+    ],
+    "settings": [
+      {
+        "key": "screenshotDir",
+        "title": "Screenshot Save Folder",
+        "description": "Default directory where captured iOS screenshots are saved (leave empty for ~/Desktop).",
+        "type": "string",
+        "default": "",
+        "placeholder": "~/Desktop"
+      },
+      {
+        "key": "videoDir",
+        "title": "Video Recording Save Folder",
+        "description": "Default directory where recorded iOS screen videos are saved (leave empty for ~/Desktop).",
+        "type": "string",
+        "default": "",
+        "placeholder": "~/Desktop"
+      },
+      {
+        "key": "attachToAgentTerminal",
+        "title": "Stage Attached Context in Active Agent Terminal",
+        "description": "When clicking Attach in the panel, stage inspected UI / network / profiler context into the active Orca agent terminal (without pressing Enter) in addition to copying to clipboard.",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "mcpServerEnabled",
+        "title": "Expose Local MCP Server to Orca Agents",
+        "description": "Serve iOS Simulator MCP tools on http://127.0.0.1:47922/mcp so coding agents in Orca can control simulators and share live profiler/network state.",
+        "type": "boolean",
+        "default": true
+      }
+    ],
+    "mcpServers": [
+      {
+        "name": "ios-simulator",
+        "url": "http://127.0.0.1:47922/mcp"
+      }
+    ]
+  }
+}

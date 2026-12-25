@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import crypto from "node:crypto";
+import fsSync from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -7,7 +8,19 @@ import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const ANALYZER_SCRIPT = path.join(__dirname, "perfetto_analyzer.py");
+
+function resolveAnalyzerScript() {
+  const candidates = [
+    process.env.AGY_PERFETTO_ANALYZER,
+    path.join(__dirname, "perfetto_analyzer.py"),
+    path.resolve(__dirname, "../server/perfetto_analyzer.py"),
+  ].filter(Boolean);
+  for (const p of candidates) {
+    if (fsSync.existsSync(p)) return p;
+  }
+  return path.join(__dirname, "perfetto_analyzer.py");
+}
+const ANALYZER_SCRIPT = resolveAnalyzerScript();
 
 const EXEC_ENV = {
   ...process.env,
@@ -683,6 +696,26 @@ export class PerfettoAutomation {
     this.activeRun = null;
     this.cancelRequested = false;
     this._anomalyBusy = false;
+    this.onEvent = null;
+  }
+
+  setDataDir(rootDataDir) {
+    this.dataDir = path.join(rootDataDir, "profiler");
+    this.scenariosFile = path.join(this.dataDir, "scenarios.json");
+    this.runsFile = path.join(this.dataDir, "automation_runs.json");
+    this.baselinesFile = path.join(this.dataDir, "baselines.json");
+    this.autoTriggerFile = path.join(this.dataDir, "auto_trigger.json");
+    this.loaded = false;
+  }
+
+  _emitEvent(event) {
+    if (typeof this.onEvent === "function") {
+      try {
+        this.onEvent(event);
+      } catch {
+        // ignore listener errors
+      }
+    }
   }
 
   async ensureLoaded() {
@@ -1166,6 +1199,8 @@ export class PerfettoAutomation {
       code: "perfetto_auto",
       label: `Auto ${scenario.name} · ${String(run.budget?.status || "done").toUpperCase()}`,
     });
+
+    this._emitEvent({ type: "run_complete", run, cancelled });
 
     return { ok: true, cancelled, run };
   }

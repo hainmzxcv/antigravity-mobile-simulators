@@ -9,6 +9,11 @@ plugins/ios-simulator/bin/sim-profiler
 plugins/android-emulator/data/
 plugins/ios-simulator/data/
 
+# Orca local dev artifacts (generated types and panel shots)
+.orca/
+plugins/android-emulator/.orca/
+plugins/ios-simulator/.orca/
+
 # OS & Editor files
 .DS_Store
 Thumbs.db

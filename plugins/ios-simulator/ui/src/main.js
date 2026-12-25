@@ -1,8 +1,8 @@
 import {
-  App,
   applyDocumentTheme,
   applyHostStyleVariables,
 } from "@modelcontextprotocol/ext-apps";
+import { createHostApp, createHostWebSocket } from "./host_bridge.js";
 import {
   NET_METHOD_OPTIONS,
   NET_SORT_OPTIONS,
@@ -277,7 +277,7 @@ const canvasCtx = els.liveCanvas.getContext("2d", {
   alpha: false,
 });
 
-const app = new App({ name: "iOS Simulator", version: "1.1.0" }, {});
+const app = createHostApp({ name: "iOS Simulator", version: "1.1.0" });
 
 let toastTimer = null;
 function sanitizeToastMessage(msg) {
@@ -1838,7 +1838,7 @@ function startNativeWsStream(udid) {
 
   let ws;
   try {
-    ws = new WebSocket(url);
+    ws = createHostWebSocket(url);
   } catch (err) {
     fallbackToJpeg(`WebSocket blocked (${err.message})`);
     return;

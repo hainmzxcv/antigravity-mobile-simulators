@@ -172,6 +172,32 @@ else
   warn "android-emulator plugin is not installed in ${TARGET_DIR}"
 fi
 
+# 4. Orca Desktop integration (optional)
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+printf "\n${C_BOLD}4. Orca Desktop Integration (Optional)${C_RESET}\n"
+if command -v orca >/dev/null 2>&1; then
+  ORCA_VER="$(orca --version 2>/dev/null | head -n 1 || echo "detected")"
+  ok "Orca CLI found (${ORCA_VER})"
+  for p in android-emulator ios-simulator; do
+    pdir="${REPO_ROOT}/plugins/${p}"
+    if [ -f "${pdir}/orca-plugin.json" ]; then
+      if [ -f "${pdir}/orca/worker.mjs" ] && orca plugin validate "${pdir}" --json >/dev/null 2>&1; then
+        ok "Orca manifest & worker valid for ${p}"
+      else
+        warn "Orca bundle missing or invalid for ${p} (run: npm run build)"
+      fi
+    fi
+  done
+  if orca status --json >/dev/null 2>&1; then
+    ok "Orca Desktop daemon reachable"
+  else
+    printf "  ${C_DIM}• Orca Desktop is not currently running (start Orca to load plugins)${C_RESET}\n"
+  fi
+else
+  printf "  ${C_DIM}• Orca CLI not detected (optional — only needed if using Orca Desktop)${C_RESET}\n"
+fi
+
 printf "\n${C_BOLD}Summary:${C_RESET} %d error(s), %d warning(s)\n" "$ISSUES" "$WARNINGS"
 if [ "$ISSUES" -gt 0 ]; then
   exit 1

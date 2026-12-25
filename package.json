@@ -1,0 +1,24 @@
+{
+  "name": "antigravity-mobile-simulators",
+  "version": "1.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Mobile Simulator & Emulator plugins for Antigravity IDE and Orca (Android Emulator & iOS Simulator)",
+  "scripts": {
+    "build:android": "npm --prefix plugins/android-emulator run build",
+    "build:ios": "npm --prefix plugins/ios-simulator run build:ui && npm --prefix plugins/ios-simulator run build:orca",
+    "build": "npm run build:android && npm run build:ios",
+    "validate:orca": "orca plugin validate plugins/android-emulator --json && orca plugin validate plugins/ios-simulator --json",
+    "test:orca": "orca plugin test plugins/android-emulator && orca plugin test plugins/ios-simulator"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/ext-apps": "^1.7.5",
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "uplot": "^1.6.32",
+    "ws": "^8.23.4",
+    "zod": "^3.25.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  }
+}

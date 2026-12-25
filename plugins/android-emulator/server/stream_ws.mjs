@@ -1021,6 +1021,7 @@ export class AndroidStreamServer {
     this.httpServer = null;
     this.wss = null;
     this.port = null;
+    this.virtualMode = false;
     this.streams = new Map(); // serial -> ScrcpyH264Stream
     this.eventClients = new Set(); // WS clients subscribed to ?channel=events
     this._watcherTimer = null;
@@ -1028,7 +1029,19 @@ export class AndroidStreamServer {
     this._watching = false;
   }
 
+  enableVirtualMode() {
+    this.virtualMode = true;
+    return this.getConnectionInfo();
+  }
+
   getConnectionInfo() {
+    if (this.virtualMode) {
+      return {
+        port: 0,
+        wsOrigin: "orca://stream",
+        virtual: true,
+      };
+    }
     if (!this.port) return null;
     return {
       port: this.port,
@@ -1133,195 +1146,24 @@ export class AndroidStreamServer {
       res.end(JSON.stringify({ ok: true, service: "antigravity-android-emulator-stream" }));
     });
 
+    // Bind the HTTP port BEFORE attaching WebSocketServer so EADDRINUSE retries on
+    // 47821..47839 do not trigger an unhandled 'error' event on `this.wss`.
+    await this._listenPreferredPort();
+
     this.wss = new WebSocketServer({ server: this.httpServer, perMessageDeflate: false });
+    this.wss.on("error", () => {
+      // Handled via httpServer lifecycle; prevent uncaught error event crashes
+    });
 
     this.wss.on("connection", async (ws, req) => {
       try {
         const url = new URL(req.url || "/", "http://127.0.0.1");
-        const channel = url.searchParams.get("channel");
-
-        // Multi-instance Event Sync Channel (?channel=events)
-        if (channel === "events") {
-          this.eventClients.add(ws);
-          this._updateWatcher();
-          if (ws.readyState === 1) {
-            ws.send(JSON.stringify({ type: "events_ready", ts: Date.now() }));
-          }
-          ws.on("close", () => {
-            this.eventClients.delete(ws);
-            this._updateWatcher();
-          });
-          ws.on("error", () => {
-            this.eventClients.delete(ws);
-            this._updateWatcher();
-          });
-          return;
-        }
-
-        const serial = url.searchParams.get("serial");
-        const fps = clamp(Number(url.searchParams.get("fps")) || 60, 15, 120);
-        const maxSize = clamp(Number(url.searchParams.get("maxSize")) || 1600, 480, 1920);
-        if (!serial) {
-          ws.close(1008, "Missing serial");
-          return;
-        }
-
-        // Reject connections immediately if device is shutting down or already offline
-        if (this.manager.stoppingSerials?.has(serial)) {
-          if (ws.readyState === 1) {
-            ws.send(JSON.stringify({ type: "device_stopped", serial, reason: "AVD stopping" }));
-          }
-          ws.close(1000, "AVD stopping");
-          return;
-        }
-        const stateRes = await this.manager.adb(serial, ["get-state"], { timeout: 2500 }).catch(() => null);
-        if (!stateRes || stateRes.stdout.trim() !== "device") {
-          if (ws.readyState === 1) {
-            ws.send(JSON.stringify({ type: "device_stopped", serial, reason: "Device offline" }));
-          }
-          ws.close(1000, "Device offline");
-          return;
-        }
-
-        const display = await this.manager.getDisplayInfo(serial).catch(() => null);
-        let stream = this.streams.get(serial);
-        if (!stream) {
-          stream = new ScrcpyH264Stream(serial, this.manager, { fps, maxSize });
-          stream.onDeviceOffline = (offSerial) => {
-            this.stopForSerial(offSerial, { notify: true, reason: "Device went offline" });
-          };
-          this.streams.set(serial, stream);
-        } else if (fps !== stream.fps) {
-          stream.setFps(fps);
-        }
-
-        if (ws.readyState === 1) {
-          ws.send(
-            JSON.stringify({
-              type: "meta",
-              serial,
-              display,
-              videoWidth: stream.videoWidth,
-              videoHeight: stream.videoHeight,
-              fps: stream.fps,
-              maxSize: stream.maxSize,
-            })
-          );
-        }
-
-        ws._downPointers = new Set();
-        stream.addClient(ws);
-        this._updateWatcher();
-
-        ws.on("message", async (raw) => {
-          let msg;
-          try {
-            msg = JSON.parse(raw.toString("utf8"));
-          } catch {
-            return;
-          }
-
-          if (msg.type === "touch") {
-            const pid = msg.pointerId ?? 1;
-            if (msg.phase === "u") ws._downPointers.delete(pid);
-            else ws._downPointers.add(pid);
-            stream.sendTouch(msg.phase, pid, msg.rx, msg.ry);
-            return;
-          }
-          if (msg.type === "touch2") {
-            if (msg.phase === "u") {
-              ws._downPointers.delete(1);
-              ws._downPointers.delete(2);
-            } else {
-              ws._downPointers.add(1);
-              ws._downPointers.add(2);
-            }
-            stream.sendTouch(msg.phase, 1, msg.rx1, msg.ry1);
-            stream.sendTouch(msg.phase, 2, msg.rx2, msg.ry2);
-            return;
-          }
-          if (msg.type === "scroll") {
-            stream.sendScroll(msg.rx, msg.ry, msg.hscroll, msg.vscroll);
-            return;
-          }
-          if (msg.type === "key") {
-            if (msg.phase) {
-              stream.sendKeycode(msg.phase, msg.keycode, msg.metaState || 0);
-            } else {
-              stream.sendKeyPress(msg.keycode, msg.metaState || 0);
-            }
-            return;
-          }
-          if (msg.type === "text") {
-            if (!stream.sendText(msg.text)) {
-              this.manager.typeText(serial, { text: msg.text }).catch(() => {});
-            }
-            return;
-          }
-          if (msg.type === "button") {
-            const b = String(msg.button || "").toLowerCase();
-            if (
-              b === "notifications" ||
-              b === "notification-shade" ||
-              b === "toggle-notifications" ||
-              b === "quick-settings" ||
-              b === "settings-panel" ||
-              b === "toggle-quick-settings"
-            ) {
-              const quickSettings = b === "quick-settings" || b === "settings-panel" || b === "toggle-quick-settings";
-              this.manager.toggleNotificationShade(serial, { quickSettings, stream }).catch(() => {});
-              return;
-            }
-            const ok = stream.sendHardwareButton(msg.button, msg.state, msg.holdMs || 0);
-            if (!ok) {
-              this.manager.pressButton(serial, { button: msg.button, longPress: (msg.holdMs || 0) >= 500 }).catch(() => {});
-            }
-            return;
-          }
-          if (msg.type === "setFps") {
-            stream.setFps(msg.fps);
-            if (ws.readyState === 1) {
-              ws.send(JSON.stringify({ type: "meta", serial, fps: stream.fps, maxSize: stream.maxSize }));
-            }
-            return;
-          }
-          if (msg.type === "setMaxSize") {
-            stream.setMaxSize(msg.maxSize);
-            return;
-          }
-          if (msg.type === "restart") {
-            stream.restart();
-            return;
-          }
-          if (msg.type === "interact") {
-            try {
-              const result = await this.handleInteract(serial, msg, stream);
-              if (msg.reqId && ws.readyState === 1) {
-                ws.send(JSON.stringify({ type: "ack", reqId: msg.reqId, ok: true, result }));
-              }
-            } catch (err) {
-              if (msg.reqId && ws.readyState === 1) {
-                ws.send(JSON.stringify({ type: "ack", reqId: msg.reqId, ok: false, error: err.message }));
-              }
-            }
-          }
-        });
-
-        ws.on("close", () => {
-          // Release any held touch contacts on disconnect
-          for (const pid of ws._downPointers || []) {
-            stream.sendTouch("u", pid, 0.5, 0.5);
-          }
-          ws._downPointers?.clear();
-          stream.removeClient(ws);
-          this._updateWatcher();
-        });
+        const params = Object.fromEntries(url.searchParams.entries());
+        await this.attachClient(ws, params);
       } catch (err) {
         ws.close(1011, err.message);
       }
     });
-
-    await this._listenPreferredPort();
 
     const cleanup = () => this.dispose();
     process.once("SIGINT", cleanup);
@@ -1329,6 +1171,191 @@ export class AndroidStreamServer {
     process.once("exit", cleanup);
 
     return this.port;
+  }
+
+  async attachClient(ws, params = {}) {
+    try {
+      const channel = params.channel || null;
+
+      // Multi-instance Event Sync Channel (?channel=events)
+      if (channel === "events") {
+        this.eventClients.add(ws);
+        this._updateWatcher();
+        if (ws.readyState === 1) {
+          ws.send(JSON.stringify({ type: "events_ready", ts: Date.now() }));
+        }
+        ws.on("close", () => {
+          this.eventClients.delete(ws);
+          this._updateWatcher();
+        });
+        ws.on("error", () => {
+          this.eventClients.delete(ws);
+          this._updateWatcher();
+        });
+        return;
+      }
+
+      const serial = params.serial || null;
+      const fps = clamp(Number(params.fps) || 60, 15, 120);
+      const maxSize = clamp(Number(params.maxSize) || 1600, 480, 1920);
+      if (!serial) {
+        ws.close(1008, "Missing serial");
+        return;
+      }
+
+      // Reject connections immediately if device is shutting down or already offline
+      if (this.manager.stoppingSerials?.has(serial)) {
+        if (ws.readyState === 1) {
+          ws.send(JSON.stringify({ type: "device_stopped", serial, reason: "AVD stopping" }));
+        }
+        ws.close(1000, "AVD stopping");
+        return;
+      }
+      const stateRes = await this.manager.adb(serial, ["get-state"], { timeout: 2500 }).catch(() => null);
+      if (!stateRes || stateRes.stdout.trim() !== "device") {
+        if (ws.readyState === 1) {
+          ws.send(JSON.stringify({ type: "device_stopped", serial, reason: "Device offline" }));
+        }
+        ws.close(1000, "Device offline");
+        return;
+      }
+
+      const display = await this.manager.getDisplayInfo(serial).catch(() => null);
+      let stream = this.streams.get(serial);
+      if (!stream) {
+        stream = new ScrcpyH264Stream(serial, this.manager, { fps, maxSize });
+        stream.onDeviceOffline = (offSerial) => {
+          this.stopForSerial(offSerial, { notify: true, reason: "Device went offline" });
+        };
+        this.streams.set(serial, stream);
+      } else if (fps !== stream.fps) {
+        stream.setFps(fps);
+      }
+
+      if (ws.readyState === 1) {
+        ws.send(
+          JSON.stringify({
+            type: "meta",
+            serial,
+            display,
+            videoWidth: stream.videoWidth,
+            videoHeight: stream.videoHeight,
+            fps: stream.fps,
+            maxSize: stream.maxSize,
+          })
+        );
+      }
+
+      ws._downPointers = new Set();
+      stream.addClient(ws);
+      this._updateWatcher();
+
+      ws.on("message", async (raw) => {
+        let msg;
+        try {
+          msg = JSON.parse(raw.toString("utf8"));
+        } catch {
+          return;
+        }
+
+        if (msg.type === "touch") {
+          const pid = msg.pointerId ?? 1;
+          if (msg.phase === "u") ws._downPointers.delete(pid);
+          else ws._downPointers.add(pid);
+          stream.sendTouch(msg.phase, pid, msg.rx, msg.ry);
+          return;
+        }
+        if (msg.type === "touch2") {
+          if (msg.phase === "u") {
+            ws._downPointers.delete(1);
+            ws._downPointers.delete(2);
+          } else {
+            ws._downPointers.add(1);
+            ws._downPointers.add(2);
+          }
+          stream.sendTouch(msg.phase, 1, msg.rx1, msg.ry1);
+          stream.sendTouch(msg.phase, 2, msg.rx2, msg.ry2);
+          return;
+        }
+        if (msg.type === "scroll") {
+          stream.sendScroll(msg.rx, msg.ry, msg.hscroll, msg.vscroll);
+          return;
+        }
+        if (msg.type === "key") {
+          if (msg.phase) {
+            stream.sendKeycode(msg.phase, msg.keycode, msg.metaState || 0);
+          } else {
+            stream.sendKeyPress(msg.keycode, msg.metaState || 0);
+          }
+          return;
+        }
+        if (msg.type === "text") {
+          if (!stream.sendText(msg.text)) {
+            this.manager.typeText(serial, { text: msg.text }).catch(() => {});
+          }
+          return;
+        }
+        if (msg.type === "button") {
+          const b = String(msg.button || "").toLowerCase();
+          if (
+            b === "notifications" ||
+            b === "notification-shade" ||
+            b === "toggle-notifications" ||
+            b === "quick-settings" ||
+            b === "settings-panel" ||
+            b === "toggle-quick-settings"
+          ) {
+            const quickSettings = b === "quick-settings" || b === "settings-panel" || b === "toggle-quick-settings";
+            this.manager.toggleNotificationShade(serial, { quickSettings, stream }).catch(() => {});
+            return;
+          }
+          const ok = stream.sendHardwareButton(msg.button, msg.state, msg.holdMs || 0);
+          if (!ok) {
+            this.manager.pressButton(serial, { button: msg.button, longPress: (msg.holdMs || 0) >= 500 }).catch(() => {});
+          }
+          return;
+        }
+        if (msg.type === "setFps") {
+          stream.setFps(msg.fps);
+          if (ws.readyState === 1) {
+            ws.send(JSON.stringify({ type: "meta", serial, fps: stream.fps, maxSize: stream.maxSize }));
+          }
+          return;
+        }
+        if (msg.type === "setMaxSize") {
+          stream.setMaxSize(msg.maxSize);
+          return;
+        }
+        if (msg.type === "restart") {
+          stream.restart();
+          return;
+        }
+        if (msg.type === "interact") {
+          try {
+            const result = await this.handleInteract(serial, msg, stream);
+            if (msg.reqId && ws.readyState === 1) {
+              ws.send(JSON.stringify({ type: "ack", reqId: msg.reqId, ok: true, result }));
+            }
+          } catch (err) {
+            if (msg.reqId && ws.readyState === 1) {
+              ws.send(JSON.stringify({ type: "ack", reqId: msg.reqId, ok: false, error: err.message }));
+            }
+          }
+        }
+      });
+
+      ws.on("close", () => {
+        // Release any held touch contacts on disconnect
+        for (const pid of ws._downPointers || []) {
+          stream.sendTouch("u", pid, 0.5, 0.5);
+        }
+        ws._downPointers?.clear();
+        stream.removeClient(ws);
+        this._updateWatcher();
+      });
+    } catch (err) {
+      ws.close(1011, err.message);
+    }
   }
 
   async handleInteract(serial, msg, stream = null) {

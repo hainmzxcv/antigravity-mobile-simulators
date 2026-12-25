@@ -2,13 +2,13 @@
 
 # Antigravity Mobile Simulators
 
-**Live 60/120fps iOS Simulator & Android Emulator plugins built natively for Google Antigravity.**
+**Live 60/120fps iOS Simulator & Android Emulator plugins built natively for Google Antigravity and Orca Desktop.**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 [![Platform](https://img.shields.io/badge/Platform-macOS%20%7C%20Linux-1f2328.svg)](#platform-support)
-[![Antigravity](https://img.shields.io/badge/Antigravity-MCP%20Apps-6366f1.svg)](#architecture)
+[![Hosts](https://img.shields.io/badge/Hosts-Antigravity%20%7C%20Orca-6366f1.svg)](#orca-desktop-integration)
 [![Streaming](https://img.shields.io/badge/Streaming-60%20%2F%20120%20FPS%20H.264-22c55e.svg)](#highlights)
-[![MCP Tools](https://img.shields.io/badge/MCP%20Tools-30%20Tools-f59e0b.svg)](#mcp-tools-reference)
+[![MCP Tools](https://img.shields.io/badge/MCP%20Tools-31%20Tools-f59e0b.svg)](#mcp-tools-reference)
 
 **English** · [Tiếng Việt](./README.vi.md) · [Installation Guide](./docs/INSTALL.md) · [AI Install Prompts](./docs/AI_INSTALL_PROMPTS.md)
 
@@ -145,6 +145,41 @@ Clone https://github.com/hainmzxcv/antigravity-mobile-simulators.git into ~/work
 
 > See **[docs/AI_INSTALL_PROMPTS.md](./docs/AI_INSTALL_PROMPTS.md)** for ready-to-use English & Vietnamese prompts covering single-platform installs, upgrades, diagnostics, and AI-driven mobile QA workflows.
 > See **[docs/INSTALL.md](./docs/INSTALL.md)** for full manual installation, upgrade, uninstall, and troubleshooting instructions.
+
+---
+
+## Orca Desktop Integration
+
+Both plugins ship with official **Orca Plugin Manifest v2** (`orca-plugin.json`, `execution: "trusted-worker"`, `engines.orca: ">=1.4.291"`) and zero-dependency bundled workers (`orca/worker.mjs`) — sharing the exact same AGY Minimal UI, streaming engine, profiler, and network inspector with zero code duplication.
+
+### What You Get in Orca
+
+- **Right-Sidebar Live Panels (`whenHidden: "keep"`)** — Custom Android & iOS sidebar icons, automatic Dark/Light `--orca-*` theme synchronization, and batched 60fps H.264 video + touch/keyboard control routed strictly over Orca's isolated-frame IPC bridge (100% compliant with Orca's session network fence).
+- **Live Status Bar & Command Palette** — Real-time active device status indicator in Orca's status bar plus commands for Refresh Status, Capture Screenshot, and Android Perfetto Cold Startup Benchmark.
+- **1-Click Attach to Active Agent Terminal** — Clicking **Attach** on any UI component, network request, log snippet, or profiler snapshot saves cropped images to `~/.orca-mobile-simulators/<plugin>/attachments/`, copies full context to clipboard, and stages it directly into your active Orca coding agent terminal (Claude Code, Codex, Gemini, Cursor) without pressing Enter.
+- **Bundled Local MCP Servers (`From plugins`)** — Each worker exposes a local Streamable HTTP MCP endpoint (`http://127.0.0.1:47921/mcp` for Android, `http://127.0.0.1:47922/mcp` for iOS) sharing live memory state with the sidebar panel. Enable them in **Orca → Settings → MCP servers → From plugins**.
+- **Native Orca Settings & Notifications** — Configure screenshot/video save folders, agent terminal staging, and MCP server toggle in Orca Settings, and receive desktop notifications when Perfetto Automation benchmarks or Flight Recorder auto-captures finish.
+
+### Installing into Orca
+
+```bash
+# Option 1: Install directly from GitHub via Orca CLI
+orca plugin install https://github.com/hainmzxcv/antigravity-mobile-simulators/tree/main/plugins/android-emulator
+orca plugin install https://github.com/hainmzxcv/antigravity-mobile-simulators/tree/main/plugins/ios-simulator
+
+# Option 2: Install from a local clone (builds UI + Orca workers + validates)
+./scripts/install.sh --all --orca
+
+# Option 3: Install for BOTH Antigravity and Orca at once
+./scripts/install.sh --all --host all --install-deps -y
+
+# Option 4: Contributor live-reload dev mode in Orca
+orca plugin dev load ./plugins/android-emulator
+orca plugin dev load ./plugins/ios-simulator
+```
+
+> Orca will display the exact requested capabilities (`workspace:read`, `agent:read`, `terminal:send`, `notifications:show`, `storage:own`, `settings:own`) for your explicit approval before activating the plugins.
+> All runtime state and auto-compiled iOS native helpers are stored outside the plugin directory in `~/.orca-mobile-simulators/` so Orca's plugin integrity verification is never affected.
 
 ---
 

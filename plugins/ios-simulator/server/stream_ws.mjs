@@ -1,13 +1,10 @@
 import crypto from "node:crypto";
 import { spawn } from "node:child_process";
-import fs from "node:fs";
 import http from "node:http";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { WebSocketServer } from "ws";
+import { resolveNativeBin } from "./native_bins.mjs";
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const STREAMER_BIN = path.resolve(__dirname, "../bin/sim-streamer");
+const getStreamerBin = () => resolveNativeBin("sim-streamer");
 
 const FLAG_KEYFRAME = 0x01;
 const FLAG_CONFIG = 0x02;
@@ -345,8 +342,15 @@ class NativeH264Stream {
     this.buf = Buffer.alloc(0);
     this.lastError = null;
 
+    const streamerBin = getStreamerBin();
+    if (!streamerBin) {
+      this.lastError = "Native sim-streamer binary unavailable";
+      this.notifyError(this.lastError);
+      return;
+    }
+
     const proc = spawn(
-      STREAMER_BIN,
+      streamerBin,
       [
         "--udid",
         this.udid,
@@ -497,8 +501,17 @@ export class LocalStreamServer {
     this.httpServer = null;
     this.wss = null;
     this.port = 0;
+    this.virtualMode = false;
     this.streams = new Map();
-    this.nativeAvailable = fs.existsSync(STREAMER_BIN);
+  }
+
+  get nativeAvailable() {
+    return Boolean(getStreamerBin());
+  }
+
+  enableVirtualMode() {
+    this.virtualMode = true;
+    return this.getConnectionInfo();
   }
 
   async start() {
@@ -525,186 +538,8 @@ export class LocalStreamServer {
           ws._socket.setNoDelay(true);
         }
         const url = new URL(req.url || "/", `http://127.0.0.1:${this.port}`);
-        const token = url.searchParams.get("token") || "";
-        if (!safeTokenEqual(token, this.token)) {
-          ws.close(4001, "Unauthorized");
-          return;
-        }
-        const udid = url.searchParams.get("udid") || "";
-        const fps = Number(url.searchParams.get("fps") || 60);
-        const scale = Number(url.searchParams.get("scale") || 0.55);
-
-        if (!udid) {
-          ws.close(4002, "Missing udid");
-          return;
-        }
-        if (!this.nativeAvailable) {
-          ws.send(JSON.stringify({ type: "error", message: "Native sim-streamer binary unavailable" }));
-          ws.close(4003, "Unavailable");
-          return;
-        }
-
-        // Keep only the active UDID streaming to minimize GPU/CPU load
-        for (const [otherUdid, otherStream] of this.streams.entries()) {
-          if (otherUdid !== udid && otherStream.clients.size === 0) {
-            otherStream.stop();
-            this.streams.delete(otherUdid);
-          }
-        }
-
-        let stream = this.streams.get(udid);
-        if (!stream) {
-          stream = new NativeH264Stream(udid, { fps, scale });
-          this.streams.set(udid, stream);
-        } else {
-          stream.setFps(fps);
-          stream.setScale(scale);
-        }
-
-        stream.addClient(ws);
-
-        // Send current display metadata immediately
-        this.sim
-          .getDisplayInfo(udid)
-          .then((display) => {
-            if (ws.readyState === 1) {
-              ws.send(JSON.stringify({ type: "meta", udid, display, fps: stream.fps, scale: stream.scale }));
-            }
-          })
-          .catch(() => {});
-
-        ws.on("message", async (raw, isBinary) => {
-          if (isBinary) {
-            // Zero-JSON-overhead binary real-time HID channel:
-            //   0x01 (12B): single-finger touch (d/m/u)
-            //   0x02 (20B): two-finger touch (d/m/u)
-            //   0x03 (4B):  raw live hardware keyboard (op=1 down, op=0 up, op=2 tap, byte[2]=USB HID usage)
-            const buf = Buffer.isBuffer(raw) ? raw : Buffer.from(raw);
-            if (buf.length >= 4 && buf[0] === 0x03) {
-              const op = buf[1];
-              const code = buf[2];
-              stream.sendRawKey(code, op);
-              if (op === 1) {
-                if (!ws._downKeys) ws._downKeys = new Set();
-                ws._downKeys.add(code);
-              } else if (op === 0 && ws._downKeys) {
-                ws._downKeys.delete(code);
-              }
-              return;
-            }
-            if (buf.length >= 12 && buf[0] === 0x01) {
-              const phase = buf[1] === 0 ? "d" : buf[1] === 2 ? "u" : "m";
-              const edge = buf[2];
-              const rot = (buf[3] & 0x03) * 90;
-              const rx = buf.readFloatLE(4);
-              const ry = buf.readFloatLE(8);
-              stream.sendTouch1(phase, rx, ry, edge, rot);
-              ws._activeTouch =
-                phase === "u" ? null : { mode: 1, rx, ry, edge, rotation: rot };
-            } else if (buf.length >= 20 && buf[0] === 0x02) {
-              const phase = buf[1] === 0 ? "d" : buf[1] === 2 ? "u" : "m";
-              const rot = (buf[3] & 0x03) * 90;
-              const rx1 = buf.readFloatLE(4);
-              const ry1 = buf.readFloatLE(8);
-              const rx2 = buf.readFloatLE(12);
-              const ry2 = buf.readFloatLE(16);
-              stream.sendTouch2(phase, rx1, ry1, rx2, ry2, rot);
-              ws._activeTouch =
-                phase === "u"
-                  ? null
-                  : { mode: 2, rx1, ry1, rx2, ry2, rotation: rot };
-            }
-            return;
-          }
-          let msg;
-          try {
-            msg = JSON.parse(raw.toString("utf8"));
-          } catch {
-            return;
-          }
-          if (msg.type === "touch") {
-            // Sub-millisecond real-time single-finger IndigoHID touch (d / m / u)
-            const phase = msg.phase === "d" || msg.phase === "u" ? msg.phase : "m";
-            stream.sendTouch1(phase, msg.rx, msg.ry, msg.edge || 0, msg.rotation || 0);
-            ws._activeTouch =
-              phase === "u"
-                ? null
-                : { mode: 1, rx: msg.rx, ry: msg.ry, edge: msg.edge || 0, rotation: msg.rotation || 0 };
-            return;
-          }
-          if (msg.type === "touch2") {
-            // Sub-millisecond real-time two-finger IndigoHID pinch/zoom/pan (d / m / u)
-            const phase = msg.phase === "d" || msg.phase === "u" ? msg.phase : "m";
-            stream.sendTouch2(phase, msg.rx1, msg.ry1, msg.rx2, msg.ry2, msg.rotation || 0);
-            ws._activeTouch =
-              phase === "u"
-                ? null
-                : {
-                    mode: 2,
-                    rx1: msg.rx1,
-                    ry1: msg.ry1,
-                    rx2: msg.rx2,
-                    ry2: msg.ry2,
-                    rotation: msg.rotation || 0,
-                  };
-            return;
-          }
-          if (msg.type === "hidButton") {
-            let ok = false;
-            if (msg.state !== undefined) {
-              ok = stream.sendHardwareButtonState(msg.button, msg.state);
-            } else {
-              ok = stream.sendHardwareButton(msg.button, msg.holdMs);
-            }
-            if (!ok) {
-              this.sim.pressButton(udid, { button: msg.button }).catch(() => {});
-            }
-            return;
-          }
-          if (msg.type === "setFps") {
-            stream.setFps(msg.fps);
-            if (ws.readyState === 1) {
-              ws.send(JSON.stringify({ type: "meta", udid, fps: stream.fps, scale: stream.scale }));
-            }
-          } else if (msg.type === "setScale") {
-            stream.setScale(msg.scale);
-          } else if (msg.type === "keyframe") {
-            ws._awaitingKeyframe = true;
-            stream.requestKeyframe();
-          } else if (msg.type === "interact") {
-            // Ultra-low-latency direct input path bypassing MCP JSON-RPC round-trip
-            try {
-              const result = await this.handleInteract(udid, msg, stream);
-              if (msg.reqId && ws.readyState === 1) {
-                ws.send(JSON.stringify({ type: "ack", reqId: msg.reqId, ok: true, result }));
-              }
-            } catch (err) {
-              if (msg.reqId && ws.readyState === 1) {
-                ws.send(JSON.stringify({ type: "ack", reqId: msg.reqId, ok: false, error: err.message }));
-              }
-            }
-          }
-        });
-
-        ws.on("close", () => {
-          // Never leave a dangling touch contact or pressed hardware key down on disconnect
-          if (ws._downKeys && ws._downKeys.size > 0) {
-            for (const code of ws._downKeys) {
-              stream.sendRawKey(code, 0);
-            }
-            ws._downKeys.clear();
-          }
-          if (ws._activeTouch) {
-            const t = ws._activeTouch;
-            ws._activeTouch = null;
-            if (t.mode === 1) {
-              stream.sendTouch1("u", t.rx, t.ry, t.edge, t.rotation);
-            } else if (t.mode === 2) {
-              stream.sendTouch2("u", t.rx1, t.ry1, t.rx2, t.ry2, t.rotation);
-            }
-          }
-          stream.removeClient(ws);
-        });
+        const params = Object.fromEntries(url.searchParams.entries());
+        this.attachClient(ws, params, { skipAuth: false });
       } catch (err) {
         ws.close(1011, err.message);
       }
@@ -725,6 +560,195 @@ export class LocalStreamServer {
     process.once("exit", cleanup);
 
     return this.port;
+  }
+
+  attachClient(ws, params = {}, { skipAuth = false } = {}) {
+    try {
+      if (!skipAuth) {
+        const token = params.token || "";
+        if (!safeTokenEqual(token, this.token)) {
+          ws.close(4001, "Unauthorized");
+          return;
+        }
+      }
+      const udid = params.udid || "";
+      const fps = Number(params.fps || 60);
+      const scale = Number(params.scale || 0.55);
+
+      if (!udid) {
+        ws.close(4002, "Missing udid");
+        return;
+      }
+      if (!this.nativeAvailable) {
+        ws.send(JSON.stringify({ type: "error", message: "Native sim-streamer binary unavailable" }));
+        ws.close(4003, "Unavailable");
+        return;
+      }
+
+      // Keep only the active UDID streaming to minimize GPU/CPU load
+      for (const [otherUdid, otherStream] of this.streams.entries()) {
+        if (otherUdid !== udid && otherStream.clients.size === 0) {
+          otherStream.stop();
+          this.streams.delete(otherUdid);
+        }
+      }
+
+      let stream = this.streams.get(udid);
+      if (!stream) {
+        stream = new NativeH264Stream(udid, { fps, scale });
+        this.streams.set(udid, stream);
+      } else {
+        stream.setFps(fps);
+        stream.setScale(scale);
+      }
+
+      stream.addClient(ws);
+
+      // Send current display metadata immediately
+      this.sim
+        .getDisplayInfo(udid)
+        .then((display) => {
+          if (ws.readyState === 1) {
+            ws.send(JSON.stringify({ type: "meta", udid, display, fps: stream.fps, scale: stream.scale }));
+          }
+        })
+        .catch(() => {});
+
+      ws.on("message", async (raw, isBinary) => {
+        if (isBinary) {
+          // Zero-JSON-overhead binary real-time HID channel:
+          //   0x01 (12B): single-finger touch (d/m/u)
+          //   0x02 (20B): two-finger touch (d/m/u)
+          //   0x03 (4B):  raw live hardware keyboard (op=1 down, op=0 up, op=2 tap, byte[2]=USB HID usage)
+          const buf = Buffer.isBuffer(raw) ? raw : Buffer.from(raw);
+          if (buf.length >= 4 && buf[0] === 0x03) {
+            const op = buf[1];
+            const code = buf[2];
+            stream.sendRawKey(code, op);
+            if (op === 1) {
+              if (!ws._downKeys) ws._downKeys = new Set();
+              ws._downKeys.add(code);
+            } else if (op === 0 && ws._downKeys) {
+              ws._downKeys.delete(code);
+            }
+            return;
+          }
+          if (buf.length >= 12 && buf[0] === 0x01) {
+            const phase = buf[1] === 0 ? "d" : buf[1] === 2 ? "u" : "m";
+            const edge = buf[2];
+            const rot = (buf[3] & 0x03) * 90;
+            const rx = buf.readFloatLE(4);
+            const ry = buf.readFloatLE(8);
+            stream.sendTouch1(phase, rx, ry, edge, rot);
+            ws._activeTouch =
+              phase === "u" ? null : { mode: 1, rx, ry, edge, rotation: rot };
+          } else if (buf.length >= 20 && buf[0] === 0x02) {
+            const phase = buf[1] === 0 ? "d" : buf[1] === 2 ? "u" : "m";
+            const rot = (buf[3] & 0x03) * 90;
+            const rx1 = buf.readFloatLE(4);
+            const ry1 = buf.readFloatLE(8);
+            const rx2 = buf.readFloatLE(12);
+            const ry2 = buf.readFloatLE(16);
+            stream.sendTouch2(phase, rx1, ry1, rx2, ry2, rot);
+            ws._activeTouch =
+              phase === "u"
+                ? null
+                : { mode: 2, rx1, ry1, rx2, ry2, rotation: rot };
+          }
+          return;
+        }
+        let msg;
+        try {
+          msg = JSON.parse(raw.toString("utf8"));
+        } catch {
+          return;
+        }
+        if (msg.type === "touch") {
+          // Sub-millisecond real-time single-finger IndigoHID touch (d / m / u)
+          const phase = msg.phase === "d" || msg.phase === "u" ? msg.phase : "m";
+          stream.sendTouch1(phase, msg.rx, msg.ry, msg.edge || 0, msg.rotation || 0);
+          ws._activeTouch =
+            phase === "u"
+              ? null
+              : { mode: 1, rx: msg.rx, ry: msg.ry, edge: msg.edge || 0, rotation: msg.rotation || 0 };
+          return;
+        }
+        if (msg.type === "touch2") {
+          // Sub-millisecond real-time two-finger IndigoHID pinch/zoom/pan (d / m / u)
+          const phase = msg.phase === "d" || msg.phase === "u" ? msg.phase : "m";
+          stream.sendTouch2(phase, msg.rx1, msg.ry1, msg.rx2, msg.ry2, msg.rotation || 0);
+          ws._activeTouch =
+            phase === "u"
+              ? null
+              : {
+                  mode: 2,
+                  rx1: msg.rx1,
+                  ry1: msg.ry1,
+                  rx2: msg.rx2,
+                  ry2: msg.ry2,
+                  rotation: msg.rotation || 0,
+                };
+          return;
+        }
+        if (msg.type === "hidButton") {
+          let ok = false;
+          if (msg.state !== undefined) {
+            ok = stream.sendHardwareButtonState(msg.button, msg.state);
+          } else {
+            ok = stream.sendHardwareButton(msg.button, msg.holdMs);
+          }
+          if (!ok) {
+            this.sim.pressButton(udid, { button: msg.button }).catch(() => {});
+          }
+          return;
+        }
+        if (msg.type === "setFps") {
+          stream.setFps(msg.fps);
+          if (ws.readyState === 1) {
+            ws.send(JSON.stringify({ type: "meta", udid, fps: stream.fps, scale: stream.scale }));
+          }
+        } else if (msg.type === "setScale") {
+          stream.setScale(msg.scale);
+        } else if (msg.type === "keyframe") {
+          ws._awaitingKeyframe = true;
+          stream.requestKeyframe();
+        } else if (msg.type === "interact") {
+          // Ultra-low-latency direct input path bypassing MCP JSON-RPC round-trip
+          try {
+            const result = await this.handleInteract(udid, msg, stream);
+            if (msg.reqId && ws.readyState === 1) {
+              ws.send(JSON.stringify({ type: "ack", reqId: msg.reqId, ok: true, result }));
+            }
+          } catch (err) {
+            if (msg.reqId && ws.readyState === 1) {
+              ws.send(JSON.stringify({ type: "ack", reqId: msg.reqId, ok: false, error: err.message }));
+            }
+          }
+        }
+      });
+
+      ws.on("close", () => {
+        // Never leave a dangling touch contact or pressed hardware key down on disconnect
+        if (ws._downKeys && ws._downKeys.size > 0) {
+          for (const code of ws._downKeys) {
+            stream.sendRawKey(code, 0);
+          }
+          ws._downKeys.clear();
+        }
+        if (ws._activeTouch) {
+          const t = ws._activeTouch;
+          ws._activeTouch = null;
+          if (t.mode === 1) {
+            stream.sendTouch1("u", t.rx, t.ry, t.edge, t.rotation);
+          } else if (t.mode === 2) {
+            stream.sendTouch2("u", t.rx1, t.ry1, t.rx2, t.ry2, t.rotation);
+          }
+        }
+        stream.removeClient(ws);
+      });
+    } catch (err) {
+      ws.close(1011, err.message);
+    }
   }
 
   async handleInteract(udid, msg, stream = null) {
@@ -805,7 +829,18 @@ export class LocalStreamServer {
   }
 
   getConnectionInfo() {
-    if (!this.port || !this.nativeAvailable) return null;
+    if (!this.nativeAvailable) return null;
+    if (this.virtualMode) {
+      return {
+        wsOrigin: "orca://stream",
+        wsUrl: "orca://stream",
+        wsToken: "orca-ipc",
+        supportedFps: [30, 60, 120],
+        codec: "h264-avcc",
+        virtual: true,
+      };
+    }
+    if (!this.port) return null;
     return {
       wsOrigin: `ws://127.0.0.1:${this.port}`,
       wsUrl: `ws://127.0.0.1:${this.port}`,
