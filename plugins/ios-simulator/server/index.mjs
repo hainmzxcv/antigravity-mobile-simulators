@@ -18,6 +18,7 @@ import { SimulatorManager } from "./simulator.mjs";
 import { LocalStreamServer } from "./stream_ws.mjs";
 import { IosProfiler } from "./profiler.mjs";
 import { ensureNativeHelpers, setNativeBinDir } from "./native_bins.mjs";
+import { createPluginUpdateManager, normalizeUpdateChannel } from "./update_manager.mjs";
 
 const execFileAsync = promisify(execFile);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -37,6 +38,14 @@ function resolveDefaultDataDir() {
 let activeDataDir = resolveDefaultDataDir();
 const getSettingsPath = () => path.join(activeDataDir, "settings.json");
 const DEFAULT_CAPTURE_DIR = path.join(os.homedir(), "Desktop");
+
+const updateManager = createPluginUpdateManager({
+  pluginId: "ios-simulator",
+  displayName: "iOS Simulator",
+  pluginRootDir: path.resolve(__dirname, ".."),
+  getDataDir: () => activeDataDir,
+  log: (msg) => console.error(`[ios-simulator][updater] ${msg}`),
+});
 
 function resolveUserDir(rawPath, fallback = DEFAULT_CAPTURE_DIR) {
   let s = String(rawPath || "").trim();
@@ -67,6 +76,12 @@ async function loadPluginSettings() {
   }
   const screenshotDir = resolveUserDir(saved.screenshotDir, DEFAULT_CAPTURE_DIR);
   const videoDir = resolveUserDir(saved.videoDir, DEFAULT_CAPTURE_DIR);
+  const updateChannel = normalizeUpdateChannel(saved.updateChannel);
+  const autoCheckUpdates = saved.autoCheckUpdates !== false;
+  const dismissedUpdateVersion =
+    typeof saved.dismissedUpdateVersion === "string" && saved.dismissedUpdateVersion.trim()
+      ? saved.dismissedUpdateVersion.trim()
+      : null;
   return {
     screenshotDir,
     videoDir,
@@ -74,6 +89,9 @@ async function loadPluginSettings() {
     videoDirDisplay: formatDisplayDir(videoDir),
     defaultDir: DEFAULT_CAPTURE_DIR,
     defaultDirDisplay: formatDisplayDir(DEFAULT_CAPTURE_DIR),
+    updateChannel,
+    autoCheckUpdates,
+    dismissedUpdateVersion,
   };
 }
 
@@ -85,6 +103,16 @@ async function savePluginSettings(patch = {}) {
       : current.screenshotDir;
   const nextVideo =
     patch.videoDir !== undefined ? resolveUserDir(patch.videoDir, DEFAULT_CAPTURE_DIR) : current.videoDir;
+  const nextChannel =
+    patch.updateChannel !== undefined ? normalizeUpdateChannel(patch.updateChannel) : current.updateChannel;
+  const nextAutoCheck =
+    patch.autoCheckUpdates !== undefined ? Boolean(patch.autoCheckUpdates) : current.autoCheckUpdates;
+  const nextDismissed =
+    patch.dismissedUpdateVersion !== undefined
+      ? (typeof patch.dismissedUpdateVersion === "string" && patch.dismissedUpdateVersion.trim()
+          ? patch.dismissedUpdateVersion.trim()
+          : null)
+      : current.dismissedUpdateVersion;
 
   for (const [label, dir] of [
     ["Screenshot folder", nextScreenshot],
@@ -104,7 +132,17 @@ async function savePluginSettings(patch = {}) {
   await fs.mkdir(path.dirname(settingsPath), { recursive: true });
   await fs.writeFile(
     settingsPath,
-    JSON.stringify({ screenshotDir: nextScreenshot, videoDir: nextVideo }, null, 2),
+    JSON.stringify(
+      {
+        screenshotDir: nextScreenshot,
+        videoDir: nextVideo,
+        updateChannel: nextChannel,
+        autoCheckUpdates: nextAutoCheck,
+        dismissedUpdateVersion: nextDismissed,
+      },
+      null,
+      2
+    ),
     "utf8"
   );
   return loadPluginSettings();
@@ -199,7 +237,7 @@ function saveComponentSnapshot({ base64, mimeType = "image/png", label = "iOS Co
 
 const server = new McpServer({
   name: "ios-simulator",
-  version: "1.1.0",
+  version: "1.2.0",
 });
 
 // Capture all registered tools (both server.registerTool and registerAppTool) so Orca's
@@ -1209,6 +1247,10 @@ server.registerTool(
         "save_settings",
         "pick_folder",
         "open_folder",
+        "get_update_info",
+        "check_update",
+        "install_update",
+        "get_update_status",
       ]),
       x: z.number().optional(),
       y: z.number().optional(),
@@ -1251,6 +1293,53 @@ server.registerTool(
       if (action === "open_folder") {
         const opened = await openHostFolder(args.payload?.path);
         return { content: [{ type: "text", text: "ok" }], structuredContent: { ok: true, action, result: opened } };
+      }
+      if (action === "get_update_info") {
+        const [settings, installStatus] = await Promise.all([
+          loadPluginSettings(),
+          updateManager.getInstallStatus(),
+        ]);
+        return {
+          content: [{ type: "text", text: "ok" }],
+          structuredContent: {
+            ok: true,
+            action,
+            result: {
+              info: updateManager.getInfo(),
+              installStatus,
+              settings,
+            },
+          },
+        };
+      }
+      if (action === "check_update") {
+        const settings = await loadPluginSettings();
+        const channel = normalizeUpdateChannel(args.payload?.channel ?? settings.updateChannel);
+        const force = Boolean(args.payload?.force);
+        const [update, installStatus] = await Promise.all([
+          updateManager.checkForUpdates({ channel, force }),
+          updateManager.getInstallStatus(),
+        ]);
+        return {
+          content: [{ type: "text", text: update.status }],
+          structuredContent: { ok: true, action, result: { update, installStatus } },
+        };
+      }
+      if (action === "install_update") {
+        const settings = await loadPluginSettings();
+        const channel = normalizeUpdateChannel(args.payload?.channel ?? settings.updateChannel);
+        const installStatus = await updateManager.startUpdate({ channel });
+        return {
+          content: [{ type: "text", text: installStatus.status }],
+          structuredContent: { ok: true, action, result: { installStatus } },
+        };
+      }
+      if (action === "get_update_status") {
+        const installStatus = await updateManager.getInstallStatus();
+        return {
+          content: [{ type: "text", text: installStatus.status }],
+          structuredContent: { ok: true, action, result: { installStatus } },
+        };
       }
       let result = {};
       switch (action) {
@@ -1512,7 +1601,7 @@ function isDirectCliEntry() {
 
 export const pluginRuntime = {
   name: "ios-simulator",
-  version: "1.1.0",
+  version: "1.2.0",
   manager: sim,
   streamServer,
   profiler,
@@ -1557,7 +1646,7 @@ export const pluginRuntime = {
   createMcpServer({ includeAppTools = false } = {}) {
     const mcp = new McpServer({
       name: "ios-simulator",
-      version: "1.1.0",
+      version: "1.2.0",
     });
     for (const [name, entry] of registeredTools.entries()) {
       const vis = entry.config?._meta?.ui?.visibility;
@@ -1572,6 +1661,7 @@ export const pluginRuntime = {
   getComponentSnapshot,
   loadPluginSettings,
   savePluginSettings,
+  updateManager,
   dispose() {
     profiler.dispose();
     streamServer.dispose();

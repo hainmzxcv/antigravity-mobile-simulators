@@ -1,0 +1,146 @@
+name: Release Plugins
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to publish (e.g. v1.2.0 or v1.3.0-beta.1)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build & Publish GitHub Release
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve release tag
+        id: meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ inputs.tag }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          VERSION="${TAG#v}"
+          if [[ ! "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Tag '$TAG' is not a valid semver tag (expected vX.Y.Z or vX.Y.Z-beta.1)"
+            exit 1
+          fi
+          PRERELEASE="false"
+          if [[ "$VERSION" == *-* ]]; then
+            PRERELEASE="true"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "prerelease=${PRERELEASE}" >> "$GITHUB_OUTPUT"
+
+      - name: Verify manifest versions match tag
+        shell: bash
+        run: |
+          node -e '
+            const fs = require("fs");
+            const expected = process.env.EXPECTED_VERSION;
+            const manifests = [
+              "package.json",
+              "plugins/android-emulator/plugin.json",
+              "plugins/android-emulator/package.json",
+              "plugins/android-emulator/orca-plugin.json",
+              "plugins/ios-simulator/plugin.json",
+              "plugins/ios-simulator/package.json",
+              "plugins/ios-simulator/orca-plugin.json",
+            ];
+            for (const file of manifests) {
+              const v = JSON.parse(fs.readFileSync(file, "utf8")).version;
+              if (v !== expected) {
+                console.error(`Version mismatch in ${file}: found ${v}, expected ${expected}`);
+                process.exit(1);
+              }
+            }
+            console.log(`All ${manifests.length} manifests verified at v${expected}`);
+          '
+        env:
+          EXPECTED_VERSION: ${{ steps.meta.outputs.version }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+
+      - name: Install dependencies & build plugin bundles
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci
+          npm --prefix plugins/android-emulator ci
+          npm --prefix plugins/ios-simulator ci
+          npm run build
+
+      - name: Package release archive & SHA-256 checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="${{ steps.meta.outputs.tag }}"
+          PKG_NAME="antigravity-mobile-simulators-${TAG}"
+          STAGE_DIR="dist-release/${PKG_NAME}"
+          mkdir -p "$STAGE_DIR"
+
+          rsync -a \
+            --exclude=".git" \
+            --exclude=".github" \
+            --exclude="dist-release" \
+            --exclude="node_modules" \
+            --exclude="plugins/*/node_modules" \
+            --exclude="plugins/*/data" \
+            --exclude="plugins/ios-simulator/bin" \
+            --exclude=".DS_Store" \
+            ./ "${STAGE_DIR}/"
+
+          (
+            cd dist-release
+            tar -czf "${PKG_NAME}.tar.gz" "${PKG_NAME}"
+            sha256sum "${PKG_NAME}.tar.gz" > SHA256SUMS.txt
+            ls -lh "${PKG_NAME}.tar.gz" SHA256SUMS.txt
+            cat SHA256SUMS.txt
+          )
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="${{ steps.meta.outputs.tag }}"
+          PKG_NAME="antigravity-mobile-simulators-${TAG}"
+          EXTRA_FLAGS=()
+          if [ "${{ steps.meta.outputs.prerelease }}" = "true" ]; then
+            EXTRA_FLAGS+=(--prerelease)
+          fi
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" \
+              "dist-release/${PKG_NAME}.tar.gz" \
+              "dist-release/SHA256SUMS.txt" \
+              --clobber
+          else
+            gh release create "$TAG" \
+              "dist-release/${PKG_NAME}.tar.gz" \
+              "dist-release/SHA256SUMS.txt" \
+              --title "Antigravity Mobile Simulators ${TAG}" \
+              --generate-notes \
+              "${EXTRA_FLAGS[@]}"
+          fi

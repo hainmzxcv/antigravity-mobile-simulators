@@ -1,7 +1,7 @@
 {
   "name": "android-emulator",
   "displayName": "Android Emulator",
-  "version": "1.0.0",
+  "version": "1.2.0",
   "description": "Control, stream, and debug Android Emulators and connected Android devices directly inside Antigravity with a live 60/120fps interactive side pane, full Android Studio Extended Controls (GPS, Battery, Cellular, Phone/SMS, Fingerprint, Snapshots), UI Layout Inspector, App Manager, and Logcat.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [

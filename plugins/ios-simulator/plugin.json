@@ -1,7 +1,7 @@
 {
   "name": "ios-simulator",
   "displayName": "iOS Simulator",
-  "version": "1.0.0",
+  "version": "1.2.0",
   "description": "Control and view macOS iOS Simulators directly inside Antigravity with a Claude Desktop-style live interactive side pane, native touch/swipe/keyboard automation, accessibility tree inspection, app lifecycle management, and logs.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [

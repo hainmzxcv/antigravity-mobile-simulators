@@ -3,7 +3,7 @@
   "execution": "trusted-worker",
   "id": "ios-simulator",
   "name": "iOS Simulator",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Live 60/120fps H.264 macOS iOS Simulator workbench inside Orca with native IndigoHID touch/keyboard, Layout Inspector, Unified Logs, Network Inspector, Hardware Monitor, and Xcode Instruments Profiler.",
   "author": {
     "name": "hainm",
@@ -49,6 +49,10 @@
       {
         "id": "ios-simulator.screenshot",
         "title": "iOS Simulator: Capture Screenshot"
+      },
+      {
+        "id": "ios-simulator.check-update",
+        "title": "iOS Simulator: Check for Updates"
       }
     ],
     "statusBarItems": [

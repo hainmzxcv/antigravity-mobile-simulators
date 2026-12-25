@@ -47,6 +47,7 @@
       </div>
 
       <div class="topbar-right">
+        <button id="updateNoticePill" type="button" class="upd-topbar-pill hidden" data-tip="Update available"></button>
         <button id="profHudPill" type="button" class="prof-hud-pill hidden" data-tip="Live Profiler HUD — click to open Profiler"></button>
         <div class="fps-seg" role="group" aria-label="Refresh rate">
           <button id="btnFps60" type="button" class="fps-opt active" data-fps="60" data-tip="60 FPS stream">60</button>
@@ -176,6 +177,7 @@
               <span>Controls</span>
             </button>
             <button type="button" class="dock-tab" data-dock-tab="settings" role="tab" aria-selected="false">
+              <span id="dockSettingsDot" class="dock-tab-dot upd-tab-dot hidden"></span>
               <span>Settings</span>
             </button>
           </div>
@@ -728,6 +730,14 @@
           <!-- Docked Pane 5: Capture Settings & Keyboard Shortcuts -->
           <section id="settingsDrawer" class="drawer dock-pane settings-drawer hidden" aria-label="Settings and Shortcuts">
             <div class="drawer-body settings-body">
+              <div id="updateSettingsSection" class="settings-section">
+                <div class="section-head">
+                  <span class="field-label">About &amp; Updates</span>
+                  <span class="section-hint">GitHub Releases</span>
+                </div>
+                <div id="updateSettingsMount"></div>
+              </div>
+
               <div class="settings-section">
                 <div class="section-head">
                   <span class="field-label">Capture Output Folders</span>

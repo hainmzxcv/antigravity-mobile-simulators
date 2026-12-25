@@ -902,6 +902,8 @@ export function createOrcaWorker({
     const sharedPostBudget = new SharedPostBudget();
     let mcpHttpHandle = null;
     let statusTimer = null;
+    let startupUpdateTimer = null;
+    let lastNotifiedUpdateVersion = null;
     let statusBusy = false;
     let lastStatusKey = "";
     let attachToAgentTerminal = true;
@@ -1162,6 +1164,37 @@ export function createOrcaWorker({
       })
     );
 
+    disposables.push(
+      orca.commands.register(`${pluginId}.check-update`, async () => {
+        if (!runtime.updateManager) {
+          return `${defaultStatusText}: update checker unavailable`;
+        }
+        const settings = await runtime.loadPluginSettings().catch(() => ({}));
+        const channel = settings?.updateChannel === "beta" ? "beta" : "stable";
+        const res = await runtime.updateManager.checkForUpdates({ channel, force: true });
+        const label = platform === "ios" ? "iOS Simulator" : "Android Emulator";
+        let summary = "";
+        if (res.status === "available" && res.latestVersion) {
+          summary = `Update available: v${res.latestVersion} (current v${res.currentVersion}). Open ${label} → Settings to view release notes.`;
+        } else if (res.status === "current") {
+          summary = `${label} v${res.currentVersion} is up to date.`;
+        } else if (res.status === "rate-limited") {
+          summary = `GitHub rate limit reached. Try again shortly.`;
+        } else {
+          summary = `Update check failed: ${res.error || "network error"}`;
+        }
+        if (granted.has("notifications:show")) {
+          void orca.host
+            .call("notifications.show", {
+              title: `${label} Updates`,
+              body: summary,
+            })
+            .catch(() => {});
+        }
+        return summary;
+      })
+    );
+
     for (const cmd of extraCommands) {
       disposables.push(
         orca.commands.register(cmd.id, (args, ctx) =>
@@ -1182,10 +1215,54 @@ export function createOrcaWorker({
       if (statusTimer.unref) statusTimer.unref();
     }
 
+    // 7. Silent 12h-cached background update check (never spams; respects autoCheckUpdates & dismissed version)
+    if (
+      runtime.updateManager &&
+      process.env.ORCA_DISABLE_STATUS_POLL !== "1" &&
+      process.env.ORCA_DISABLE_UPDATE_CHECK !== "1"
+    ) {
+      startupUpdateTimer = setTimeout(() => {
+        startupUpdateTimer = null;
+        void (async () => {
+          try {
+            const settings = await runtime.loadPluginSettings().catch(() => ({}));
+            if (settings?.autoCheckUpdates === false) return;
+            const channel = settings?.updateChannel === "beta" ? "beta" : "stable";
+            const res = await runtime.updateManager.checkForUpdates({ channel, force: false });
+            if (
+              res.status === "available" &&
+              res.latestVersion &&
+              res.latestVersion !== settings?.dismissedUpdateVersion &&
+              res.latestVersion !== lastNotifiedUpdateVersion
+            ) {
+              lastNotifiedUpdateVersion = res.latestVersion;
+              const label = platform === "ios" ? "iOS Simulator" : "Android Emulator";
+              log(`Update available: v${res.latestVersion} (current v${res.currentVersion})`);
+              if (granted.has("notifications:show")) {
+                void orca.host
+                  .call("notifications.show", {
+                    title: `${label} v${res.latestVersion} available`,
+                    body: `Open ${label} → Settings to view release notes and update.`,
+                  })
+                  .catch(() => {});
+              }
+            }
+          } catch {
+            // silent background check never interrupts activation
+          }
+        })();
+      }, 6000);
+      if (startupUpdateTimer.unref) startupUpdateTimer.unref();
+    }
+
     activeCleanup = async () => {
       if (statusTimer) {
         clearInterval(statusTimer);
         statusTimer = null;
+      }
+      if (startupUpdateTimer) {
+        clearTimeout(startupUpdateTimer);
+        startupUpdateTimer = null;
       }
       for (const entry of sessions.values()) {
         entry.client.closeFromPanel();

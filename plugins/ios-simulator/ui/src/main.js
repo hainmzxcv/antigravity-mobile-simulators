@@ -21,6 +21,7 @@ import {
   getNodeBounds,
 } from "./inspector_tree.js";
 import { createProfilerController } from "./profiler.js";
+import { createUpdateController } from "./update_ui.js";
 
 const FLAG_KEYFRAME = 0x01;
 const FLAG_CONFIG = 0x02;
@@ -277,7 +278,7 @@ const canvasCtx = els.liveCanvas.getContext("2d", {
   alpha: false,
 });
 
-const app = createHostApp({ name: "iOS Simulator", version: "1.1.0" });
+const app = createHostApp({ name: "iOS Simulator", version: "1.2.0" });
 
 let toastTimer = null;
 function sanitizeToastMessage(msg) {
@@ -6861,6 +6862,7 @@ function applySettingsState(settings) {
   if (els.btnShot) {
     els.btnShot.dataset.tip = `Save PNG screenshot (${shotDisplay})`;
   }
+  updateCtrl?.applySettings(settings);
 }
 
 async function loadCaptureSettings() {
@@ -7227,6 +7229,24 @@ app.onhostcontextchanged = (ctx) => {
   applyTheme(ctx);
 };
 
+const updateCtrl = createUpdateController({
+  displayName: "iOS Simulator",
+  mountEl: document.getElementById("updateSettingsMount"),
+  pillEl: document.getElementById("updateNoticePill"),
+  tabDotEl: document.getElementById("dockSettingsDot"),
+  callServer,
+  openSettingsTab: () => setActiveDrawer("settings", { forceOpen: true }),
+  openExternalUrl: async (url) => {
+    if (typeof app.openLink === "function") {
+      await app.openLink({ url }).catch(() => {});
+    } else {
+      window.open(url, "_blank", "noopener,noreferrer");
+    }
+  },
+  copyText: copyTextToClipboard,
+  showToast,
+});
+
 async function init() {
   applyRailWidth(RAIL_COMPACT_W, false);
   syncFpsSegment();
@@ -7235,6 +7255,7 @@ async function init() {
   await app.connect();
   state.capabilities = app.getHostCapabilities() || {};
   applyTheme(app.getHostContext());
+  void updateCtrl.bootstrap();
 
   if (!state.activeDevice) {
     await refreshState();

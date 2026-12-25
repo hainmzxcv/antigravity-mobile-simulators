@@ -116,7 +116,26 @@ test("android worker activates cleanly, handles tool.call, stream events, attach
       assert.equal(typeof cmdOut, "string");
       assert.ok(host.callsOf("statusBar.update").length >= 1);
 
-      // 6. Zero Orca host refusals
+      // 6. Update info RPC returns current version and persists update settings cleanly
+      const updInfo = await worker.request("tool.call", {
+        name: "app_interact",
+        args: { action: "get_update_info" },
+      });
+      assert.equal(Boolean(updInfo.isError), false);
+      assert.equal(updInfo.structuredContent?.info?.currentVersion, "1.2.0");
+      assert.equal(updInfo.structuredContent?.info?.pluginId, "android-emulator");
+
+      const savedPrefs = await worker.request("tool.call", {
+        name: "app_interact",
+        args: {
+          action: "save_settings",
+          payload: { updateChannel: "beta", autoCheckUpdates: false },
+        },
+      });
+      assert.equal(savedPrefs.structuredContent?.settings?.updateChannel, "beta");
+      assert.equal(savedPrefs.structuredContent?.settings?.autoCheckUpdates, false);
+
+      // 7. Zero Orca host refusals
       assert.deepEqual(worker.refusals, []);
     } finally {
       await worker.deactivate();

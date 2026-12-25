@@ -251,10 +251,10 @@ function assignProp(target, prop, value) {
     configurable: true
   });
 }
-function getElementAtPath(obj, path7) {
-  if (!path7)
+function getElementAtPath(obj, path8) {
+  if (!path8)
     return obj;
-  return path7.reduce((acc, key) => acc?.[key], obj);
+  return path8.reduce((acc, key) => acc?.[key], obj);
 }
 function promiseAllObject(promisesObj) {
   const keys = Object.keys(promisesObj);
@@ -503,11 +503,11 @@ function aborted(x, startIndex = 0) {
   }
   return false;
 }
-function prefixIssues(path7, issues) {
+function prefixIssues(path8, issues) {
   return issues.map((iss) => {
     var _a;
     (_a = iss).path ?? (_a.path = []);
-    iss.path.unshift(path7);
+    iss.path.unshift(path8);
     return iss;
   });
 }
@@ -696,7 +696,7 @@ function treeifyError(error40, _mapper) {
     return issue2.message;
   };
   const result = { errors: [] };
-  const processError = (error41, path7 = []) => {
+  const processError = (error41, path8 = []) => {
     var _a, _b;
     for (const issue2 of error41.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
@@ -706,7 +706,7 @@ function treeifyError(error40, _mapper) {
       } else if (issue2.code === "invalid_element") {
         processError({ issues: issue2.issues }, issue2.path);
       } else {
-        const fullpath = [...path7, ...issue2.path];
+        const fullpath = [...path8, ...issue2.path];
         if (fullpath.length === 0) {
           result.errors.push(mapper(issue2));
           continue;
@@ -736,9 +736,9 @@ function treeifyError(error40, _mapper) {
   processError(error40);
   return result;
 }
-function toDotPath(path7) {
+function toDotPath(path8) {
   const segs = [];
-  for (const seg of path7) {
+  for (const seg of path8) {
     if (typeof seg === "number")
       segs.push(`[${seg}]`);
     else if (typeof seg === "symbol")
@@ -14888,8 +14888,8 @@ var require_utils = __commonJS({
       }
       return ind;
     }
-    function removeDotSegments(path7) {
-      let input = path7;
+    function removeDotSegments(path8) {
+      let input = path8;
       const output = [];
       let nextSlash = -1;
       let len = 0;
@@ -14963,11 +14963,11 @@ var require_utils = __commonJS({
       }
       return output.join("");
     }
-    function removeDotSegmentsRelative(path7) {
-      if (path7 === "" || path7[0] === "/") {
-        return removeDotSegments(path7);
+    function removeDotSegmentsRelative(path8) {
+      if (path8 === "" || path8[0] === "/") {
+        return removeDotSegments(path8);
       }
-      const segments = path7.split("/");
+      const segments = path8.split("/");
       const last = segments.length - 1;
       const output = [];
       let trailingDirectory = false;
@@ -15330,8 +15330,8 @@ var require_schemes = __commonJS({
       }
       if (wsComponent.resourceName) {
         const queryIndex = wsComponent.resourceName.indexOf("?");
-        const path7 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
-        wsComponent.path = path7 && path7 !== "/" ? path7 : void 0;
+        const path8 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
+        wsComponent.path = path8 && path8 !== "/" ? path8 : void 0;
         wsComponent.query = queryIndex === -1 ? void 0 : wsComponent.resourceName.slice(queryIndex + 1);
         wsComponent.resourceName = void 0;
       }
@@ -18868,12 +18868,12 @@ var require_dist = __commonJS({
         throw new Error(`Unknown format "${name}"`);
       return f2;
     };
-    function addFormats(ajv, list, fs7, exportName) {
+    function addFormats(ajv, list, fs8, exportName) {
       var _a;
       var _b;
       (_a = (_b = ajv.opts.code).formats) !== null && _a !== void 0 ? _a : _b.formats = (0, codegen_1._)`require("ajv-formats/dist/formats").${exportName}`;
       for (const f2 of list)
-        ajv.addFormat(f2, fs7[f2]);
+        ajv.addFormat(f2, fs8[f2]);
     }
     module.exports = exports = formatsPlugin;
     Object.defineProperty(exports, "__esModule", { value: true });
@@ -22808,14 +22808,14 @@ var require_content_type = __commonJS({
 });
 
 // server/index.mjs
-import crypto5 from "node:crypto";
-import { execFile as execFile5 } from "node:child_process";
+import crypto6 from "node:crypto";
+import { execFile as execFile6 } from "node:child_process";
 import fsSync3 from "node:fs";
-import fs5 from "node:fs/promises";
-import os5 from "node:os";
-import path5 from "node:path";
-import { promisify as promisify5 } from "node:util";
-import { fileURLToPath as fileURLToPath2 } from "node:url";
+import fs6 from "node:fs/promises";
+import os6 from "node:os";
+import path6 from "node:path";
+import { promisify as promisify6 } from "node:util";
+import { fileURLToPath as fileURLToPath3 } from "node:url";
 
 // ../../node_modules/zod/v3/external.js
 var external_exports = {};
@@ -23295,8 +23295,8 @@ function getErrorMap() {
 
 // ../../node_modules/zod/v3/helpers/parseUtil.js
 var makeIssue = (params) => {
-  const { data, path: path7, errorMaps, issueData } = params;
-  const fullPath = [...path7, ...issueData.path || []];
+  const { data, path: path8, errorMaps, issueData } = params;
+  const fullPath = [...path8, ...issueData.path || []];
   const fullIssue = {
     ...issueData,
     path: fullPath
@@ -23412,11 +23412,11 @@ var errorUtil;
 
 // ../../node_modules/zod/v3/types.js
 var ParseInputLazyPath = class {
-  constructor(parent, value, path7, key) {
+  constructor(parent, value, path8, key) {
     this._cachedPath = [];
     this.parent = parent;
     this.data = value;
-    this._path = path7;
+    this._path = path8;
     this._key = key;
   }
   get path() {
@@ -27000,11 +27000,11 @@ function normalizeObjectSchema(schema) {
   }
   return void 0;
 }
-function getDotPath(path7) {
-  if (path7.length === 0) {
+function getDotPath(path8) {
+  if (path8.length === 0) {
     return "object root";
   }
-  return path7.reduce((acc, seg, index) => {
+  return path8.reduce((acc, seg, index) => {
     if (index === 0) {
       return String(seg);
     }
@@ -39812,68 +39812,1006 @@ ${leaksRes.stdout}
   }
 };
 
-// server/index.mjs
+// server/update_manager.mjs
+import crypto5 from "node:crypto";
+import { execFile as execFile5 } from "node:child_process";
+import fs5 from "node:fs/promises";
+import { existsSync, readFileSync } from "node:fs";
+import os5 from "node:os";
+import path5 from "node:path";
+import { fileURLToPath as fileURLToPath2 } from "node:url";
+import { promisify as promisify5 } from "node:util";
 var execFileAsync5 = promisify5(execFile5);
-var __dirname2 = path5.dirname(fileURLToPath2(import.meta.url));
+var __filename = fileURLToPath2(import.meta.url);
+var __dirname2 = path5.dirname(__filename);
+var REPO_OWNER = "hainmzxcv";
+var REPO_NAME = "antigravity-mobile-simulators";
+var REPO_URL = `https://github.com/${REPO_OWNER}/${REPO_NAME}`;
+var RELEASES_URL = `${REPO_URL}/releases`;
+var AUTO_CHECK_INTERVAL_MS = 12 * 60 * 60 * 1e3;
+var MANUAL_CHECK_MIN_GAP_MS = 3e3;
+var CHECK_TIMEOUT_MS = 12e3;
+var DOWNLOAD_TIMEOUT_MS = 9e4;
+var MAX_TARBALL_BYTES = 55 * 1024 * 1024;
+var MAX_TEXT_BYTES = 512 * 1024;
+var USER_AGENT = "antigravity-mobile-simulators-updater";
+var ALLOWED_GITHUB_HOSTS = /* @__PURE__ */ new Set([
+  "api.github.com",
+  "github.com",
+  "raw.githubusercontent.com",
+  "codeload.github.com",
+  "objects.githubusercontent.com",
+  "release-assets.githubusercontent.com"
+]);
+function isAllowedGitHubUrl(rawUrl) {
+  try {
+    const u2 = new URL(String(rawUrl || ""));
+    if (u2.protocol !== "https:" || u2.port || u2.username || u2.password) return false;
+    const host = u2.hostname.toLowerCase();
+    if (ALLOWED_GITHUB_HOSTS.has(host)) return true;
+    return host.endsWith(".githubusercontent.com") && host.length > ".githubusercontent.com".length;
+  } catch {
+    return false;
+  }
+}
+function normalizeUpdateChannel(channel) {
+  return channel === "beta" ? "beta" : "stable";
+}
+function parseSemver(raw) {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  const match = /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/.exec(
+    trimmed
+  );
+  if (!match) return null;
+  if (match[4]?.split(".").some((id) => /^0\d+$/.test(id))) return null;
+  return {
+    raw: trimmed,
+    version: `${match[1]}.${match[2]}.${match[3]}${match[4] ? `-${match[4]}` : ""}`,
+    major: match[1],
+    minor: match[2],
+    patch: match[3],
+    prerelease: match[4] || ""
+  };
+}
+function compareNumericStr(a, b) {
+  if (a.length !== b.length) return a.length > b.length ? 1 : -1;
+  return a === b ? 0 : a > b ? 1 : -1;
+}
+function compareVersions(a, b) {
+  const x = parseSemver(a);
+  const y = parseSemver(b);
+  if (!x || !y) return null;
+  for (const field of ["major", "minor", "patch"]) {
+    const c = compareNumericStr(x[field], y[field]);
+    if (c !== 0) return c;
+  }
+  if (!x.prerelease && !y.prerelease) return 0;
+  if (!x.prerelease) return 1;
+  if (!y.prerelease) return -1;
+  const lx = x.prerelease.split(".");
+  const ly = y.prerelease.split(".");
+  for (let i = 0; i < Math.max(lx.length, ly.length); i++) {
+    if (lx[i] === void 0) return -1;
+    if (ly[i] === void 0) return 1;
+    if (lx[i] === ly[i]) continue;
+    const xn = /^\d+$/.test(lx[i]);
+    const yn = /^\d+$/.test(ly[i]);
+    if (xn && yn) return compareNumericStr(lx[i], ly[i]);
+    if (xn !== yn) return xn ? -1 : 1;
+    return lx[i] > ly[i] ? 1 : -1;
+  }
+  return 0;
+}
+async function safeFetch(url2, { headers = {}, timeoutMs = CHECK_TIMEOUT_MS, maxRedirects = 4 } = {}) {
+  let currentUrl = String(url2);
+  for (let hop = 0; hop <= maxRedirects; hop++) {
+    if (!isAllowedGitHubUrl(currentUrl)) {
+      throw new Error(`Blocked non-GitHub URL: ${currentUrl}`);
+    }
+    const res = await fetch(currentUrl, {
+      method: "GET",
+      headers: {
+        "User-Agent": USER_AGENT,
+        ...headers
+      },
+      redirect: "manual",
+      signal: AbortSignal.timeout(timeoutMs)
+    });
+    if ([301, 302, 303, 307, 308].includes(res.status)) {
+      const loc = res.headers.get("location");
+      try {
+        await res.body?.cancel?.();
+      } catch {
+      }
+      if (!loc) throw new Error("Empty redirect location");
+      currentUrl = new URL(loc, currentUrl).toString();
+      continue;
+    }
+    return res;
+  }
+  throw new Error("Too many redirects while contacting GitHub");
+}
+async function readTextCapped(res, maxBytes = MAX_TEXT_BYTES) {
+  const rawLen = Number(res.headers.get("content-length") || "");
+  if (Number.isFinite(rawLen) && rawLen > maxBytes) {
+    try {
+      await res.body?.cancel?.();
+    } catch {
+    }
+    throw new Error("Response too large");
+  }
+  const chunks = [];
+  let total = 0;
+  if (res.body && typeof res.body[Symbol.asyncIterator] === "function") {
+    for await (const chunk of res.body) {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      total += buf.length;
+      if (total > maxBytes) throw new Error("Response exceeded size cap");
+      chunks.push(buf);
+    }
+    return Buffer.concat(chunks).toString("utf8");
+  }
+  const text = await res.text();
+  if (Buffer.byteLength(text, "utf8") > maxBytes) throw new Error("Response exceeded size cap");
+  return text;
+}
+async function downloadFileCapped(url2, destPath, { maxBytes = MAX_TARBALL_BYTES, timeoutMs = DOWNLOAD_TIMEOUT_MS } = {}) {
+  const res = await safeFetch(url2, {
+    headers: { Accept: "application/octet-stream,*/*" },
+    timeoutMs
+  });
+  if (!res.ok) {
+    try {
+      await res.body?.cancel?.();
+    } catch {
+    }
+    throw new Error(`Download failed (HTTP ${res.status})`);
+  }
+  const rawLen = Number(res.headers.get("content-length") || "");
+  if (Number.isFinite(rawLen) && rawLen > maxBytes) {
+    try {
+      await res.body?.cancel?.();
+    } catch {
+    }
+    throw new Error("Archive exceeded safety size cap");
+  }
+  const hash = crypto5.createHash("sha256");
+  const chunks = [];
+  let total = 0;
+  if (res.body && typeof res.body[Symbol.asyncIterator] === "function") {
+    for await (const chunk of res.body) {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      total += buf.length;
+      if (total > maxBytes) throw new Error("Archive exceeded safety size cap");
+      hash.update(buf);
+      chunks.push(buf);
+    }
+  } else {
+    const ab = await res.arrayBuffer();
+    const buf = Buffer.from(ab);
+    if (buf.length > maxBytes) throw new Error("Archive exceeded safety size cap");
+    total = buf.length;
+    hash.update(buf);
+    chunks.push(buf);
+  }
+  await fs5.writeFile(destPath, Buffer.concat(chunks));
+  return { bytes: total, sha256: hash.digest("hex") };
+}
+function parseRateLimitRetryMs(res) {
+  const retryAfter = Number(res.headers.get("retry-after") || "");
+  if (Number.isFinite(retryAfter) && retryAfter > 0) {
+    return Math.min(retryAfter * 1e3, 15 * 60 * 1e3);
+  }
+  const resetEpoch = Number(res.headers.get("x-ratelimit-reset") || "");
+  if (Number.isFinite(resetEpoch) && resetEpoch > 0) {
+    const diff = resetEpoch * 1e3 - Date.now();
+    if (diff > 0) return Math.min(diff, 15 * 60 * 1e3);
+  }
+  return 6e4;
+}
+function decodeXmlEntities(str) {
+  return String(str || "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#39;/g, "'");
+}
+function stripHtmlTags(html) {
+  return decodeXmlEntities(
+    String(html || "").replace(/<br\s*\/?>/gi, "\n").replace(/<\/(?:p|div|li|h[1-6])>/gi, "\n").replace(/<li[^>]*>/gi, "- ").replace(/<[^>]+>/g, "")
+  ).replace(/\n{3,}/g, "\n\n").trim();
+}
+function parseReleasesAtomFeed(xml) {
+  const entries = [];
+  const entryRe = /<entry>([\s\S]*?)<\/entry>/gi;
+  let match;
+  while ((match = entryRe.exec(xml)) !== null) {
+    const block = match[1];
+    const linkMatch = /<link[^>]+href="([^"]+)"/i.exec(block);
+    const titleMatch = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(block);
+    const updatedMatch = /<updated>([\s\S]*?)<\/updated>/i.exec(block);
+    const contentMatch = /<content[^>]*>([\s\S]*?)<\/content>/i.exec(block);
+    const releaseUrl = decodeXmlEntities(linkMatch?.[1] || "");
+    const tagMatch = /\/releases\/tag\/([^/?#]+)/i.exec(releaseUrl);
+    const tagName = tagMatch ? decodeURIComponent(tagMatch[1]) : decodeXmlEntities(titleMatch?.[1] || "").trim();
+    const sem = parseSemver(tagName);
+    if (!sem) continue;
+    entries.push({
+      tagName,
+      version: sem.version,
+      prerelease: Boolean(sem.prerelease),
+      releaseUrl: releaseUrl || `${REPO_URL}/releases/tag/${encodeURIComponent(tagName)}`,
+      publishedAt: updatedMatch?.[1]?.trim() || null,
+      notes: stripHtmlTags(contentMatch?.[1] || "").slice(0, 12e3),
+      tarballUrl: `https://codeload.github.com/${REPO_OWNER}/${REPO_NAME}/tar.gz/refs/tags/${encodeURIComponent(tagName)}`,
+      checksumUrl: null,
+      source: "github-atom"
+    });
+  }
+  return entries;
+}
+function pickLatestCandidate(candidates, channel) {
+  const normChannel = normalizeUpdateChannel(channel);
+  let best = null;
+  for (const item of candidates) {
+    if (!item?.version) continue;
+    if (normChannel === "stable" && item.prerelease) continue;
+    if (!best) {
+      best = item;
+      continue;
+    }
+    const cmp = compareVersions(item.version, best.version);
+    if (cmp !== null && cmp > 0) best = item;
+  }
+  return best;
+}
+function createPluginUpdateManager({
+  pluginId,
+  displayName,
+  pluginRootDir = path5.resolve(__dirname2, ".."),
+  getDataDir,
+  isOrcaWorker = () => true,
+  log = () => {
+  }
+}) {
+  let activeInstallPromise = null;
+  let lastManualCheckAt = 0;
+  const getCachePath = () => path5.join(getDataDir(), "update-cache.json");
+  const getInstallStatePath = () => path5.join(getDataDir(), "update-install.json");
+  function readCurrentVersion() {
+    for (const rel of ["plugin.json", "package.json", "orca-plugin.json"]) {
+      const fp = path5.join(pluginRootDir, rel);
+      try {
+        if (!existsSync(fp)) continue;
+        const parsed = JSON.parse(readFileSync(fp, "utf8"));
+        if (typeof parsed?.version === "string" && parseSemver(parsed.version)) {
+          return parseSemver(parsed.version).version;
+        }
+      } catch {
+      }
+    }
+    return "1.0.0";
+  }
+  function detectInstallContext() {
+    const repoCandidate = path5.resolve(pluginRootDir, "../..");
+    const hasGitRepo = existsSync(path5.join(repoCandidate, ".git")) && existsSync(path5.join(repoCandidate, "scripts", "install.sh")) && existsSync(path5.join(repoCandidate, "plugins", pluginId));
+    const orcaMode = Boolean(isOrcaWorker());
+    if (hasGitRepo) {
+      return {
+        installMode: "git-dev",
+        repoRoot: repoCandidate,
+        pluginsParentDir: null,
+        canInstall: true,
+        updateCommand: `cd "${repoCandidate}" && git pull --ff-only && npm run build && ./scripts/install.sh --all -y${orcaMode ? " && orca plugin dev reload" : ""}`
+      };
+    }
+    if (orcaMode) {
+      return {
+        installMode: "orca-installed",
+        repoRoot: null,
+        pluginsParentDir: null,
+        canInstall: false,
+        updateCommand: `git clone --depth 1 ${REPO_URL}.git /tmp/agy-sim && cd /tmp/agy-sim && ./scripts/install.sh --all --orca`
+      };
+    }
+    const parentDir = path5.dirname(pluginRootDir);
+    const inPluginsDir = path5.basename(pluginRootDir) === pluginId && existsSync(path5.join(pluginRootDir, "plugin.json"));
+    return {
+      installMode: "antigravity-copy",
+      repoRoot: null,
+      pluginsParentDir: inPluginsDir ? parentDir : path5.join(os5.homedir(), ".gemini", "config", "plugins"),
+      canInstall: inPluginsDir,
+      updateCommand: `curl -fsSL ${REPO_URL}/archive/refs/heads/main.tar.gz | tar -xz -C /tmp && /tmp/${REPO_NAME}-main/scripts/install.sh --all -y`
+    };
+  }
+  async function readJsonFile(fp) {
+    try {
+      const raw = await fs5.readFile(fp, "utf8");
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === "object" ? parsed : null;
+    } catch {
+      return null;
+    }
+  }
+  async function writeJsonFile(fp, value) {
+    await fs5.mkdir(path5.dirname(fp), { recursive: true });
+    const tmp = `${fp}.${process.pid}.${Date.now()}.tmp`;
+    await fs5.writeFile(tmp, JSON.stringify(value, null, 2), "utf8");
+    await fs5.rename(tmp, fp);
+  }
+  async function readCache(channel) {
+    const norm = normalizeUpdateChannel(channel);
+    const cache = await readJsonFile(getCachePath());
+    if (!cache || typeof cache !== "object") return null;
+    const entry = cache[norm];
+    if (!entry || typeof entry !== "object") return null;
+    return entry;
+  }
+  async function writeCache(channel, entry) {
+    const norm = normalizeUpdateChannel(channel);
+    const cache = await readJsonFile(getCachePath()) || {};
+    cache[norm] = entry;
+    await writeJsonFile(getCachePath(), cache).catch(() => {
+    });
+  }
+  async function writeInstallState(state) {
+    const payload = { ...state, updatedAt: Date.now() };
+    await writeJsonFile(getInstallStatePath(), payload).catch(() => {
+    });
+    return payload;
+  }
+  async function getInstallStatus() {
+    const currentVersion = readCurrentVersion();
+    const saved = await readJsonFile(getInstallStatePath());
+    if (!saved || !saved.status) {
+      return { status: "idle", currentVersion };
+    }
+    const inFlight = ["preparing", "downloading", "verifying", "installing"].includes(saved.status);
+    if (inFlight && !activeInstallPromise) {
+      if (Date.now() - (saved.updatedAt || 0) > 12e4) {
+        const failed = {
+          status: "failed",
+          version: saved.version || null,
+          currentVersion,
+          error: "Previous update process was interrupted. Click Retry to try again."
+        };
+        await writeInstallState(failed);
+        return failed;
+      }
+    }
+    if (saved.status === "completed" && saved.version) {
+      const cmp = compareVersions(currentVersion, saved.version);
+      if (cmp !== null && cmp >= 0) {
+        await fs5.unlink(getInstallStatePath()).catch(() => {
+        });
+        return { status: "idle", currentVersion };
+      }
+    }
+    if ((saved.status === "failed" || saved.status === "rolled-back") && Date.now() - (saved.updatedAt || 0) > 9e5) {
+      await fs5.unlink(getInstallStatePath()).catch(() => {
+      });
+      return { status: "idle", currentVersion };
+    }
+    return { ...saved, currentVersion };
+  }
+  async function fetchReleasesFromApi() {
+    const apiUrl = `https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}/releases?per_page=15`;
+    const res = await safeFetch(apiUrl, {
+      headers: {
+        Accept: "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28"
+      },
+      timeoutMs: CHECK_TIMEOUT_MS
+    });
+    if (res.status === 403 || res.status === 429) {
+      const retryAfterMs = parseRateLimitRetryMs(res);
+      try {
+        await res.body?.cancel?.();
+      } catch {
+      }
+      return { rateLimited: true, retryAfterMs, releases: [] };
+    }
+    if (res.status === 404) {
+      try {
+        await res.body?.cancel?.();
+      } catch {
+      }
+      return { rateLimited: false, releases: [] };
+    }
+    if (!res.ok) {
+      const status = res.status;
+      try {
+        await res.body?.cancel?.();
+      } catch {
+      }
+      throw new Error(`GitHub API returned HTTP ${status}`);
+    }
+    const text = await readTextCapped(res, MAX_TEXT_BYTES);
+    const raw = JSON.parse(text);
+    if (!Array.isArray(raw)) return { rateLimited: false, releases: [] };
+    const releases = [];
+    for (const rel of raw) {
+      if (!rel || rel.draft) continue;
+      const tagName = String(rel.tag_name || "").trim();
+      const sem = parseSemver(tagName);
+      if (!sem) continue;
+      const assets = Array.isArray(rel.assets) ? rel.assets : [];
+      const checksumAsset = assets.find(
+        (a) => /^(sha256sums|checksums)\.txt$/i.test(String(a?.name || ""))
+      );
+      const tarballAsset = assets.find(
+        (a) => /\.(tar\.gz|tgz)$/i.test(String(a?.name || "")) && isAllowedGitHubUrl(a?.browser_download_url)
+      );
+      releases.push({
+        tagName,
+        version: sem.version,
+        prerelease: Boolean(rel.prerelease || sem.prerelease),
+        releaseUrl: typeof rel.html_url === "string" && isAllowedGitHubUrl(rel.html_url) ? rel.html_url : `${REPO_URL}/releases/tag/${encodeURIComponent(tagName)}`,
+        publishedAt: typeof rel.published_at === "string" ? rel.published_at : null,
+        notes: String(rel.body || "").replace(/\r\n?/g, "\n").trim().slice(0, 12e3),
+        tarballUrl: tarballAsset?.browser_download_url || `https://codeload.github.com/${REPO_OWNER}/${REPO_NAME}/tar.gz/refs/tags/${encodeURIComponent(tagName)}`,
+        tarballAssetName: tarballAsset?.name || null,
+        checksumUrl: checksumAsset?.browser_download_url && isAllowedGitHubUrl(checksumAsset.browser_download_url) ? checksumAsset.browser_download_url : null,
+        source: "github-release"
+      });
+    }
+    return { rateLimited: false, releases };
+  }
+  async function fetchReleasesFromAtom() {
+    const atomUrl = `${REPO_URL}/releases.atom`;
+    const res = await safeFetch(atomUrl, {
+      headers: { Accept: "application/atom+xml,application/xml,text/xml" },
+      timeoutMs: CHECK_TIMEOUT_MS
+    });
+    if (!res.ok) {
+      try {
+        await res.body?.cancel?.();
+      } catch {
+      }
+      return [];
+    }
+    const xml = await readTextCapped(res, MAX_TEXT_BYTES);
+    return parseReleasesAtomFeed(xml);
+  }
+  async function fetchMainBranchFallback() {
+    const manifestUrl = `https://raw.githubusercontent.com/${REPO_OWNER}/${REPO_NAME}/main/plugins/${pluginId}/plugin.json`;
+    const res = await safeFetch(manifestUrl, {
+      headers: { Accept: "application/json,text/plain" },
+      timeoutMs: CHECK_TIMEOUT_MS
+    });
+    if (!res.ok) {
+      try {
+        await res.body?.cancel?.();
+      } catch {
+      }
+      return null;
+    }
+    const text = await readTextCapped(res, 64 * 1024);
+    const parsed = JSON.parse(text);
+    const sem = parseSemver(String(parsed?.version || ""));
+    if (!sem) return null;
+    let notes = "";
+    let publishedAt = null;
+    try {
+      const commitRes = await safeFetch(
+        `https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}/commits/main`,
+        {
+          headers: { Accept: "application/vnd.github+json" },
+          timeoutMs: 5e3
+        }
+      );
+      if (commitRes.ok) {
+        const commitData = JSON.parse(await readTextCapped(commitRes, 128 * 1024));
+        const sha = String(commitData?.sha || "").slice(0, 7);
+        const msg = String(commitData?.commit?.message || "").trim();
+        publishedAt = commitData?.commit?.committer?.date || null;
+        if (msg) notes = `Latest on \`main\` (${sha}):
+- ${msg.split("\n")[0]}`;
+      } else {
+        await commitRes.body?.cancel?.().catch?.(() => {
+        });
+      }
+    } catch {
+    }
+    return {
+      tagName: `v${sem.version}`,
+      version: sem.version,
+      prerelease: Boolean(sem.prerelease),
+      releaseUrl: `${REPO_URL}/commits/main`,
+      publishedAt,
+      notes,
+      tarballUrl: `https://codeload.github.com/${REPO_OWNER}/${REPO_NAME}/tar.gz/refs/heads/main`,
+      tarballAssetName: null,
+      checksumUrl: null,
+      source: "github-main"
+    };
+  }
+  async function checkForUpdates({ channel = "stable", force = false } = {}) {
+    const normChannel = normalizeUpdateChannel(channel);
+    const currentVersion = readCurrentVersion();
+    const ctx = detectInstallContext();
+    const now = Date.now();
+    const cached2 = await readCache(normChannel);
+    if (!force && cached2 && typeof cached2.checkedAt === "number" && now - cached2.checkedAt < AUTO_CHECK_INTERVAL_MS) {
+      const cmp = cached2.latestVersion ? compareVersions(cached2.latestVersion, currentVersion) : 0;
+      const reEvaluatedStatus = cached2.status === "available" || cached2.status === "current" ? cmp !== null && cmp > 0 ? "available" : "current" : cached2.status;
+      return {
+        ...cached2,
+        status: reEvaluatedStatus,
+        currentVersion,
+        canInstall: ctx.canInstall,
+        installMode: ctx.installMode,
+        updateCommand: ctx.updateCommand,
+        repoUrl: REPO_URL,
+        releasesUrl: RELEASES_URL,
+        cached: true
+      };
+    }
+    if (force && now - lastManualCheckAt < MANUAL_CHECK_MIN_GAP_MS && cached2) {
+      return {
+        ...cached2,
+        currentVersion,
+        canInstall: ctx.canInstall,
+        installMode: ctx.installMode,
+        updateCommand: ctx.updateCommand,
+        repoUrl: REPO_URL,
+        releasesUrl: RELEASES_URL,
+        cached: true
+      };
+    }
+    if (force) lastManualCheckAt = now;
+    try {
+      let candidates = [];
+      let rateLimited = false;
+      let retryAfterMs = null;
+      try {
+        const apiRes = await fetchReleasesFromApi();
+        rateLimited = apiRes.rateLimited;
+        retryAfterMs = apiRes.retryAfterMs || null;
+        candidates = apiRes.releases;
+      } catch (apiErr) {
+        log(`GitHub Releases API check error: ${apiErr?.message || apiErr}`);
+      }
+      if (candidates.length === 0) {
+        try {
+          candidates = await fetchReleasesFromAtom();
+        } catch {
+        }
+      }
+      let best = pickLatestCandidate(candidates, normChannel);
+      if (!best) {
+        try {
+          const mainCandidate = await fetchMainBranchFallback();
+          if (mainCandidate && (normChannel === "beta" || !mainCandidate.prerelease)) {
+            best = mainCandidate;
+          }
+        } catch {
+        }
+      }
+      if (!best && rateLimited) {
+        return {
+          status: "rate-limited",
+          currentVersion,
+          latestVersion: null,
+          channel: normChannel,
+          prerelease: false,
+          source: "github-release",
+          releaseUrl: RELEASES_URL,
+          repoUrl: REPO_URL,
+          releasesUrl: RELEASES_URL,
+          publishedAt: null,
+          notes: "",
+          canInstall: ctx.canInstall,
+          installMode: ctx.installMode,
+          updateCommand: ctx.updateCommand,
+          checkedAt: now,
+          retryAfterMs: retryAfterMs || 6e4,
+          error: "GitHub API rate limit reached. Try again in a minute.",
+          cached: false
+        };
+      }
+      if (!best) {
+        const result2 = {
+          status: "current",
+          currentVersion,
+          latestVersion: currentVersion,
+          tagName: `v${currentVersion}`,
+          channel: normChannel,
+          prerelease: false,
+          source: "github-release",
+          releaseUrl: RELEASES_URL,
+          repoUrl: REPO_URL,
+          releasesUrl: RELEASES_URL,
+          publishedAt: null,
+          notes: "",
+          tarballUrl: null,
+          checksumUrl: null,
+          canInstall: ctx.canInstall,
+          installMode: ctx.installMode,
+          updateCommand: ctx.updateCommand,
+          checkedAt: now,
+          retryAfterMs: null,
+          error: null,
+          cached: false
+        };
+        await writeCache(normChannel, result2);
+        return result2;
+      }
+      const cmp = compareVersions(best.version, currentVersion);
+      const hasNewer = cmp !== null && cmp > 0;
+      const result = {
+        status: hasNewer ? "available" : "current",
+        currentVersion,
+        latestVersion: best.version,
+        tagName: best.tagName,
+        channel: normChannel,
+        prerelease: Boolean(best.prerelease),
+        source: best.source,
+        releaseUrl: best.releaseUrl || RELEASES_URL,
+        repoUrl: REPO_URL,
+        releasesUrl: RELEASES_URL,
+        publishedAt: best.publishedAt || null,
+        notes: best.notes || "",
+        tarballUrl: best.tarballUrl || null,
+        tarballAssetName: best.tarballAssetName || null,
+        checksumUrl: best.checksumUrl || null,
+        canInstall: ctx.canInstall,
+        installMode: ctx.installMode,
+        updateCommand: ctx.updateCommand,
+        checkedAt: now,
+        retryAfterMs: null,
+        error: null,
+        cached: false
+      };
+      await writeCache(normChannel, result);
+      return result;
+    } catch (err) {
+      return {
+        status: "error",
+        currentVersion,
+        latestVersion: null,
+        channel: normChannel,
+        prerelease: false,
+        source: "github-release",
+        releaseUrl: RELEASES_URL,
+        repoUrl: REPO_URL,
+        releasesUrl: RELEASES_URL,
+        publishedAt: null,
+        notes: "",
+        canInstall: ctx.canInstall,
+        installMode: ctx.installMode,
+        updateCommand: ctx.updateCommand,
+        checkedAt: now,
+        retryAfterMs: null,
+        error: err?.name === "TimeoutError" ? "Connection to GitHub timed out" : String(err?.message || err).slice(0, 180),
+        cached: false
+      };
+    }
+  }
+  async function verifyChecksumIfProvided(checksumUrl, assetName, actualSha256) {
+    if (!checksumUrl || !assetName) return { verified: false, skipped: true };
+    const res = await safeFetch(checksumUrl, { timeoutMs: CHECK_TIMEOUT_MS });
+    if (!res.ok) {
+      await res.body?.cancel?.().catch?.(() => {
+      });
+      throw new Error(`Checksum file unavailable (HTTP ${res.status})`);
+    }
+    const text = await readTextCapped(res, 64 * 1024);
+    const lines = text.split(/\r?\n/);
+    for (const line of lines) {
+      const m2 = /^([0-9a-fA-F]{64})\s+\*?(.+)$/.exec(line.trim());
+      if (!m2) continue;
+      if (path5.basename(m2[2].trim()) === path5.basename(assetName)) {
+        if (m2[1].toLowerCase() !== actualSha256.toLowerCase()) {
+          throw new Error(`SHA-256 checksum mismatch for ${assetName}`);
+        }
+        return { verified: true, skipped: false };
+      }
+    }
+    return { verified: false, skipped: true };
+  }
+  async function runGitDevInstall(ctx, targetVersion) {
+    const { repoRoot } = ctx;
+    await writeInstallState({
+      status: "preparing",
+      version: targetVersion,
+      detail: "Checking local git workspace\u2026"
+    });
+    const { stdout: dirty } = await execFileAsync5("git", ["-C", repoRoot, "status", "--porcelain"], {
+      timeout: 15e3
+    });
+    if (dirty.trim()) {
+      throw new Error("Local git repository has uncommitted changes. Commit or stash first, then retry.");
+    }
+    await writeInstallState({
+      status: "downloading",
+      version: targetVersion,
+      detail: "Fetching latest release from GitHub\u2026"
+    });
+    await execFileAsync5("git", ["-C", repoRoot, "fetch", "--tags", "origin"], { timeout: 6e4 });
+    await execFileAsync5("git", ["-C", repoRoot, "pull", "--ff-only", "origin", "main"], { timeout: 6e4 });
+    await writeInstallState({
+      status: "verifying",
+      version: targetVersion,
+      detail: "Building updated plugin bundles\u2026"
+    });
+    await execFileAsync5("npm", ["run", "build"], { cwd: repoRoot, timeout: 12e4 });
+    await writeInstallState({
+      status: "installing",
+      version: targetVersion,
+      detail: "Applying update\u2026"
+    });
+    const agyPluginsDir = path5.join(os5.homedir(), ".gemini", "config", "plugins");
+    const hasAgyAndroid = existsSync(path5.join(agyPluginsDir, "android-emulator"));
+    const hasAgyIos = existsSync(path5.join(agyPluginsDir, "ios-simulator"));
+    if (hasAgyAndroid || hasAgyIos) {
+      const flag = hasAgyAndroid && hasAgyIos ? "--all" : hasAgyAndroid ? "--android" : "--ios";
+      const safeEnv = { ...process.env, ANTIGRAVITY_CSRF_TOKEN: "" };
+      await execFileAsync5("bash", [path5.join(repoRoot, "scripts", "install.sh"), flag, "-y"], {
+        cwd: repoRoot,
+        env: safeEnv,
+        timeout: 18e4
+      });
+    }
+    if (isOrcaWorker()) {
+      setTimeout(() => {
+        execFile5("orca", ["plugin", "dev", "reload"], { timeout: 15e3 }, () => {
+        });
+      }, 600).unref?.();
+    }
+  }
+  async function runStandaloneCopyInstall(ctx, checkResult) {
+    const targetVersion = checkResult.latestVersion;
+    const tarballUrl = checkResult.tarballUrl;
+    if (!tarballUrl || !isAllowedGitHubUrl(tarballUrl)) {
+      throw new Error("No verified GitHub download archive found for this release.");
+    }
+    const stagingDir = path5.join(getDataDir(), `.update-staging-${Date.now()}-${crypto5.randomBytes(3).toString("hex")}`);
+    const tarPath = path5.join(stagingDir, "release.tar.gz");
+    const extractDir = path5.join(stagingDir, "src");
+    await fs5.mkdir(extractDir, { recursive: true });
+    try {
+      await writeInstallState({
+        status: "downloading",
+        version: targetVersion,
+        detail: `Downloading v${targetVersion} from GitHub\u2026`
+      });
+      const dl = await downloadFileCapped(tarballUrl, tarPath);
+      await writeInstallState({
+        status: "verifying",
+        version: targetVersion,
+        detail: "Verifying package integrity\u2026"
+      });
+      if (checkResult.checksumUrl && checkResult.tarballAssetName) {
+        await verifyChecksumIfProvided(checkResult.checksumUrl, checkResult.tarballAssetName, dl.sha256);
+      }
+      await execFileAsync5("tar", ["-xzf", tarPath, "-C", extractDir], { timeout: 6e4 });
+      const topEntries = (await fs5.readdir(extractDir)).filter((name) => !name.startsWith("."));
+      const extractedRoot = topEntries.length === 1 && existsSync(path5.join(extractDir, topEntries[0], "scripts", "install.sh")) ? path5.join(extractDir, topEntries[0]) : extractDir;
+      const installerPath = path5.join(extractedRoot, "scripts", "install.sh");
+      if (!existsSync(installerPath)) {
+        throw new Error("Downloaded archive is missing scripts/install.sh");
+      }
+      await writeInstallState({
+        status: "installing",
+        version: targetVersion,
+        detail: `Installing v${targetVersion}\u2026`
+      });
+      const targetParent = ctx.pluginsParentDir;
+      const hasAndroid = existsSync(path5.join(targetParent, "android-emulator"));
+      const hasIos = existsSync(path5.join(targetParent, "ios-simulator"));
+      const pluginFlag = hasAndroid && hasIos ? "--all" : pluginId === "ios-simulator" ? "--ios" : "--android";
+      const backupDir = path5.join(stagingDir, "backup");
+      let hasBackup = false;
+      try {
+        await fs5.mkdir(backupDir, { recursive: true });
+        await execFileAsync5(
+          "rsync",
+          [
+            "-a",
+            "--exclude=node_modules",
+            "--exclude=data",
+            "--exclude=.orca",
+            `${pluginRootDir}/`,
+            `${backupDir}/`
+          ],
+          { timeout: 3e4 }
+        );
+        hasBackup = true;
+      } catch {
+        hasBackup = false;
+      }
+      const safeEnv = { ...process.env, ANTIGRAVITY_CSRF_TOKEN: "" };
+      try {
+        await execFileAsync5(
+          "bash",
+          [installerPath, pluginFlag, "--target", targetParent, "-y"],
+          {
+            cwd: extractedRoot,
+            env: safeEnv,
+            timeout: 24e4,
+            maxBuffer: 8 * 1024 * 1024
+          }
+        );
+      } catch (installErr) {
+        if (hasBackup) {
+          try {
+            await execFileAsync5(
+              "rsync",
+              [
+                "-a",
+                "--delete",
+                "--exclude=node_modules",
+                "--exclude=data",
+                "--exclude=.orca",
+                `${backupDir}/`,
+                `${pluginRootDir}/`
+              ],
+              { timeout: 3e4 }
+            );
+            installErr.rolledBack = true;
+          } catch {
+          }
+        }
+        throw installErr;
+      }
+    } finally {
+      await fs5.rm(stagingDir, { recursive: true, force: true }).catch(() => {
+      });
+    }
+  }
+  async function startUpdate({ channel = "stable" } = {}) {
+    if (activeInstallPromise) {
+      return getInstallStatus();
+    }
+    const normChannel = normalizeUpdateChannel(channel);
+    const ctx = detectInstallContext();
+    if (!ctx.canInstall) {
+      return {
+        status: "failed",
+        currentVersion: readCurrentVersion(),
+        error: ctx.installMode === "orca-installed" ? "Orca manages installed plugin bundles externally. Use Open Release or Copy Command to update." : "In-app update is unavailable for this installation layout.",
+        updateCommand: ctx.updateCommand,
+        releaseUrl: RELEASES_URL
+      };
+    }
+    await writeInstallState({
+      status: "preparing",
+      version: null,
+      detail: "Checking latest version\u2026"
+    });
+    const job = (async () => {
+      let targetVersion = null;
+      try {
+        const latest = await checkForUpdates({ channel: normChannel, force: true });
+        if (latest.status !== "available" || !latest.latestVersion) {
+          await writeInstallState({
+            status: "idle",
+            version: latest.currentVersion,
+            detail: "Already up to date."
+          });
+          return;
+        }
+        targetVersion = latest.latestVersion;
+        if (ctx.installMode === "git-dev") {
+          await runGitDevInstall(ctx, targetVersion);
+        } else {
+          await runStandaloneCopyInstall(ctx, latest);
+        }
+        await writeInstallState({
+          status: "completed",
+          version: targetVersion,
+          detail: `Updated ${displayName} to v${targetVersion}. Reopen panel to load the new version.`
+        });
+      } catch (err) {
+        log(`Update failed: ${err?.message || err}`);
+        await writeInstallState({
+          status: err?.rolledBack ? "rolled-back" : "failed",
+          version: targetVersion,
+          error: String(err?.message || err).slice(0, 220)
+        });
+      } finally {
+        activeInstallPromise = null;
+      }
+    })();
+    activeInstallPromise = job;
+    return getInstallStatus();
+  }
+  return {
+    getInfo() {
+      const ctx = detectInstallContext();
+      return {
+        pluginId,
+        displayName,
+        currentVersion: readCurrentVersion(),
+        repoUrl: REPO_URL,
+        releasesUrl: RELEASES_URL,
+        canInstall: ctx.canInstall,
+        installMode: ctx.installMode,
+        updateCommand: ctx.updateCommand
+      };
+    },
+    checkForUpdates,
+    startUpdate,
+    getInstallStatus
+  };
+}
+
+// server/index.mjs
+var execFileAsync6 = promisify6(execFile6);
+var __dirname3 = path6.dirname(fileURLToPath3(import.meta.url));
 var APP_URI = "ui://ios-simulator/app.html";
-var APP_HTML_PATH = process.env.IOS_SIMULATOR_APP_HTML || path5.resolve(__dirname2, "../ui/app.html");
+var APP_HTML_PATH = process.env.IOS_SIMULATOR_APP_HTML || path6.resolve(__dirname3, "../ui/app.html");
 function resolveDefaultDataDir() {
   if (process.env.MOBILE_SIM_DATA_DIR) {
-    return path5.resolve(process.env.MOBILE_SIM_DATA_DIR);
+    return path6.resolve(process.env.MOBILE_SIM_DATA_DIR);
   }
   if (true) {
-    return path5.join(os5.homedir(), ".orca-mobile-simulators", "ios-simulator");
+    return path6.join(os6.homedir(), ".orca-mobile-simulators", "ios-simulator");
   }
-  return path5.resolve(__dirname2, "../data");
+  return path6.resolve(__dirname3, "../data");
 }
 var activeDataDir = resolveDefaultDataDir();
-var getSettingsPath = () => path5.join(activeDataDir, "settings.json");
-var DEFAULT_CAPTURE_DIR = path5.join(os5.homedir(), "Desktop");
+var getSettingsPath = () => path6.join(activeDataDir, "settings.json");
+var DEFAULT_CAPTURE_DIR = path6.join(os6.homedir(), "Desktop");
+var updateManager = createPluginUpdateManager({
+  pluginId: "ios-simulator",
+  displayName: "iOS Simulator",
+  pluginRootDir: path6.resolve(__dirname3, ".."),
+  getDataDir: () => activeDataDir,
+  log: (msg) => console.error(`[ios-simulator][updater] ${msg}`)
+});
 function resolveUserDir(rawPath, fallback = DEFAULT_CAPTURE_DIR) {
   let s = String(rawPath || "").trim();
   if (!s) return fallback;
-  if (s === "~") return os5.homedir();
+  if (s === "~") return os6.homedir();
   if (s.startsWith("~/") || s.startsWith("~\\")) {
-    s = path5.join(os5.homedir(), s.slice(2));
+    s = path6.join(os6.homedir(), s.slice(2));
   }
-  const resolved = path5.resolve(s);
+  const resolved = path6.resolve(s);
   return resolved.length > 1 ? resolved.replace(/[\\/]+$/, "") : resolved;
 }
 function formatDisplayDir(absPath) {
-  const home = os5.homedir();
+  const home = os6.homedir();
   if (absPath === home) return "~";
-  if (absPath.startsWith(home + path5.sep)) return `~${absPath.slice(home.length)}`;
+  if (absPath.startsWith(home + path6.sep)) return `~${absPath.slice(home.length)}`;
   return absPath;
 }
 async function loadPluginSettings() {
   let saved = {};
   try {
-    const raw = await fs5.readFile(getSettingsPath(), "utf8");
+    const raw = await fs6.readFile(getSettingsPath(), "utf8");
     const parsed = JSON.parse(raw);
     if (parsed && typeof parsed === "object") saved = parsed;
   } catch {
   }
   const screenshotDir = resolveUserDir(saved.screenshotDir, DEFAULT_CAPTURE_DIR);
   const videoDir = resolveUserDir(saved.videoDir, DEFAULT_CAPTURE_DIR);
+  const updateChannel = normalizeUpdateChannel(saved.updateChannel);
+  const autoCheckUpdates = saved.autoCheckUpdates !== false;
+  const dismissedUpdateVersion = typeof saved.dismissedUpdateVersion === "string" && saved.dismissedUpdateVersion.trim() ? saved.dismissedUpdateVersion.trim() : null;
   return {
     screenshotDir,
     videoDir,
     screenshotDirDisplay: formatDisplayDir(screenshotDir),
     videoDirDisplay: formatDisplayDir(videoDir),
     defaultDir: DEFAULT_CAPTURE_DIR,
-    defaultDirDisplay: formatDisplayDir(DEFAULT_CAPTURE_DIR)
+    defaultDirDisplay: formatDisplayDir(DEFAULT_CAPTURE_DIR),
+    updateChannel,
+    autoCheckUpdates,
+    dismissedUpdateVersion
   };
 }
 async function savePluginSettings(patch = {}) {
   const current = await loadPluginSettings();
   const nextScreenshot = patch.screenshotDir !== void 0 ? resolveUserDir(patch.screenshotDir, DEFAULT_CAPTURE_DIR) : current.screenshotDir;
   const nextVideo = patch.videoDir !== void 0 ? resolveUserDir(patch.videoDir, DEFAULT_CAPTURE_DIR) : current.videoDir;
+  const nextChannel = patch.updateChannel !== void 0 ? normalizeUpdateChannel(patch.updateChannel) : current.updateChannel;
+  const nextAutoCheck = patch.autoCheckUpdates !== void 0 ? Boolean(patch.autoCheckUpdates) : current.autoCheckUpdates;
+  const nextDismissed = patch.dismissedUpdateVersion !== void 0 ? typeof patch.dismissedUpdateVersion === "string" && patch.dismissedUpdateVersion.trim() ? patch.dismissedUpdateVersion.trim() : null : current.dismissedUpdateVersion;
   for (const [label, dir] of [
     ["Screenshot folder", nextScreenshot],
     ["Video folder", nextVideo]
   ]) {
     try {
-      const st = await fs5.stat(dir);
+      const st = await fs6.stat(dir);
       if (!st.isDirectory()) {
         throw new Error(`${label} path points to a file, not a folder: ${dir}`);
       }
@@ -39882,10 +40820,20 @@ async function savePluginSettings(patch = {}) {
     }
   }
   const settingsPath = getSettingsPath();
-  await fs5.mkdir(path5.dirname(settingsPath), { recursive: true });
-  await fs5.writeFile(
+  await fs6.mkdir(path6.dirname(settingsPath), { recursive: true });
+  await fs6.writeFile(
     settingsPath,
-    JSON.stringify({ screenshotDir: nextScreenshot, videoDir: nextVideo }, null, 2),
+    JSON.stringify(
+      {
+        screenshotDir: nextScreenshot,
+        videoDir: nextVideo,
+        updateChannel: nextChannel,
+        autoCheckUpdates: nextAutoCheck,
+        dismissedUpdateVersion: nextDismissed
+      },
+      null,
+      2
+    ),
     "utf8"
   );
   return loadPluginSettings();
@@ -39894,7 +40842,7 @@ async function pickHostFolder({ prompt = "Choose save folder", defaultDir } = {}
   const def = resolveUserDir(defaultDir, DEFAULT_CAPTURE_DIR);
   let existingDef = "";
   try {
-    const st = await fs5.stat(def);
+    const st = await fs6.stat(def);
     if (st.isDirectory()) existingDef = def;
   } catch {
   }
@@ -39913,7 +40861,7 @@ async function pickHostFolder({ prompt = "Choose save folder", defaultDir } = {}
     "end run"
   ].join("\n");
   try {
-    const { stdout } = await execFileAsync5("osascript", ["-e", script, prompt, existingDef], {
+    const { stdout } = await execFileAsync6("osascript", ["-e", script, prompt, existingDef], {
       timeout: 12e4
     });
     const chosen = resolveUserDir(stdout.trim(), "");
@@ -39929,8 +40877,8 @@ async function pickHostFolder({ prompt = "Choose save folder", defaultDir } = {}
 }
 async function openHostFolder(rawPath) {
   const dir = resolveUserDir(rawPath, DEFAULT_CAPTURE_DIR);
-  await fs5.mkdir(dir, { recursive: true });
-  await execFileAsync5("open", [dir], { timeout: 1e4 });
+  await fs6.mkdir(dir, { recursive: true });
+  await execFileAsync6("open", [dir], { timeout: 1e4 });
   return { ok: true, path: dir };
 }
 var sim = new SimulatorManager();
@@ -39955,7 +40903,7 @@ function saveComponentSnapshot({ base64: base643, mimeType = "image/png", label 
   if (approxBytes > 25e5) {
     throw new Error("Component snapshot exceeds 2.5 MB limit");
   }
-  const id = crypto5.randomBytes(6).toString("hex");
+  const id = crypto6.randomBytes(6).toString("hex");
   const uri = `ios-simulator://component/${id}.png`;
   componentSnapshots.set(id, {
     id,
@@ -39973,7 +40921,7 @@ function saveComponentSnapshot({ base64: base643, mimeType = "image/png", label 
 }
 var server = new McpServer({
   name: "ios-simulator",
-  version: "1.1.0"
+  version: "1.2.0"
 });
 var registeredTools = /* @__PURE__ */ new Map();
 var _origRegisterTool = server.registerTool.bind(server);
@@ -40006,7 +40954,7 @@ function registerUiResource() {
       _meta: meta
     },
     async () => {
-      const html = await fs5.readFile(APP_HTML_PATH, "utf8");
+      const html = await fs6.readFile(APP_HTML_PATH, "utf8");
       const currentMeta = getResourceMeta();
       return {
         contents: [
@@ -40855,7 +41803,11 @@ server.registerTool(
         "get_settings",
         "save_settings",
         "pick_folder",
-        "open_folder"
+        "open_folder",
+        "get_update_info",
+        "check_update",
+        "install_update",
+        "get_update_status"
       ]),
       x: external_exports.number().optional(),
       y: external_exports.number().optional(),
@@ -40898,6 +41850,53 @@ server.registerTool(
       if (action === "open_folder") {
         const opened = await openHostFolder(args.payload?.path);
         return { content: [{ type: "text", text: "ok" }], structuredContent: { ok: true, action, result: opened } };
+      }
+      if (action === "get_update_info") {
+        const [settings, installStatus] = await Promise.all([
+          loadPluginSettings(),
+          updateManager.getInstallStatus()
+        ]);
+        return {
+          content: [{ type: "text", text: "ok" }],
+          structuredContent: {
+            ok: true,
+            action,
+            result: {
+              info: updateManager.getInfo(),
+              installStatus,
+              settings
+            }
+          }
+        };
+      }
+      if (action === "check_update") {
+        const settings = await loadPluginSettings();
+        const channel = normalizeUpdateChannel(args.payload?.channel ?? settings.updateChannel);
+        const force = Boolean(args.payload?.force);
+        const [update, installStatus] = await Promise.all([
+          updateManager.checkForUpdates({ channel, force }),
+          updateManager.getInstallStatus()
+        ]);
+        return {
+          content: [{ type: "text", text: update.status }],
+          structuredContent: { ok: true, action, result: { update, installStatus } }
+        };
+      }
+      if (action === "install_update") {
+        const settings = await loadPluginSettings();
+        const channel = normalizeUpdateChannel(args.payload?.channel ?? settings.updateChannel);
+        const installStatus = await updateManager.startUpdate({ channel });
+        return {
+          content: [{ type: "text", text: installStatus.status }],
+          structuredContent: { ok: true, action, result: { installStatus } }
+        };
+      }
+      if (action === "get_update_status") {
+        const installStatus = await updateManager.getInstallStatus();
+        return {
+          content: [{ type: "text", text: installStatus.status }],
+          structuredContent: { ok: true, action, result: { installStatus } }
+        };
       }
       let result = {};
       switch (action) {
@@ -40986,9 +41985,9 @@ server.registerTool(
           break;
         case "save_screenshot": {
           const settings = await loadPluginSettings();
-          await fs5.mkdir(settings.screenshotDir, { recursive: true });
+          await fs6.mkdir(settings.screenshotDir, { recursive: true });
           const stamp = (/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-").slice(0, 19);
-          const outPath = path5.join(settings.screenshotDir, `iOS-Simulator-${stamp}.png`);
+          const outPath = path6.join(settings.screenshotDir, `iOS-Simulator-${stamp}.png`);
           const shot = await sim.captureScreenshot(udid, { format: "png", savePath: outPath, maxWidth: 0 });
           result = { savedPath: shot.savedPath, byteLength: shot.byteLength };
           break;
@@ -41140,16 +42139,16 @@ function isDirectCliEntry() {
   if (true) return false;
   if (!process.argv[1]) return false;
   try {
-    const selfPath = fsSync3.realpathSync(fileURLToPath2(import.meta.url));
-    const entryPath = fsSync3.realpathSync(path5.resolve(process.argv[1]));
-    return selfPath === entryPath && path5.basename(selfPath) === "index.mjs";
+    const selfPath = fsSync3.realpathSync(fileURLToPath3(import.meta.url));
+    const entryPath = fsSync3.realpathSync(path6.resolve(process.argv[1]));
+    return selfPath === entryPath && path6.basename(selfPath) === "index.mjs";
   } catch {
     return false;
   }
 }
 var pluginRuntime = {
   name: "ios-simulator",
-  version: "1.1.0",
+  version: "1.2.0",
   manager: sim,
   streamServer,
   profiler,
@@ -41157,9 +42156,9 @@ var pluginRuntime = {
   getDataDir: () => activeDataDir,
   setDataDir(dir) {
     if (!dir) return activeDataDir;
-    activeDataDir = path5.resolve(dir);
+    activeDataDir = path6.resolve(dir);
     profiler.setDataDir(activeDataDir);
-    setNativeBinDir(path5.join(activeDataDir, "bin"));
+    setNativeBinDir(path6.join(activeDataDir, "bin"));
     return activeDataDir;
   },
   getToolNames: () => Array.from(registeredTools.keys()),
@@ -41189,7 +42188,7 @@ var pluginRuntime = {
   createMcpServer({ includeAppTools = false } = {}) {
     const mcp = new McpServer({
       name: "ios-simulator",
-      version: "1.1.0"
+      version: "1.2.0"
     });
     for (const [name, entry] of registeredTools.entries()) {
       const vis = entry.config?._meta?.ui?.visibility;
@@ -41204,6 +42203,7 @@ var pluginRuntime = {
   getComponentSnapshot,
   loadPluginSettings,
   savePluginSettings,
+  updateManager,
   dispose() {
     profiler.dispose();
     streamServer.dispose();
@@ -41243,14 +42243,14 @@ if (isDirectCliEntry()) {
 }
 
 // orca/src/orca_bridge.mjs
-import crypto6 from "node:crypto";
-import { execFile as execFile6 } from "node:child_process";
+import crypto7 from "node:crypto";
+import { execFile as execFile7 } from "node:child_process";
 import { EventEmitter } from "node:events";
-import fs6 from "node:fs/promises";
+import fs7 from "node:fs/promises";
 import http4 from "node:http";
-import os6 from "node:os";
-import path6 from "node:path";
-import { promisify as promisify6 } from "node:util";
+import os7 from "node:os";
+import path7 from "node:path";
+import { promisify as promisify7 } from "node:util";
 
 // ../../node_modules/@hono/node-server/dist/index.mjs
 import { STATUS_CODES, ServerResponse, createServer } from "node:http";
@@ -41441,8 +42441,8 @@ var validateRequestTarget = (target) => {
   const query = target.indexOf("?");
   const backslash = target.indexOf("\\");
   if (backslash !== -1 && (query === -1 || backslash < query)) throw new RequestError("Backslash in request path");
-  const path7 = query === -1 ? target : target.slice(0, query);
-  if (path7.includes("%") && reEncodedDotSegment.test(path7)) throw new RequestError("Encoded dot segment in request path");
+  const path8 = query === -1 ? target : target.slice(0, query);
+  if (path8.includes("%") && reEncodedDotSegment.test(path8)) throw new RequestError("Encoded dot segment in request path");
 };
 var buildUrl = (scheme, host, incomingUrl) => {
   const url2 = `${scheme}://${host}${incomingUrl}`;
@@ -43478,7 +44478,7 @@ var StreamableHTTPServerTransport = class {
 };
 
 // orca/src/orca_bridge.mjs
-var execFileAsync6 = promisify6(execFile6);
+var execFileAsync7 = promisify7(execFile7);
 var POST_WINDOW_MS = 1e4;
 var POST_HARD_SLIDING_CAP = 192;
 var POST_REFILL_PER_SEC = 17;
@@ -43965,7 +44965,7 @@ async function startStreamableHttpMcpServer({ port, name, createMcpServer, log }
           }
           const mcpServer = createMcpServer({ includeAppTools: false });
           const transport = new StreamableHTTPServerTransport({
-            sessionIdGenerator: () => crypto6.randomUUID(),
+            sessionIdGenerator: () => crypto7.randomUUID(),
             onsessioninitialized: (sid) => {
               sessions.set(sid, { transport, server: mcpServer, lastSeen: Date.now() });
             }
@@ -44087,15 +45087,15 @@ async function handleAttachContext({
 }) {
   const textParts = [];
   const savedFiles = [];
-  const attachDir = path6.join(dataDir, "attachments");
+  const attachDir = path7.join(dataDir, "attachments");
   const persistImage = async (base64Data, mimeType = "image/png", prefix = "capture") => {
     const clean = String(base64Data || "").replace(/^data:image\/[a-z+]+;base64,/i, "").trim();
     if (!clean) return null;
-    await fs6.mkdir(attachDir, { recursive: true });
+    await fs7.mkdir(attachDir, { recursive: true });
     const ext = mimeType === "image/jpeg" ? "jpg" : "png";
-    const fileName = `${platform}-${prefix}-${Date.now()}-${crypto6.randomBytes(3).toString("hex")}.${ext}`;
-    const fullPath = path6.join(attachDir, fileName);
-    await fs6.writeFile(fullPath, Buffer.from(clean, "base64"));
+    const fileName = `${platform}-${prefix}-${Date.now()}-${crypto7.randomBytes(3).toString("hex")}.${ext}`;
+    const fullPath = path7.join(attachDir, fileName);
+    await fs7.writeFile(fullPath, Buffer.from(clean, "base64"));
     return fullPath;
   };
   for (const block of Array.isArray(content) ? content : []) {
@@ -44114,11 +45114,11 @@ async function handleAttachContext({
     }
   }
   try {
-    const entries = await fs6.readdir(attachDir);
+    const entries = await fs7.readdir(attachDir);
     if (entries.length > 30) {
       const sorted = entries.sort();
       for (const old of sorted.slice(0, entries.length - 30)) {
-        await fs6.unlink(path6.join(attachDir, old)).catch(() => {
+        await fs7.unlink(path7.join(attachDir, old)).catch(() => {
         });
       }
     }
@@ -44245,11 +45245,13 @@ function createOrcaWorker({
     const sharedPostBudget = new SharedPostBudget();
     let mcpHttpHandle = null;
     let statusTimer = null;
+    let startupUpdateTimer = null;
+    let lastNotifiedUpdateVersion = null;
     let statusBusy = false;
     let lastStatusKey = "";
     let attachToAgentTerminal = true;
     let mcpServerEnabled = true;
-    const dataDir = process.env.MOBILE_SIM_DATA_DIR || path6.join(os6.homedir(), ".orca-mobile-simulators", pluginId);
+    const dataDir = process.env.MOBILE_SIM_DATA_DIR || path7.join(os7.homedir(), ".orca-mobile-simulators", pluginId);
     runtime.setDataDir(dataDir);
     runtime.streamServer.enableVirtualMode();
     const granted = new Set(orca.grantedCapabilities || []);
@@ -44375,7 +45377,7 @@ function createOrcaWorker({
             }
           }
         }
-        const sessionId = crypto6.randomBytes(8).toString("hex");
+        const sessionId = crypto7.randomBytes(8).toString("hex");
         const client = new VirtualWsClient({
           sessionId,
           panelId,
@@ -44440,7 +45442,7 @@ function createOrcaWorker({
           return { opened: false, reason: "disallowed_protocol" };
         }
         const cmd = process.platform === "darwin" ? "open" : process.platform === "win32" ? "explorer" : "xdg-open";
-        await execFileAsync6(cmd, [parsed.href], { timeout: 1e4 });
+        await execFileAsync7(cmd, [parsed.href], { timeout: 1e4 });
         return { opened: true };
       })
     );
@@ -44453,9 +45455,9 @@ function createOrcaWorker({
     disposables.push(
       orca.commands.register(`${pluginId}.screenshot`, async () => {
         const settings = await runtime.loadPluginSettings().catch(() => ({}));
-        const saveDir = settings?.screenshotDir || path6.join(os6.homedir(), "Desktop");
+        const saveDir = settings?.screenshotDir || path7.join(os7.homedir(), "Desktop");
         const fileName = `${platform}-screenshot-${(/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-")}.png`;
-        const savePath = path6.join(saveDir, fileName);
+        const savePath = path7.join(saveDir, fileName);
         const res = await runtime.invokeTool("screenshot", { savePath });
         if (res?.isError) {
           const msg = res.content?.[0]?.text || "Screenshot failed";
@@ -44469,6 +45471,35 @@ function createOrcaWorker({
           });
         }
         return `Saved screenshot to ${savePath}`;
+      })
+    );
+    disposables.push(
+      orca.commands.register(`${pluginId}.check-update`, async () => {
+        if (!runtime.updateManager) {
+          return `${defaultStatusText}: update checker unavailable`;
+        }
+        const settings = await runtime.loadPluginSettings().catch(() => ({}));
+        const channel = settings?.updateChannel === "beta" ? "beta" : "stable";
+        const res = await runtime.updateManager.checkForUpdates({ channel, force: true });
+        const label = platform === "ios" ? "iOS Simulator" : "Android Emulator";
+        let summary = "";
+        if (res.status === "available" && res.latestVersion) {
+          summary = `Update available: v${res.latestVersion} (current v${res.currentVersion}). Open ${label} \u2192 Settings to view release notes.`;
+        } else if (res.status === "current") {
+          summary = `${label} v${res.currentVersion} is up to date.`;
+        } else if (res.status === "rate-limited") {
+          summary = `GitHub rate limit reached. Try again shortly.`;
+        } else {
+          summary = `Update check failed: ${res.error || "network error"}`;
+        }
+        if (granted.has("notifications:show")) {
+          void orca.host.call("notifications.show", {
+            title: `${label} Updates`,
+            body: summary
+          }).catch(() => {
+          });
+        }
+        return summary;
       })
     );
     for (const cmd of extraCommands) {
@@ -44487,10 +45518,41 @@ function createOrcaWorker({
       }, 6e3);
       if (statusTimer.unref) statusTimer.unref();
     }
+    if (runtime.updateManager && process.env.ORCA_DISABLE_STATUS_POLL !== "1" && process.env.ORCA_DISABLE_UPDATE_CHECK !== "1") {
+      startupUpdateTimer = setTimeout(() => {
+        startupUpdateTimer = null;
+        void (async () => {
+          try {
+            const settings = await runtime.loadPluginSettings().catch(() => ({}));
+            if (settings?.autoCheckUpdates === false) return;
+            const channel = settings?.updateChannel === "beta" ? "beta" : "stable";
+            const res = await runtime.updateManager.checkForUpdates({ channel, force: false });
+            if (res.status === "available" && res.latestVersion && res.latestVersion !== settings?.dismissedUpdateVersion && res.latestVersion !== lastNotifiedUpdateVersion) {
+              lastNotifiedUpdateVersion = res.latestVersion;
+              const label = platform === "ios" ? "iOS Simulator" : "Android Emulator";
+              log(`Update available: v${res.latestVersion} (current v${res.currentVersion})`);
+              if (granted.has("notifications:show")) {
+                void orca.host.call("notifications.show", {
+                  title: `${label} v${res.latestVersion} available`,
+                  body: `Open ${label} \u2192 Settings to view release notes and update.`
+                }).catch(() => {
+                });
+              }
+            }
+          } catch {
+          }
+        })();
+      }, 6e3);
+      if (startupUpdateTimer.unref) startupUpdateTimer.unref();
+    }
     activeCleanup = async () => {
       if (statusTimer) {
         clearInterval(statusTimer);
         statusTimer = null;
+      }
+      if (startupUpdateTimer) {
+        clearTimeout(startupUpdateTimer);
+        startupUpdateTimer = null;
       }
       for (const entry of sessions.values()) {
         entry.client.closeFromPanel();

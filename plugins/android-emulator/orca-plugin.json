@@ -3,7 +3,7 @@
   "execution": "trusted-worker",
   "id": "android-emulator",
   "name": "Android Emulator",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Live 60/120fps H.264 Android Emulator & USB device workbench inside Orca with Extended Controls, Logcat, Network Inspector, UI Layout Inspector, Hardware Monitor, CPU Flame Graph, and Perfetto Automation.",
   "author": {
     "name": "hainm",
@@ -53,6 +53,10 @@
       {
         "id": "android-emulator.cold-startup",
         "title": "Android Emulator: Run Perfetto Cold Startup Benchmark"
+      },
+      {
+        "id": "android-emulator.check-update",
+        "title": "Android Emulator: Check for Updates"
       }
     ],
     "statusBarItems": [

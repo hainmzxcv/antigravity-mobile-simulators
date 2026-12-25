@@ -53,6 +53,7 @@
       </div>
 
       <div class="topbar-right">
+        <button id="updateNoticePill" type="button" class="upd-topbar-pill hidden" data-tip="Update available"></button>
         <button id="profHudPill" type="button" class="prof-hud-pill hidden" data-tip="Live Profiler HUD — click to open Profiler"></button>
         <span id="streamMeta" class="meta-pill" data-tip="Live frame rate, codec, and logical display size">--</span>
         <div id="fpsSegment" class="seg-pill" role="radiogroup" aria-label="Max Frame Rate" data-tip="Max stream frame rate">
@@ -190,6 +191,7 @@
               <span>Apps</span>
             </button>
             <button type="button" class="dock-tab" data-dock-tab="settings" role="tab" aria-selected="false">
+              <span id="dockSettingsDot" class="dock-tab-dot upd-tab-dot hidden"></span>
               <span>Settings</span>
             </button>
           </div>
@@ -478,6 +480,14 @@
           <!-- Docked Pane 4: Capture Settings & Keyboard Shortcuts -->
           <section id="settingsDrawer" class="drawer dock-pane settings-drawer hidden" aria-label="Settings and Shortcuts">
             <div class="settings-body">
+              <div id="updateSettingsSection" class="settings-section">
+                <div class="drawer-label-row">
+                  <span class="drawer-label">About &amp; Updates</span>
+                  <span class="settings-hint">GitHub Releases</span>
+                </div>
+                <div id="updateSettingsMount"></div>
+              </div>
+
               <div class="settings-section">
                 <div class="drawer-label-row">
                   <span class="drawer-label">Capture Output Folder</span>

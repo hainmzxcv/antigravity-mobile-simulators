@@ -14,6 +14,9 @@ plugins/ios-simulator/data/
 plugins/android-emulator/.orca/
 plugins/ios-simulator/.orca/
 
+# Release packaging staging
+dist-release/
+
 # OS & Editor files
 .DS_Store
 Thumbs.db

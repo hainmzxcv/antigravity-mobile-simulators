@@ -22,11 +22,12 @@ import {
   nodeKey,
 } from "./inspector_tree.js";
 import { createProfilerController } from "./profiler.js";
+import { createUpdateController } from "./update_ui.js";
 
 const FLAG_KEYFRAME = 0x01;
 const FLAG_CONFIG = 0x02;
 
-const app = createHostApp({ name: "Android Emulator", version: "1.0.0" });
+const app = createHostApp({ name: "Android Emulator", version: "1.2.0" });
 
 const $ = (id) => document.getElementById(id);
 
@@ -45,6 +46,9 @@ const els = {
   btnMenuStopEmu: $("btnMenuStopEmu"),
   btnFps60: $("btnFps60"),
   btnFps120: $("btnFps120"),
+  updateNoticePill: $("updateNoticePill"),
+  dockSettingsDot: $("dockSettingsDot"),
+  updateSettingsMount: $("updateSettingsMount"),
   profHudPill: $("profHudPill"),
   streamMetaPill: $("streamMetaPill"),
   btnRefresh: $("btnRefresh"),
@@ -4995,6 +4999,7 @@ function applySettingsState(settings) {
   if (els.btnRecord) {
     els.btnRecord.dataset.tip = `Start / Stop Screen Recording (${videoDisplay})`;
   }
+  updateCtrl?.applySettings(settings);
 }
 
 async function loadCaptureSettings() {
@@ -5949,9 +5954,28 @@ app.ontoolresult = (result) => {
 };
 app.onhostcontextchanged = (ctx) => applyHostContext(ctx);
 
+const updateCtrl = createUpdateController({
+  displayName: "Android Emulator",
+  mountEl: els.updateSettingsMount,
+  pillEl: els.updateNoticePill,
+  tabDotEl: els.dockSettingsDot,
+  callServer,
+  openSettingsTab: () => setActiveDrawer("settings", { forceOpen: true }),
+  openExternalUrl: async (url) => {
+    if (typeof app.openLink === "function") {
+      await app.openLink({ url }).catch(() => {});
+    } else {
+      window.open(url, "_blank", "noopener,noreferrer");
+    }
+  },
+  copyText: copyTextToClipboard,
+  showToast,
+});
+
 (async () => {
   await app.connect();
   applyHostContext(app.getHostContext());
+  void updateCtrl.bootstrap();
   if (!state.activeDevice) {
     await refreshState();
   }
