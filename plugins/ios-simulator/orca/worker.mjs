@@ -33157,6 +33157,9 @@ function classifyResourceType({
     if (cdp === "media") return "media";
     if (cdp === "manifest") return "manifest";
     if (cdp === "wasm") return "wasm";
+    if (ct === "application/manifest+json" || ct === "application/x-web-app-manifest+json") return "manifest";
+    if (ct === "application/wasm") return "wasm";
+    return "other";
   }
   if (ct) {
     if (ct === "application/manifest+json" || ct === "application/x-web-app-manifest+json") return "manifest";
@@ -34761,6 +34764,7 @@ var CdpNetworkInspector = class {
     this.entryById = /* @__PURE__ */ new Map();
     this.entryByReqId = /* @__PURE__ */ new Map();
     this.orphanExtraReqHeaders = /* @__PURE__ */ new Map();
+    this.orphanEventsByReqId = /* @__PURE__ */ new Map();
     this.nextId = 1;
     this.reconnectTimer = null;
     this.rediscoverFn = null;
@@ -34788,6 +34792,7 @@ var CdpNetworkInspector = class {
     this.entryById.clear();
     this.entryByReqId.clear();
     this.orphanExtraReqHeaders.clear();
+    this.orphanEventsByReqId.clear();
   }
   _pruneMediaCache() {
     let total = 0;
@@ -34810,10 +34815,49 @@ var CdpNetworkInspector = class {
       const removed = this.entries.shift();
       if (removed) {
         this.entryById.delete(removed.id);
-        if (removed._cdpReqId) this.entryByReqId.delete(removed._cdpReqId);
+        if (removed._cdpReqId && this.entryByReqId.get(removed._cdpReqId) === removed) {
+          this.entryByReqId.delete(removed._cdpReqId);
+        }
       }
     }
     return entry;
+  }
+  _bufferOrphanEvent(reqId, kind, params) {
+    if (!reqId) return;
+    let list = this.orphanEventsByReqId.get(reqId);
+    if (!list) {
+      list = [];
+      this.orphanEventsByReqId.set(reqId, list);
+      if (this.orphanEventsByReqId.size > 120) {
+        const oldest = this.orphanEventsByReqId.keys().next().value;
+        if (oldest !== void 0) this.orphanEventsByReqId.delete(oldest);
+      }
+    }
+    if (list.length < 8) {
+      list.push({ kind, params, receivedAt: Date.now() });
+    }
+  }
+  _flushOrphanEvents(reqId) {
+    if (!reqId) return;
+    const list = this.orphanEventsByReqId.get(reqId);
+    if (!list || list.length === 0) return;
+    this.orphanEventsByReqId.delete(reqId);
+    const now = Date.now();
+    const order = {
+      responseReceived: 1,
+      responseExtraInfo: 2,
+      dataReceived: 3,
+      loadingFinished: 4,
+      loadingFailed: 5
+    };
+    const valid = list.filter((ev) => now - ev.receivedAt <= 5e3).sort((a, b) => (order[a.kind] || 9) - (order[b.kind] || 9));
+    for (const ev of valid) {
+      if (ev.kind === "responseReceived") this._onResponseReceived(ev.params);
+      else if (ev.kind === "responseExtraInfo") this._onResponseExtraInfo(ev.params);
+      else if (ev.kind === "dataReceived") this._onDataReceived(ev.params);
+      else if (ev.kind === "loadingFinished") this._onLoadingFinished(ev.params);
+      else if (ev.kind === "loadingFailed") this._onLoadingFailed(ev.params);
+    }
   }
   _isNoiseRequest(host, reqPath) {
     if (CDP_NOISE_HOST_RE.test(host || "")) return true;
@@ -34893,6 +34937,8 @@ var CdpNetworkInspector = class {
       _cdpReqId,
       _startedAt,
       _cdpType,
+      _dataReceivedBytes,
+      _redirectFromUrl,
       _resMediaBase64,
       _reqMediaBase64,
       _reqBodyPromise,
@@ -35048,6 +35094,7 @@ var CdpNetworkInspector = class {
     this._clearReconnectTimer();
     this.entryByReqId.clear();
     this.orphanExtraReqHeaders.clear();
+    this.orphanEventsByReqId.clear();
     this.connectionState = "connecting";
     const httpOrigin = deriveHttpOrigin(wsUrl);
     const preferOrigin = shouldSendOriginInitially(wsUrl, this.target);
@@ -35173,6 +35220,9 @@ var CdpNetworkInspector = class {
       case "Network.responseReceivedExtraInfo":
         this._onResponseExtraInfo(params);
         break;
+      case "Network.dataReceived":
+        this._onDataReceived(params);
+        break;
       case "Network.loadingFinished":
         this._onLoadingFinished(params);
         break;
@@ -35196,8 +35246,25 @@ var CdpNetworkInspector = class {
     const req = params.request || {};
     const url2 = String(req.url || "");
     if (!url2 || url2.startsWith("data:") || url2.startsWith("blob:")) return;
-    const parts = parseUrlParts(url2);
+    const reqId = params.requestId ? String(params.requestId) : "";
+    const method = String(req.method || "GET").toUpperCase();
     const now = Date.now();
+    const existing = reqId ? this.entryByReqId.get(reqId) : null;
+    const redirectFromUrl = params.redirectResponse ? String(params.redirectResponse.url || "") : "";
+    if (existing) {
+      if (!params.redirectResponse) {
+        return;
+      }
+      if (existing._redirectFromUrl && existing._redirectFromUrl === redirectFromUrl && existing.url === url2 && existing.method === method && now - existing._startedAt < 500) {
+        return;
+      }
+      existing.status = params.redirectResponse.status || 302;
+      existing.statusText = params.redirectResponse.statusText || "Redirect";
+      existing.resHeaders = mergeHeadersCI(existing.resHeaders, params.redirectResponse.headers);
+      existing.durationMs = Math.max(1, now - existing._startedAt);
+      existing.state = "done";
+    }
+    const parts = parseUrlParts(url2);
     let rawPostData = "";
     if (typeof req.postData === "string") {
       rawPostData = req.postData;
@@ -35205,30 +35272,24 @@ var CdpNetworkInspector = class {
       rawPostData = req.postDataEntries.map((p2) => typeof p2?.bytes === "string" ? p2.bytes : "").join("");
     }
     const reqBody = rawPostData.slice(0, MAX_BODY_CHARS);
-    const orphanHdrs = params.requestId ? this.orphanExtraReqHeaders.get(params.requestId) : null;
-    if (orphanHdrs) this.orphanExtraReqHeaders.delete(params.requestId);
+    const orphanHdrs = reqId ? this.orphanExtraReqHeaders.get(reqId) : null;
+    if (orphanHdrs) this.orphanExtraReqHeaders.delete(reqId);
     const reqHeaders = orphanHdrs ? mergeHeadersCI(req.headers, orphanHdrs) : normalizeHeadersObj(req.headers);
-    if (params.redirectResponse && this.entryByReqId.has(params.requestId)) {
-      const prev = this.entryByReqId.get(params.requestId);
-      prev.status = params.redirectResponse.status || 302;
-      prev.statusText = params.redirectResponse.statusText || "Redirect";
-      prev.resHeaders = mergeHeadersCI(prev.resHeaders, params.redirectResponse.headers);
-      prev.durationMs = Math.max(1, now - prev._startedAt);
-      prev.state = "done";
-    }
     const cdpType = String(params.type || "");
     const entry = this._recordEntry({
       id: this.nextId++,
-      _cdpReqId: params.requestId,
+      _cdpReqId: reqId,
       _cdpType: cdpType,
       _startedAt: now,
+      _dataReceivedBytes: 0,
+      _redirectFromUrl: redirectFromUrl,
       _reqBodyPromise: null,
       _resBodyPromise: null,
       _resBodyFetched: false,
       timestamp: now,
       time: formatTimeStamp2(now),
       protocol: parts.protocol,
-      method: String(req.method || "GET").toUpperCase(),
+      method,
       url: url2,
       host: parts.host,
       path: parts.path,
@@ -35241,7 +35302,7 @@ var CdpNetworkInspector = class {
       resSize: 0,
       contentType: "",
       resourceType: classifyResourceType({
-        method: String(req.method || "GET").toUpperCase(),
+        method,
         url: url2,
         protocol: parts.protocol,
         cdpType,
@@ -35263,10 +35324,10 @@ var CdpNetworkInspector = class {
       isNoise: this._isNoiseRequest(parts.host, parts.path),
       source: "cdp"
     });
-    if (params.requestId) {
-      this.entryByReqId.set(params.requestId, entry);
+    if (reqId) {
+      this.entryByReqId.set(reqId, entry);
       if (!reqBody && req.hasPostData) {
-        entry._reqBodyPromise = this.sendCdp("Network.getRequestPostData", { requestId: params.requestId }, 2500).then((res) => {
+        entry._reqBodyPromise = this.sendCdp("Network.getRequestPostData", { requestId: reqId }, 2500).then((res) => {
           const postData = typeof res?.postData === "string" ? res.postData : "";
           if (!postData) return;
           entry.reqBody = postData.length > MAX_BODY_CHARS ? postData.slice(0, MAX_BODY_CHARS) : postData;
@@ -35277,14 +35338,16 @@ var CdpNetworkInspector = class {
           entry._reqBodyPromise = null;
         });
       }
+      this._flushOrphanEvents(reqId);
     }
   }
   _onRequestExtraInfo(params) {
-    if (!params.requestId || !params.headers) return;
-    const entry = this.entryByReqId.get(params.requestId);
+    const reqId = params.requestId ? String(params.requestId) : "";
+    if (!reqId || !params.headers) return;
+    const entry = this.entryByReqId.get(reqId);
     if (!entry) {
-      const prev = this.orphanExtraReqHeaders.get(params.requestId);
-      this.orphanExtraReqHeaders.set(params.requestId, prev ? mergeHeadersCI(prev, params.headers) : normalizeHeadersObj(params.headers));
+      const prev = this.orphanExtraReqHeaders.get(reqId);
+      this.orphanExtraReqHeaders.set(reqId, prev ? mergeHeadersCI(prev, params.headers) : normalizeHeadersObj(params.headers));
       if (this.orphanExtraReqHeaders.size > 120) {
         const oldest = this.orphanExtraReqHeaders.keys().next().value;
         if (oldest !== void 0) this.orphanExtraReqHeaders.delete(oldest);
@@ -35294,9 +35357,13 @@ var CdpNetworkInspector = class {
     entry.reqHeaders = mergeHeadersCI(entry.reqHeaders, params.headers);
   }
   _onResponseReceived(params) {
-    const entry = this.entryByReqId.get(params.requestId);
+    const reqId = params.requestId ? String(params.requestId) : "";
+    const entry = reqId ? this.entryByReqId.get(reqId) : null;
     const res = params.response || {};
-    if (!entry) return;
+    if (!entry) {
+      if (reqId) this._bufferOrphanEvent(reqId, "responseReceived", params);
+      return;
+    }
     entry.status = Number(res.status) || 0;
     entry.statusText = String(res.statusText || "");
     entry.resHeaders = mergeHeadersCI(entry.resHeaders, res.headers);
@@ -35313,10 +35380,23 @@ var CdpNetworkInspector = class {
     if (typeof res.encodedDataLength === "number" && res.encodedDataLength > 0) {
       entry.resSize = res.encodedDataLength;
     }
+    if (entry.state !== "pending") {
+      if (!entry.error) {
+        entry.state = entry.status >= 400 ? "error" : "done";
+      }
+      if (!entry.resBody && !entry._resMediaBase64 && !entry._resBodyPromise) {
+        entry._resBodyFetched = false;
+        this._fetchCdpResponseBody(entry);
+      }
+    }
   }
   _onResponseExtraInfo(params) {
-    const entry = this.entryByReqId.get(params.requestId);
-    if (!entry) return;
+    const reqId = params.requestId ? String(params.requestId) : "";
+    const entry = reqId ? this.entryByReqId.get(reqId) : null;
+    if (!entry) {
+      if (reqId) this._bufferOrphanEvent(reqId, "responseExtraInfo", params);
+      return;
+    }
     if (params.statusCode && !entry.status) entry.status = Number(params.statusCode);
     if (params.headers) {
       entry.resHeaders = mergeHeadersCI(entry.resHeaders, params.headers);
@@ -35333,6 +35413,21 @@ var CdpNetworkInspector = class {
             reqHeaders: entry.reqHeaders
           });
         }
+      }
+    }
+  }
+  _onDataReceived(params) {
+    const reqId = params.requestId ? String(params.requestId) : "";
+    const entry = reqId ? this.entryByReqId.get(reqId) : null;
+    if (!entry) {
+      if (reqId) this._bufferOrphanEvent(reqId, "dataReceived", params);
+      return;
+    }
+    const chunkBytes = typeof params.encodedDataLength === "number" && params.encodedDataLength > 0 ? params.encodedDataLength : typeof params.dataLength === "number" && params.dataLength > 0 ? params.dataLength : 0;
+    if (chunkBytes > 0) {
+      entry._dataReceivedBytes = (entry._dataReceivedBytes || 0) + chunkBytes;
+      if (entry._dataReceivedBytes > entry.resSize) {
+        entry.resSize = entry._dataReceivedBytes;
       }
     }
   }
@@ -35411,7 +35506,7 @@ var CdpNetworkInspector = class {
       if (ctLower === "image/svg+xml" || /^<svg[\s>]/i.test(text.trimStart())) {
         const rawSvg = Buffer.from(text, "utf8");
         entry.resMediaMime = "image/svg+xml";
-        entry.resourceType = "img";
+        if (!entry._cdpType) entry.resourceType = "img";
         if (rawSvg.length <= MAX_MEDIA_CAPTURE_BYTES) {
           entry._resMediaBase64 = rawSvg.toString("base64");
           this._pruneMediaCache();
@@ -35426,19 +35521,46 @@ var CdpNetworkInspector = class {
     return p2;
   }
   _onLoadingFinished(params) {
-    const entry = this.entryByReqId.get(params.requestId);
-    if (!entry) return;
-    entry.durationMs = Math.max(1, Date.now() - entry._startedAt);
+    const reqId = params.requestId ? String(params.requestId) : "";
+    const entry = reqId ? this.entryByReqId.get(reqId) : null;
+    if (!entry) {
+      if (reqId) this._bufferOrphanEvent(reqId, "loadingFinished", params);
+      return;
+    }
     if (typeof params.encodedDataLength === "number" && params.encodedDataLength > 0) {
       entry.resSize = params.encodedDataLength;
+    } else if (entry._dataReceivedBytes > 0 && entry._dataReceivedBytes > entry.resSize) {
+      entry.resSize = entry._dataReceivedBytes;
     }
-    entry.state = entry.status >= 400 ? "error" : "done";
-    this._fetchCdpResponseBody(entry);
+    if (entry.state === "pending") {
+      entry.durationMs = Math.max(1, Date.now() - entry._startedAt);
+      entry.state = entry.status >= 400 ? "error" : "done";
+    }
+    if (!entry._resBodyFetched && !entry._resBodyPromise) {
+      this._fetchCdpResponseBody(entry);
+    }
   }
   _onLoadingFailed(params) {
-    const entry = this.entryByReqId.get(params.requestId);
-    if (!entry) return;
-    entry.durationMs = Math.max(1, Date.now() - entry._startedAt);
+    const reqId = params.requestId ? String(params.requestId) : "";
+    const entry = reqId ? this.entryByReqId.get(reqId) : null;
+    if (!entry) {
+      if (reqId) this._bufferOrphanEvent(reqId, "loadingFailed", params);
+      return;
+    }
+    if (params.type && !entry._cdpType) {
+      entry._cdpType = String(params.type);
+      entry.resourceType = classifyResourceType({
+        method: entry.method,
+        url: entry.url,
+        contentType: entry.contentType,
+        protocol: entry.protocol,
+        cdpType: entry._cdpType,
+        reqHeaders: entry.reqHeaders
+      });
+    }
+    if (entry.state === "pending") {
+      entry.durationMs = Math.max(1, Date.now() - entry._startedAt);
+    }
     entry.state = "error";
     entry.error = params.errorText || (params.canceled ? "Canceled" : params.blockedReason || "Request failed");
   }

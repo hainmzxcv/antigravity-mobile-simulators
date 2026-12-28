@@ -154,7 +154,7 @@ export function classifyResourceType({
     return "ws";
   }
 
-  // 1. Authoritative CDP resource type (when provided by Chromium WebView / RN Fusebox)
+  // 1. Authoritative CDP resource type (when provided by Chromium WebView / RN Fusebox / Expo)
   if (cdp) {
     if (cdp === "fetch" || cdp === "xhr" || cdp === "eventsource") return "fetch";
     if (cdp === "document") return "doc";
@@ -165,6 +165,12 @@ export function classifyResourceType({
     if (cdp === "media") return "media";
     if (cdp === "manifest") return "manifest";
     if (cdp === "wasm") return "wasm";
+    // Mirror Chrome DevTools ResourceType.fromMimeTypeOverride for Manifest/Wasm;
+    // otherwise honor explicit CDP non-XHR types (e.g. "Other", "Preflight", "Ping")
+    // instead of misclassifying them as Fetch/XHR via MIME or HTTP method heuristics.
+    if (ct === "application/manifest+json" || ct === "application/x-web-app-manifest+json") return "manifest";
+    if (ct === "application/wasm") return "wasm";
+    return "other";
   }
 
   // 2. Response Content-Type MIME
