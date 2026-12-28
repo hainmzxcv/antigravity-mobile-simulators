@@ -2064,17 +2064,29 @@ registerAppTool(
   "app_inspect",
   {
     title: "Inspect UI Elements",
-    description: "App-only: fast hybrid Native + WebView CDP view hierarchy inspection for interactive overlay.",
+    description: "App-only: fast hybrid Native + WebView CDP view hierarchy inspection and live WebView CSS tweaks.",
     inputSchema: {
       device: z.string().optional(),
+      action: z.enum(["inspect", "web_get_styles", "web_apply_css"]).optional(),
       strategy: z.enum(["hybrid", "cached_enriched", "full_wait"]).optional(),
+      targetId: z.string().optional(),
+      domRef: z.number().optional(),
+      styles: z.record(z.string(), z.string()).optional(),
+      reset: z.boolean().optional(),
     },
     _meta: { ui: { visibility: ["app"] } },
   },
-  async ({ device, strategy = "hybrid" } = {}) => {
+  async ({ device, action = "inspect", strategy = "hybrid", targetId, domRef, styles, reset } = {}) => {
     try {
       const target = await android.resolveDevice(device);
-      const res = await layoutInspector.inspect(target.serial, { mode: "full", strategy });
+      let res;
+      if (action === "web_get_styles") {
+        res = await layoutInspector.getWebViewStyles(target.serial, { targetId, domRef });
+      } else if (action === "web_apply_css") {
+        res = await layoutInspector.applyWebViewCss(target.serial, { targetId, domRef, styles, reset });
+      } else {
+        res = await layoutInspector.inspect(target.serial, { mode: "full", strategy });
+      }
       return { content: [{ type: "text", text: "ok" }], structuredContent: res };
     } catch (err) {
       return errorResult(err);

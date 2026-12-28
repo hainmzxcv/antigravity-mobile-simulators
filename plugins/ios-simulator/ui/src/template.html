@@ -236,14 +236,21 @@
               <button id="btnInspExpandToggle" type="button" class="insp-icon-btn" data-tip="Expand / Collapse all tree nodes" aria-label="Expand or collapse tree">
                 <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 6.2L8 3l3.5 3.2M4.5 9.8L8 13l3.5-3.2"/></svg>
               </button>
+              <button id="btnInspMeasure" type="button" class="insp-icon-btn" data-tip="Measure distance (Hold Alt)" aria-label="Measure distance between elements" aria-pressed="false">
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 5.5v5M13.5 5.5v5M2.5 8h11M5.5 6.8v2.4M8 6.3v3.4M10.5 6.8v2.4"/></svg>
+              </button>
+              <button id="btnInspRegion" type="button" class="insp-icon-btn" data-tip="Region comment (Shift + drag)" aria-label="Draw region to comment" aria-pressed="false">
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="3" width="11" height="10" rx="1.6" stroke-dasharray="2.4 2.2"/></svg>
+              </button>
               <button id="btnInspRefresh" type="button" class="insp-icon-btn" data-tip="Refresh UI hierarchy" aria-label="Refresh UI hierarchy">
                 <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13.3 8a5.3 5.3 0 1 1-1.4-3.6"/><path d="M13.5 2.7v2.8h-2.8"/></svg>
               </button>
             </div>
             <div class="insp-meta-strip">
               <span id="inspTreeMeta" class="insp-tree-meta">0 nodes</span>
-              <span class="insp-meta-hint">Click screen or tree · scroll layer · dbl-click attach</span>
+              <span class="insp-meta-hint">C comment · ⌘L chat · Alt measure · Shift drag</span>
             </div>
+            <div id="inspReviewTray" class="vr-tray hidden" aria-label="Visual Review Pins"></div>
             <div id="inspSplit" class="insp-split">
               <div id="inspTreeList" class="insp-tree-list" role="tree" aria-label="UI Hierarchy Tree"></div>
               <div id="inspSplitResizer" class="insp-split-resizer" role="separator" aria-orientation="horizontal" data-tip="Drag to resize · Double-click to reset">

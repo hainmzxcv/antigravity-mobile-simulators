@@ -81,6 +81,7 @@ const WEBVIEW_DOM_WALKER_EXPR = `(() => {
   const INTERACTIVE_ROLES = { button: 1, link: 1, tab: 1, menuitem: 1, checkbox: 1, radio: 1, switch: 1, textbox: 1, searchbox: 1, combobox: 1, option: 1, slider: 1 };
 
   const out = [];
+  const refs = [];
   let truncated = false;
 
   const walk = (el, parentIdx, depth, offX, offY) => {
@@ -177,6 +178,7 @@ const WEBVIEW_DOM_WALKER_EXPR = `(() => {
         : "";
 
       myIdx = out.length;
+      refs.push(el);
       out.push([
         myIdx,
         parentIdx,
@@ -243,6 +245,9 @@ const WEBVIEW_DOM_WALKER_EXPR = `(() => {
   } else if (document.documentElement) {
     walk(document.documentElement, -1, 0, 0, 0);
   }
+  try {
+    window.__agyInspRefs = refs;
+  } catch {}
   return { dpr, vw, vh, pageUrl, pageTitle, truncated, nodes: out };
 })()`;
 
@@ -642,6 +647,8 @@ export function stitchWebViewsIntoNativeTree(nativeNodes, webViewSnapshots) {
             parentIndex: wn.localParentIdx >= 0 ? baseIdx + wn.localParentIdx : newIdx,
             depth: baseDepth + wn.localDepth,
             source: "webview",
+            webTargetId: snap.targetId || undefined,
+            domRef: wn.localIdx,
             role: `<${wn.tag}>`,
             tagName: wn.tag,
             className: `<${wn.tag}>`,
@@ -692,6 +699,8 @@ export class AndroidLayoutInspector {
     this.forwardPool = new Map();
     // Warm CDP WebSocket pool: `wsUrl` -> { ws, nextId, pending: Map, lastUsed, timer }
     this.wsPool = new Map();
+    // Active WebView target mapping: `${serial}:${targetId}` -> wsUrl (for live CSS tweaks)
+    this.webTargetWs = new Map();
     // Cached enriched native `uiautomator` trees: `${serial}:${nativeSig}` -> { parsed, ts }
     this.enrichedNativeCache = new Map();
     // Latest ready enriched full payload per serial (so UI fetches in <2ms on WS notification)
@@ -931,6 +940,9 @@ export class AndroidLayoutInspector {
             // ignore
           }
           const wsUrl = String(t.webSocketDebuggerUrl).replace(/^ws:\/\/localhost(?=[:/])/i, "ws://127.0.0.1");
+          if (t.id) {
+            this.webTargetWs.set(`${serial}:${t.id}`, wsUrl);
+          }
           try {
             const evalRes = await this._sendCdp(
               wsUrl,
@@ -1372,9 +1384,267 @@ export class AndroidLayoutInspector {
     };
   }
 
+  // ── Live WebView CSS Tweak + WCAG Contrast (CDP) ─────────────────────────
+
+  async getWebViewStyles(serial, { targetId, domRef } = {}) {
+    const wsUrl = this.webTargetWs.get(`${serial}:${targetId}`);
+    if (!wsUrl) {
+      throw new Error("WebView CDP session expired — refresh Inspector first.");
+    }
+    const idx = Number(domRef);
+    if (!Number.isInteger(idx) || idx < 0) {
+      throw new Error("Invalid WebView element reference.");
+    }
+
+    const expr = `(() => {
+      const refs = window.__agyInspRefs;
+      const el = Array.isArray(refs) ? refs[${idx}] : null;
+      if (!el || !el.isConnected) return { ok: false, error: "Element detached — refresh Inspector" };
+      const PROPS = [
+        ["padding", "padding"],
+        ["margin", "margin"],
+        ["gap", "gap"],
+        ["fontSize", "font-size"],
+        ["borderRadius", "border-radius"],
+        ["color", "color"],
+        ["backgroundColor", "background-color"],
+        ["opacity", "opacity"]
+      ];
+      const st = getComputedStyle(el);
+      const computed = {};
+      for (const [jsProp] of PROPS) computed[jsProp] = st[jsProp] || "";
+
+      // Parse rgb/rgba and resolve effective opaque background by walking ancestors
+      const parseRgba = (str) => {
+        const m = String(str || "").match(/rgba?\\((\\d+(?:\\.\\d+)?),\\s*(\\d+(?:\\.\\d+)?),\\s*(\\d+(?:\\.\\d+)?)(?:,\\s*(\\d+(?:\\.\\d+)?))?\\)/i);
+        if (!m) return null;
+        return [Number(m[1]), Number(m[2]), Number(m[3]), m[4] !== undefined ? Number(m[4]) : 1];
+      };
+      const blend = (fg, bg) => {
+        const a = fg[3];
+        return [
+          fg[0] * a + bg[0] * (1 - a),
+          fg[1] * a + bg[1] * (1 - a),
+          fg[2] * a + bg[2] * (1 - a),
+          1,
+        ];
+      };
+      const bgStack = [];
+      let cur = el;
+      while (cur && cur.nodeType === 1) {
+        const c = parseRgba(getComputedStyle(cur).backgroundColor);
+        if (c && c[3] > 0.01) {
+          bgStack.push(c);
+          if (c[3] >= 0.99) break;
+        }
+        cur = cur.parentElement;
+      }
+      let effBg = [255, 255, 255, 1];
+      for (let i = bgStack.length - 1; i >= 0; i--) effBg = blend(bgStack[i], effBg);
+      const fgRaw = parseRgba(st.color);
+      let wcag = null;
+      if (fgRaw) {
+        const fg = fgRaw[3] < 0.99 ? blend(fgRaw, effBg) : fgRaw;
+        const lum = (rgb) => {
+          const [r, g, b] = rgb.slice(0, 3).map((v) => {
+            const s = v / 255;
+            return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+          });
+          return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        };
+        const l1 = lum(fg), l2 = lum(effBg);
+        const ratio = Math.round(((Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05)) * 100) / 100;
+        const fontSizePx = parseFloat(st.fontSize) || 14;
+        const isBold = (parseInt(st.fontWeight, 10) || 400) >= 700;
+        const isLarge = fontSizePx >= 18.66 && isBold || fontSizePx >= 24;
+        const grade = ratio >= 7 ? "AAA" : ratio >= 4.5 ? "AA" : (isLarge && ratio >= 3) ? "AA Large" : "Fail";
+        wcag = { ratio, grade };
+      }
+
+      const store = window.__agyOrigStyles instanceof WeakMap ? window.__agyOrigStyles : null;
+      const rec = store ? store.get(el) : null;
+      const diff = [];
+      if (rec) {
+        for (const [jsProp, cssProp] of PROPS) {
+          if (rec.overrides && rec.overrides[jsProp] !== undefined && rec.overrides[jsProp] !== "") {
+            const before = rec.origComputed[jsProp] || "";
+            const after = computed[jsProp] || rec.overrides[jsProp];
+            if (before !== after) diff.push({ prop: jsProp, cssProp, before, after });
+          }
+        }
+      }
+      return {
+        ok: true,
+        computed,
+        original: rec ? rec.origComputed : computed,
+        overrides: rec ? rec.overrides : {},
+        diff,
+        wcag,
+      };
+    })()`;
+
+    const res = await this._sendCdp(
+      wsUrl,
+      "Runtime.evaluate",
+      { expression: expr, returnByValue: true, awaitPromise: false, silent: true },
+      2500
+    );
+    const val = res?.result?.value;
+    if (!val?.ok) throw new Error(val?.error || "Failed to read WebView CSS styles");
+    return val;
+  }
+
+  async applyWebViewCss(serial, { targetId, domRef, styles = {}, reset = false } = {}) {
+    const wsUrl = this.webTargetWs.get(`${serial}:${targetId}`);
+    if (!wsUrl) {
+      throw new Error("WebView CDP session expired — refresh Inspector first.");
+    }
+    const idx = Number(domRef);
+    if (!Number.isInteger(idx) || idx < 0) {
+      throw new Error("Invalid WebView element reference.");
+    }
+
+    const ALLOWED = new Set([
+      "padding",
+      "margin",
+      "gap",
+      "fontSize",
+      "borderRadius",
+      "color",
+      "backgroundColor",
+      "opacity",
+    ]);
+    const sanitized = {};
+    if (styles && typeof styles === "object") {
+      for (const [k, v] of Object.entries(styles)) {
+        if (!ALLOWED.has(k)) continue;
+        sanitized[k] = String(v ?? "").trim().slice(0, 80);
+      }
+    }
+
+    const payloadJson = JSON.stringify({ sanitized, reset: Boolean(reset) });
+    const expr = `(() => {
+      const { sanitized, reset } = ${payloadJson};
+      const refs = window.__agyInspRefs;
+      const el = Array.isArray(refs) ? refs[${idx}] : null;
+      if (!el || !el.isConnected) return { ok: false, error: "Element detached — refresh Inspector" };
+      const PROPS = [
+        ["padding", "padding"],
+        ["margin", "margin"],
+        ["gap", "gap"],
+        ["fontSize", "font-size"],
+        ["borderRadius", "border-radius"],
+        ["color", "color"],
+        ["backgroundColor", "background-color"],
+        ["opacity", "opacity"]
+      ];
+      if (!(window.__agyOrigStyles instanceof WeakMap)) {
+        window.__agyOrigStyles = new WeakMap();
+      }
+      let rec = window.__agyOrigStyles.get(el);
+      if (!rec) {
+        const st0 = getComputedStyle(el);
+        const origInline = {};
+        const origComputed = {};
+        for (const [jsProp] of PROPS) {
+          origInline[jsProp] = el.style[jsProp] || "";
+          origComputed[jsProp] = st0[jsProp] || "";
+        }
+        rec = { origInline, origComputed, overrides: {} };
+        window.__agyOrigStyles.set(el, rec);
+      }
+
+      if (reset) {
+        for (const [jsProp] of PROPS) {
+          el.style[jsProp] = rec.origInline[jsProp] || "";
+        }
+        rec.overrides = {};
+      } else {
+        for (const [jsProp, val] of Object.entries(sanitized)) {
+          if (val === "") {
+            el.style[jsProp] = rec.origInline[jsProp] || "";
+            delete rec.overrides[jsProp];
+          } else {
+            el.style[jsProp] = val;
+            rec.overrides[jsProp] = val;
+          }
+        }
+      }
+
+      const st = getComputedStyle(el);
+      const computed = {};
+      const diff = [];
+      for (const [jsProp, cssProp] of PROPS) {
+        computed[jsProp] = st[jsProp] || "";
+        if (rec.overrides[jsProp] !== undefined && rec.overrides[jsProp] !== "") {
+          const before = rec.origComputed[jsProp] || "";
+          const after = computed[jsProp] || rec.overrides[jsProp];
+          if (before !== after) diff.push({ prop: jsProp, cssProp, before, after });
+        }
+      }
+
+      // Recompute WCAG contrast
+      const parseRgba = (str) => {
+        const m = String(str || "").match(/rgba?\\((\\d+(?:\\.\\d+)?),\\s*(\\d+(?:\\.\\d+)?),\\s*(\\d+(?:\\.\\d+)?)(?:,\\s*(\\d+(?:\\.\\d+)?))?\\)/i);
+        if (!m) return null;
+        return [Number(m[1]), Number(m[2]), Number(m[3]), m[4] !== undefined ? Number(m[4]) : 1];
+      };
+      const blend = (fg, bg) => {
+        const a = fg[3];
+        return [fg[0] * a + bg[0] * (1 - a), fg[1] * a + bg[1] * (1 - a), fg[2] * a + bg[2] * (1 - a), 1];
+      };
+      const bgStack = [];
+      let cur = el;
+      while (cur && cur.nodeType === 1) {
+        const c = parseRgba(getComputedStyle(cur).backgroundColor);
+        if (c && c[3] > 0.01) {
+          bgStack.push(c);
+          if (c[3] >= 0.99) break;
+        }
+        cur = cur.parentElement;
+      }
+      let effBg = [255, 255, 255, 1];
+      for (let i = bgStack.length - 1; i >= 0; i--) effBg = blend(bgStack[i], effBg);
+      const fgRaw = parseRgba(st.color);
+      let wcag = null;
+      if (fgRaw) {
+        const fg = fgRaw[3] < 0.99 ? blend(fgRaw, effBg) : fgRaw;
+        const lum = (rgb) => {
+          const [r, g, b] = rgb.slice(0, 3).map((v) => {
+            const s = v / 255;
+            return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+          });
+          return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        };
+        const l1 = lum(fg), l2 = lum(effBg);
+        const ratio = Math.round(((Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05)) * 100) / 100;
+        const fontSizePx = parseFloat(st.fontSize) || 14;
+        const isBold = (parseInt(st.fontWeight, 10) || 400) >= 700;
+        const isLarge = fontSizePx >= 18.66 && isBold || fontSizePx >= 24;
+        const grade = ratio >= 7 ? "AAA" : ratio >= 4.5 ? "AA" : (isLarge && ratio >= 3) ? "AA Large" : "Fail";
+        wcag = { ratio, grade };
+      }
+
+      return { ok: true, computed, original: rec.origComputed, overrides: rec.overrides, diff, wcag };
+    })()`;
+
+    const res = await this._sendCdp(
+      wsUrl,
+      "Runtime.evaluate",
+      { expression: expr, returnByValue: true, awaitPromise: false, silent: true },
+      2500
+    );
+    const val = res?.result?.value;
+    if (!val?.ok) throw new Error(val?.error || "Failed to apply WebView CSS");
+    return val;
+  }
+
   invalidateSerial(serial) {
     for (const key of [...this.enrichedNativeCache.keys()]) {
       if (key.startsWith(`${serial}:`)) this.enrichedNativeCache.delete(key);
+    }
+    for (const key of [...this.webTargetWs.keys()]) {
+      if (key.startsWith(`${serial}:`)) this.webTargetWs.delete(key);
     }
     this.latestEnriched.delete(serial);
   }

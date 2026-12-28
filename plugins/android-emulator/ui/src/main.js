@@ -21,6 +21,10 @@ import {
   getNodeBounds,
   nodeKey,
 } from "./inspector_tree.js";
+import {
+  createVisualReviewController,
+  buildReviewBatchMarkdown,
+} from "./visual_review.js";
 import { createProfilerController } from "./profiler.js";
 import { createDataInspectorController } from "./data_inspector.js";
 import { createUpdateController } from "./update_ui.js";
@@ -138,8 +142,11 @@ const els = {
   btnInspSearchClear: $("btnInspSearchClear"),
   inspModeSeg: $("inspModeSeg"),
   btnInspExpandToggle: $("btnInspExpandToggle"),
+  btnInspMeasure: $("btnInspMeasure"),
+  btnInspRegion: $("btnInspRegion"),
   btnInspRefresh: $("btnInspRefresh"),
   inspTreeMeta: $("inspTreeMeta"),
+  inspReviewTray: $("inspReviewTray"),
   inspSplit: $("inspSplit"),
   inspTreeList: $("inspTreeList"),
   inspSplitResizer: $("inspSplitResizer"),
@@ -929,6 +936,7 @@ function fitViewport() {
   renderBezel(metrics, state.activeDevice.chrome, state.display?.rotation || 0);
   if (state.inspectorOpen) {
     renderInspectorBoxes();
+    visualReview?.repositionAll();
   }
 }
 
@@ -1956,8 +1964,8 @@ window.addEventListener("keydown", (e) => {
     return;
   }
 
-  // Never forward dock panel interactions (e.g. Inspector tree arrows/Enter) to live Android device
-  if (e.defaultPrevented || e.target?.closest?.("#dockPanel")) return;
+  // Never forward dock panel or Visual Review inspector keys to live Android device
+  if (e.defaultPrevented || state.inspectorOpen || e.target?.closest?.("#dockPanel")) return;
 
   if (!state.activeDevice?.isRunning) return;
 
@@ -4517,6 +4525,37 @@ async function attachNetworkToChat(entry = null) {
 // UI Layout Inspector Tree + Properties + Attach Component to Antigravity Chat
 // ============================================================================
 let inspectorLoadSeq = 0;
+let visualReview = null;
+
+function getRecentAndroidErrors() {
+  const logs = [];
+  const rawLogs = Array.isArray(logState.entries) ? logState.entries : [];
+  for (let i = rawLogs.length - 1; i >= 0 && logs.length < 6; i--) {
+    const entry = rawLogs[i];
+    if (!entry) continue;
+    if (logState.hideNoise && entry.isNoise) continue;
+    if (entry.level === "E" || entry.level === "F") {
+      const msg = String(entry.msg || entry.raw || "").replace(/\s+/g, " ").trim().slice(0, 180);
+      if (!msg) continue;
+      logs.unshift(`[${entry.level}] ${entry.tag ? `${entry.tag}: ` : ""}${msg}`);
+    }
+  }
+  const network = [];
+  const rawNet = Array.isArray(netState.entries) ? netState.entries : [];
+  for (let i = rawNet.length - 1; i >= 0 && network.length < 5; i--) {
+    const req = rawNet[i];
+    if (!req) continue;
+    const isErr = Boolean(req.error) || (typeof req.status === "number" && req.status >= 400);
+    if (!isErr) continue;
+    network.unshift({
+      method: req.method || "GET",
+      status: req.status || "ERR",
+      url: req.url || req.path || "",
+      error: req.error || "",
+    });
+  }
+  return { logs, network };
+}
 
 const inspectorTree = createInspectorTreeController({
   platform: "android",
@@ -4537,10 +4576,12 @@ const inspectorTree = createInspectorTreeController({
     state.hoveredElement = node;
     placeBox(els.inspectorHover, node);
     showAndroidHoverPill(node, null);
+    visualReview?.setHoveredNode(node);
   },
   onSelectNode: (node) => {
     state.selectedElement = node;
     renderInspectorBoxes();
+    visualReview?.setSelectedNode(node);
   },
   onTapNode: async (node) => {
     if (!node || !state.activeDevice?.isRunning) return;
@@ -4748,6 +4789,7 @@ function activateInspectorOverlay() {
   els.inspectorOverlay.classList.remove("hidden");
   els.inspectorTip.classList.add("hidden");
   renderInspectorBoxes();
+  visualReview?.onOverlayOpen();
 }
 
 function deactivateInspectorOverlay() {
@@ -4760,6 +4802,7 @@ function deactivateInspectorOverlay() {
     androidHitState.moveRaf = 0;
   }
   hideAndroidHoverPill();
+  visualReview?.onOverlayClose();
   els.btnInspect.classList.remove("active");
   els.inspectorOverlay.classList.add("hidden");
   els.inspectorHover.classList.add("hidden");
@@ -4836,6 +4879,7 @@ async function loadInspector({ silent = false } = {}) {
     if (state.selectedElement) {
       const prevKey = nodeKey(state.selectedElement);
       state.selectedElement = activeElements.find((c) => nodeKey(c) === prevKey) || null;
+      visualReview?.setSelectedNode(state.selectedElement);
     }
     renderInspectorBoxes();
     if (!silent) {
@@ -4933,6 +4977,7 @@ els.inspectorOverlay.addEventListener("pointermove", (e) => {
       placeBox(els.inspectorHover, hit);
       showAndroidHoverPill(hit, stackInfo);
       inspectorTree.hoverExternalNode(hit);
+      visualReview?.setHoveredNode(hit);
     } else if (hit && stackInfo) {
       showAndroidHoverPill(hit, stackInfo);
     }
@@ -4957,6 +5002,7 @@ els.inspectorOverlay.addEventListener(
     placeBox(els.inspectorHover, hit);
     showAndroidHoverPill(hit, { pos: androidHitState.stackIdx + 1, total: n });
     inspectorTree.hoverExternalNode(hit);
+    visualReview?.setHoveredNode(hit);
   },
   { passive: false }
 );
@@ -4974,48 +5020,173 @@ els.inspectorOverlay.addEventListener("pointerleave", () => {
   placeBox(els.inspectorHover, null);
   hideAndroidHoverPill();
   inspectorTree.hoverExternalNode(null);
+  visualReview?.setHoveredNode(null);
 });
 
 els.inspectorOverlay.addEventListener("click", (e) => {
   if (!state.inspectorOpen) return;
+  if (visualReview?.shouldSuppressClick()) return;
   const pt = toScreenPoint(e.clientX, e.clientY);
   const hit = state.hoveredElement || hitTestAndroidStack(pt.x, pt.y)[0] || null;
   if (!hit) return;
   state.selectedElement = hit;
   renderInspectorBoxes();
   inspectorTree.selectExternalNode(hit, { scrollTree: true });
+  visualReview?.setSelectedNode(hit);
 });
 
-function cropNodeFromCanvas(node) {
+function cropRectFromCanvas(rect) {
+  if (!rect || !state.display) return null;
   const src = els.liveCanvas.classList.contains("hidden") ? els.screenImg : els.liveCanvas;
   const sw = src === els.liveCanvas ? els.liveCanvas.width : els.screenImg.naturalWidth;
   const sh = src === els.liveCanvas ? els.liveCanvas.height : els.screenImg.naturalHeight;
-  if (!sw || !sh || !state.display) return null;
+  if (!sw || !sh) return null;
 
-  const b = getNodeBounds(node);
   const scaleX = sw / Math.max(1, state.display.width);
   const scaleY = sh / Math.max(1, state.display.height);
   const pad = 8;
-  const sx = clamp(Math.floor(b.x * scaleX) - pad, 0, sw - 1);
-  const sy = clamp(Math.floor(b.y * scaleY) - pad, 0, sh - 1);
-  const cw = clamp(Math.ceil(b.width * scaleX) + pad * 2, 16, sw - sx);
-  const ch = clamp(Math.ceil(b.height * scaleY) + pad * 2, 16, sh - sy);
+  const sx = clamp(Math.floor(rect.x * scaleX) - pad, 0, sw - 1);
+  const sy = clamp(Math.floor(rect.y * scaleY) - pad, 0, sh - 1);
+  const cw = clamp(Math.ceil(rect.width * scaleX) + pad * 2, 16, sw - sx);
+  const ch = clamp(Math.ceil(rect.height * scaleY) + pad * 2, 16, sh - sy);
+
+  const maxDim = 720;
+  const outScale = Math.min(1, maxDim / Math.max(cw, ch));
+  const outW = Math.max(2, Math.round(cw * outScale));
+  const outH = Math.max(2, Math.round(ch * outScale));
 
   const tmp = document.createElement("canvas");
-  tmp.width = cw;
-  tmp.height = ch;
-  tmp.getContext("2d").drawImage(src, sx, sy, cw, ch, 0, 0, cw, ch);
-  return tmp.toDataURL("image/png");
+  tmp.width = outW;
+  tmp.height = outH;
+  tmp.getContext("2d").drawImage(src, sx, sy, cw, ch, 0, 0, outW, outH);
+  const dataUrl = tmp.toDataURL("image/png");
+  return {
+    dataUrl,
+    base64: dataUrl.replace(/^data:image\/png;base64,/, ""),
+    width: outW,
+    height: outH,
+  };
 }
 
-async function syncAttachedContextToChat() {
-  els.attachBadge.textContent = String(state.attachedComponents.length);
-  els.attachBadge.classList.toggle("hidden", state.attachedComponents.length === 0);
+function cropNodeFromCanvas(node) {
+  return cropRectFromCanvas(getNodeBounds(node))?.dataUrl || null;
+}
+
+visualReview = createVisualReviewController({
+  platform: "android",
+  overlayEl: els.inspectorOverlay,
+  screenFrameEl: els.screenFrame,
+  trayMountEl: els.inspReviewTray,
+  btnMeasureToggle: els.btnInspMeasure,
+  btnRegionToggle: els.btnInspRegion,
+  getDisplay: () => state.display,
+  getDeviceContext: () => ({
+    name: state.activeDevice?.name || state.activeDevice?.serial || "Android Emulator",
+    runtime: state.activeDevice?.runtime || "",
+    theme: state.darkMode ? "Dark" : "Light",
+    appName: state.inspectorElements[0]?.packageName || "",
+  }),
+  getElements: () => state.inspectorElements,
+  getSelectedNode: () => state.selectedElement,
+  isInspectorOpen: () => state.inspectorOpen,
+  isNodeAttached: (node) =>
+    Boolean(node && state.attachedComponents.some((item) => item.key === nodeKey(node))),
+  getRecentErrors: () => getRecentAndroidErrors(),
+  cropRectFromCanvas: (rect) => cropRectFromCanvas(rect),
+  uploadSnapshot: async ({ dataUrl, label }) =>
+    callServer("app_attach_component", {
+      imageBase64: dataUrl,
+      mimeType: "image/png",
+      label,
+    }),
+  onAttachNode: (node) => toggleAttachComponent(node),
+  onTapNode: async (node) => {
+    if (!node || !state.activeDevice?.isRunning) return;
+    const b = getNodeBounds(node);
+    try {
+      await interact("tap", { x: b.cx, y: b.cy });
+      showToast(`Tapped (${b.cx}, ${b.cy})`, 1400);
+      setTimeout(() => {
+        if (state.activeDrawer === "inspector" && state.activeDevice?.isRunning) {
+          loadInspector({ silent: true });
+        }
+      }, 480);
+    } catch (e) {
+      showToast(e.message, 2800);
+    }
+  },
+  onSelectNode: (node) => {
+    state.selectedElement = node;
+    renderInspectorBoxes();
+    inspectorTree.selectExternalNode(node, { scrollTree: true });
+  },
+  onClearSelection: () => {
+    state.selectedElement = null;
+    renderInspectorBoxes();
+    inspectorTree.selectExternalNode(null);
+  },
+  onPinsChanged: () => {
+    void syncAttachedContextToChat({ silentUnavailable: true });
+  },
+  onSyncAllToChat: async (pins) => {
+    if (!pins || pins.length === 0) return;
+    const caps = app.getHostCapabilities?.();
+    if (caps?.updateModelContext) {
+      await syncAttachedContextToChat();
+      showToast(`Synced ${pins.length} review ${pins.length === 1 ? "pin" : "pins"} to chat`, 2000);
+    } else {
+      const md = buildReviewBatchMarkdown(pins, {
+        platform: "android",
+        display: state.display,
+        deviceContext: {
+          name: state.activeDevice?.name || "Android Emulator",
+          runtime: state.activeDevice?.runtime || "",
+          theme: state.darkMode ? "Dark" : "Light",
+        },
+      });
+      const ok = await copyTextToClipboard(md);
+      showToast(ok ? `Copied ${pins.length} review pins to clipboard` : "Copy failed", 2400);
+    }
+  },
+  onCopyText: async (text, label) => {
+    const ok = await copyTextToClipboard(String(text ?? ""));
+    showToast(ok ? `Copied ${label || "review"}` : "Copy failed", ok ? 1600 : 2400);
+  },
+  showToast,
+  supportsLiveCss: true,
+  getWebViewStyles: async (node) => {
+    if (!state.activeDevice?.serial) throw new Error("No active Android device");
+    return callServer("app_inspect", {
+      device: state.activeDevice.serial,
+      action: "web_get_styles",
+      targetId: node.webTargetId,
+      domRef: node.domRef,
+    });
+  },
+  applyWebViewCss: async (node, { styles, reset }) => {
+    if (!state.activeDevice?.serial) throw new Error("No active Android device");
+    return callServer("app_inspect", {
+      device: state.activeDevice.serial,
+      action: "web_apply_css",
+      targetId: node.webTargetId,
+      domRef: node.domRef,
+      styles,
+      reset,
+    });
+  },
+});
+
+async function syncAttachedContextToChat({ silentUnavailable = false } = {}) {
+  const reviewBlocks = visualReview ? visualReview.buildChatBlocks() : [];
+  const totalCount = state.attachedComponents.length + (visualReview?.getPins().length || 0);
+  els.attachBadge.textContent = String(totalCount);
+  els.attachBadge.classList.toggle("hidden", totalCount === 0);
   inspectorTree.syncAttached();
+  visualReview?.renderFloatingPill();
 
   const caps = app.getHostCapabilities?.();
   if (!caps?.updateModelContext) {
-    showToast("Chat attachment unavailable in this view", 2500);
+    if (!silentUnavailable) showToast("Chat attachment unavailable in this view", 2500);
     return;
   }
   const content = [];
@@ -5040,6 +5211,7 @@ async function syncAttachedContextToChat() {
       });
     }
   }
+  content.push(...reviewBlocks);
   await app.updateModelContext({ content });
 }
 
@@ -5106,8 +5278,9 @@ async function attachSelectedComponent(targetNode = null) {
 
 async function attachCurrentScreenToChat() {
   if (!state.activeDevice?.isRunning) return;
-  if (state.attachedComponents.length > 0) {
+  if (state.attachedComponents.length > 0 || (visualReview?.getPins().length || 0) > 0) {
     state.attachedComponents = [];
+    visualReview?.clearPins({ silent: true });
     await syncAttachedContextToChat();
     showToast("Cleared attached Android context");
     return;
@@ -5239,6 +5412,12 @@ const ANDROID_SHORTCUTS = [
   { label: "Attach to Chat", kbd: "⌘⇧K" },
   { label: "Settings & Shortcuts", kbd: "⌘," },
   { label: "Expand / Collapse Rail", kbd: "⌘\\" },
+  { group: "Visual Review (Inspector)" },
+  { label: "Comment on selected element", kbd: "C" },
+  { label: "Add selected element to chat", kbd: "⌘L" },
+  { label: "Live WebView CSS tweak", kbd: "S" },
+  { label: "Measure distance (Figma guides)", kbd: "Hold ⌥" },
+  { label: "Region / area comment", kbd: "⇧ + Drag" },
 ];
 
 let shortcutsRendered = false;
