@@ -200,8 +200,11 @@ test("ios worker serves localhost Streamable HTTP MCP exposing only agent-facing
       const names = parsed.result.tools.map((t) => t.name);
       assert.ok(names.includes("list_simulators"), "Exposes list_simulators");
       assert.ok(names.includes("read_profiler"), "Exposes read_profiler");
+      assert.ok(names.includes("inspect_sqlite"), "Exposes inspect_sqlite");
+      assert.ok(names.includes("inspect_storage"), "Exposes inspect_storage");
       assert.ok(!names.includes("app_get_state"), "Does not leak app-only tool app_get_state");
       assert.ok(!names.includes("app_profiler"), "Does not leak app-only tool app_profiler");
+      assert.ok(!names.includes("app_data"), "Does not leak app-only tool app_data");
       assert.deepEqual(worker.refusals, []);
     } finally {
       await worker.deactivate();

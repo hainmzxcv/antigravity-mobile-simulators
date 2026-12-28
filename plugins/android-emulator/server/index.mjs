@@ -17,6 +17,7 @@ import { z } from "zod";
 import { AndroidManager } from "./android.mjs";
 import { AndroidStreamServer } from "./stream_ws.mjs";
 import { AndroidProfiler } from "./profiler.mjs";
+import { AndroidDataInspector } from "./data_inspector.mjs";
 import { analyzePerfettoTrace } from "./perfetto_automation.mjs";
 import { createPluginUpdateManager, normalizeUpdateChannel } from "./update_manager.mjs";
 
@@ -278,6 +279,7 @@ async function deleteGpsPreset(id) {
 const android = new AndroidManager();
 const streamServer = new AndroidStreamServer(android);
 const profiler = new AndroidProfiler(android, activeDataDir);
+const dataInspector = new AndroidDataInspector(android);
 const MAX_COMPONENT_SNAPSHOTS = 32;
 const componentSnapshots = new Map();
 
@@ -1520,6 +1522,116 @@ server.registerTool(
     }
   }
 );
+
+server.registerTool(
+  "inspect_sqlite",
+  {
+    title: "Zero-Code Android SQLite Inspector",
+    description:
+      "Inspect, browse, query, edit, and export SQLite databases inside the foreground or specified Android app with zero SDK/code setup (auto-detects databases/, Expo SQLite, Room, WatermelonDB, RKStorage, WebView DBs via run-as or root; WAL-safe).",
+    inputSchema: {
+      device: z.string().optional().describe("Emulator serial or AVD name (optional; defaults to active running device)."),
+      packageName: z.string().optional().describe("Target Android package name (omit or 'auto' for foreground app)."),
+      action: z
+        .enum([
+          "discover",
+          "inspect",
+          "structure",
+          "browse",
+          "query",
+          "update_row",
+          "insert_row",
+          "delete_row",
+          "drop_entity",
+          "drop_all",
+          "export",
+        ])
+        .optional()
+        .describe("SQLite action (default 'discover' lists all SQLite databases in the app sandbox)."),
+      databaseId: z.string().optional().describe("Database ID (sandbox relative path from discover, e.g. 'databases/app.db')."),
+      schema: z.string().optional().describe("SQLite schema name (default 'main')."),
+      entity: z.string().optional().describe("Table or view name."),
+      sql: z.string().optional().describe("SQL query or multi-statement script for action='query'."),
+      readOnly: z.boolean().optional().describe("Force read-only query execution (default false)."),
+      params: z.array(z.any()).optional().describe("Optional positional parameters for single-statement query."),
+      limit: z.number().int().min(1).max(20000).optional(),
+      offset: z.number().int().min(0).optional(),
+      sortColumn: z.string().optional(),
+      sortDirection: z.enum(["asc", "desc"]).optional(),
+      whereClause: z.string().optional(),
+      search: z.string().optional(),
+      rowKey: z.record(z.string(), z.any()).optional().describe("Primary key map or { '__sqlite-hidden-rowid__': id } for update_row/delete_row."),
+      changes: z.any().optional().describe("Column updates map or array of { column, value, kind } for update_row."),
+      values: z.any().optional().describe("Column values map or array for insert_row."),
+      disableForeignKeys: z.boolean().optional(),
+      format: z.enum(["json", "csv"]).optional().describe("Export format for action='export'."),
+      forceRefresh: z.boolean().optional(),
+    },
+  },
+  async (args = {}) => {
+    try {
+      const target = await android.resolveDevice(args.device);
+      const act = args.action || "discover";
+      const mapped = act === "discover" ? "discover" : `sqlite_${act}`;
+      const res = await dataInspector.handleAction(target.serial, { ...args, action: mapped });
+      return { content: [{ type: "text", text: jsonText(res) }] };
+    } catch (err) {
+      return errorResult(err);
+    }
+  }
+);
+
+server.registerTool(
+  "inspect_storage",
+  {
+    title: "Zero-Code Android Key-Value Storage Inspector",
+    description:
+      "Inspect, search, edit, unlock, and export/import (Rozenite Snapshot V1) key-value storage inside the foreground or specified Android app with zero SDK/code setup (AsyncStorage RKStorage, MMKV binary + optional AES key unlock, SharedPreferences XML, Jetpack Preferences DataStore .preferences_pb, and SecureStore metadata).",
+    inputSchema: {
+      device: z.string().optional().describe("Emulator serial or AVD name (optional; defaults to active running device)."),
+      packageName: z.string().optional().describe("Target Android package name (omit or 'auto' for foreground app)."),
+      action: z
+        .enum([
+          "discover",
+          "list",
+          "get",
+          "set",
+          "delete",
+          "clear",
+          "unlock",
+          "lock",
+          "export_snapshot",
+          "import_snapshot",
+        ])
+        .optional()
+        .describe("Storage action (default 'discover' lists all detected key-value storages)."),
+      storageId: z.string().optional().describe("Storage ID from discover (e.g. 'async-storage:databases/RKStorage')."),
+      key: z.string().optional().describe("Entry key for get/set/delete."),
+      type: z.enum(["string", "number", "boolean", "buffer"]).optional().describe("Entry value type for set."),
+      value: z.any().optional().describe("Entry value for set."),
+      offset: z.number().int().min(0).optional(),
+      limit: z.number().int().min(1).max(1000).optional(),
+      query: z.string().optional().describe("Filter string for list."),
+      typeFilter: z.string().optional(),
+      sortBy: z.enum(["key-asc", "key-desc", "size-desc", "type-asc"]).optional(),
+      encryptionKey: z.string().optional().describe("Dev AES encryptionKey for unlocking encrypted MMKV files in memory."),
+      snapshot: z.any().optional().describe("Rozenite StorageSnapshotV1 JSON object or string for import_snapshot."),
+      mode: z.enum(["merge", "replace"]).optional().describe("Import mode (default 'merge')."),
+      forceRefresh: z.boolean().optional(),
+    },
+  },
+  async (args = {}) => {
+    try {
+      const target = await android.resolveDevice(args.device);
+      const act = args.action || "discover";
+      const mapped = act === "discover" ? "discover" : `storage_${act}`;
+      const res = await dataInspector.handleAction(target.serial, { ...args, action: mapped });
+      return { content: [{ type: "text", text: jsonText(res) }] };
+    } catch (err) {
+      return errorResult(err);
+    }
+  }
+);
 // =============================================================================
 registerAppTool(
   server,
@@ -2148,6 +2260,93 @@ registerAppTool(
 
 registerAppTool(
   server,
+  "app_data",
+  {
+    title: "Data Inspector UI Control (SQLite & Storage)",
+    description:
+      "App-only: zero-code SQLite database & Key-Value Storage (AsyncStorage, MMKV, SharedPreferences, DataStore, SecureStore) inspector for the side pane Data tab.",
+    inputSchema: {
+      device: z.string().optional(),
+      packageName: z.string().optional(),
+      action: z
+        .enum([
+          "discover",
+          "list_apps",
+          "restart_app",
+          "copy_clipboard",
+          "sqlite_inspect",
+          "sqlite_structure",
+          "sqlite_browse",
+          "sqlite_query",
+          "sqlite_update_row",
+          "sqlite_insert_row",
+          "sqlite_delete_row",
+          "sqlite_drop_entity",
+          "sqlite_drop_all",
+          "sqlite_export",
+          "storage_list",
+          "storage_get",
+          "storage_set",
+          "storage_delete",
+          "storage_clear",
+          "storage_unlock",
+          "storage_lock",
+          "storage_export_snapshot",
+          "storage_import_snapshot",
+        ])
+        .optional(),
+      databaseId: z.string().optional(),
+      storageId: z.string().optional(),
+      schema: z.string().optional(),
+      entity: z.string().optional(),
+      sql: z.string().optional(),
+      readOnly: z.boolean().optional(),
+      params: z.array(z.any()).optional(),
+      maxRows: z.number().optional(),
+      limit: z.number().optional(),
+      offset: z.number().optional(),
+      sortColumn: z.string().optional(),
+      sortDirection: z.string().optional(),
+      whereClause: z.string().optional(),
+      search: z.string().optional(),
+      rowKey: z.record(z.string(), z.any()).optional(),
+      changes: z.any().optional(),
+      values: z.any().optional(),
+      disableForeignKeys: z.boolean().optional(),
+      format: z.enum(["json", "csv"]).optional(),
+      includeRowCounts: z.boolean().optional(),
+      key: z.string().optional(),
+      type: z.string().optional(),
+      value: z.any().optional(),
+      meta: z.record(z.string(), z.any()).optional(),
+      query: z.string().optional(),
+      typeFilter: z.string().optional(),
+      sortBy: z.string().optional(),
+      encryptionKey: z.string().optional(),
+      snapshot: z.any().optional(),
+      mode: z.enum(["merge", "replace"]).optional(),
+      forceRefresh: z.boolean().optional(),
+      text: z.string().optional(),
+    },
+    _meta: { ui: { visibility: ["app"] } },
+  },
+  async (args = {}) => {
+    try {
+      if (args.action === "copy_clipboard") {
+        const res = await dataInspector.handleAction(null, args);
+        return { content: [{ type: "text", text: "ok" }], structuredContent: res };
+      }
+      const target = await android.resolveDevice(args.device);
+      const res = await dataInspector.handleAction(target.serial, args);
+      return { content: [{ type: "text", text: "ok" }], structuredContent: res };
+    } catch (err) {
+      return errorResult(err);
+    }
+  }
+);
+
+registerAppTool(
+  server,
   "app_attach_component",
   {
     title: "Store Inspected Android Component Snapshot",
@@ -2190,6 +2389,7 @@ export const pluginRuntime = {
   manager: android,
   streamServer,
   profiler,
+  dataInspector,
   getDataDir: () => activeDataDir,
   setDataDir(dir) {
     if (!dir) return activeDataDir;
@@ -2246,6 +2446,7 @@ export const pluginRuntime = {
   savePluginSettings,
   updateManager,
   dispose() {
+    dataInspector.dispose();
     profiler.dispose();
     streamServer.dispose();
     android.stopNetworkCaptureSync();
@@ -2264,6 +2465,7 @@ async function main() {
   registerComponentSnapshotResource(server);
 
   const cleanupNetwork = () => {
+    dataInspector.dispose();
     profiler.dispose();
     android.stopNetworkCaptureSync();
     android._cleanupWebViewForwardsSync();

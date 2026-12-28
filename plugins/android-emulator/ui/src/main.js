@@ -22,6 +22,7 @@ import {
   nodeKey,
 } from "./inspector_tree.js";
 import { createProfilerController } from "./profiler.js";
+import { createDataInspectorController } from "./data_inspector.js";
 import { createUpdateController } from "./update_ui.js";
 
 const FLAG_KEYFRAME = 0x01;
@@ -120,6 +121,8 @@ const els = {
   btnNetwork: $("btnNetwork"),
   netRailDot: $("netRailDot"),
   btnProfiler: $("btnProfiler"),
+  btnData: $("btnData"),
+  dataCountBadge: $("dataCountBadge"),
   profRailDot: $("profRailDot"),
   btnExtended: $("btnExtended"),
   btnScreenshot: $("btnScreenshot"),
@@ -144,6 +147,7 @@ const els = {
 
   settingsDrawer: $("settingsDrawer"),
   profilerDrawer: $("profilerDrawer"),
+  dataDrawer: $("dataDrawer"),
   settingShotDir: $("settingShotDir"),
   settingVideoDir: $("settingVideoDir"),
   btnBrowseShotDir: $("btnBrowseShotDir"),
@@ -1931,6 +1935,7 @@ window.addEventListener("keydown", (e) => {
       if (matchKey(e, "l")) { e.preventDefault(); setActiveDrawer("logcat"); return; }
       if (matchKey(e, "n")) { e.preventDefault(); setActiveDrawer("network"); return; }
       if (matchKey(e, "o")) { e.preventDefault(); setActiveDrawer("profiler"); return; }
+      if (matchKey(e, "y")) { e.preventDefault(); setActiveDrawer("data"); return; }
       if (matchKey(e, "e")) { e.preventDefault(); setActiveDrawer("extended"); return; }
       if (matchKey(e, "v")) { e.preventDefault(); els.btnRecord.click(); return; }
       if (matchKey(e, "k")) { e.preventDefault(); attachCurrentScreenToChat(); return; }
@@ -2285,6 +2290,7 @@ els.btnDockPosition?.addEventListener("click", toggleDockMode);
 els.btnDockClose?.addEventListener("click", () => setActiveDrawer(null));
 
 let profilerCtrl = null;
+let dataCtrl = null;
 
 function setActiveDrawer(name, { forceOpen = false } = {}) {
   const prevDrawer = state.activeDrawer;
@@ -2315,6 +2321,7 @@ function setActiveDrawer(name, { forceOpen = false } = {}) {
   els.logcatDrawer.classList.toggle("hidden", nextDrawer !== "logcat");
   els.networkDrawer.classList.toggle("hidden", nextDrawer !== "network");
   els.profilerDrawer?.classList.toggle("hidden", nextDrawer !== "profiler");
+  els.dataDrawer?.classList.toggle("hidden", nextDrawer !== "data");
   els.settingsDrawer?.classList.toggle("hidden", nextDrawer !== "settings");
 
   els.btnInspect.classList.toggle("active", nextDrawer === "inspector" && state.inspectorOpen);
@@ -2323,6 +2330,7 @@ function setActiveDrawer(name, { forceOpen = false } = {}) {
   els.btnLogcat.classList.toggle("active", nextDrawer === "logcat");
   els.btnNetwork.classList.toggle("active", nextDrawer === "network");
   els.btnProfiler?.classList.toggle("active", nextDrawer === "profiler");
+  els.btnData?.classList.toggle("active", nextDrawer === "data");
   els.btnSettings?.classList.toggle("active", nextDrawer === "settings");
 
   els.dockTabs?.querySelectorAll(".dock-tab").forEach((tab) => {
@@ -2368,6 +2376,7 @@ function setActiveDrawer(name, { forceOpen = false } = {}) {
     stopNetworkPoller();
   }
   profilerCtrl?.setOpen(nextDrawer === "profiler");
+  dataCtrl?.setOpen(nextDrawer === "data");
 }
 
 syncDockLayout();
@@ -4948,6 +4957,7 @@ const ANDROID_SHORTCUTS = [
   { label: "Logcat Viewer", kbd: "⌘⇧L" },
   { label: "Network Inspector", kbd: "⌘⇧N" },
   { label: "Hardware Profiler", kbd: "⌘⇧O" },
+  { label: "App Data (SQLite & Storage)", kbd: "⌘⇧Y" },
   { label: "Extended Controls", kbd: "⌘⇧E" },
   { label: "Take Screenshot", kbd: "⌘S" },
   { label: "Record Screen", kbd: "⌘⇧V" },
@@ -5178,6 +5188,7 @@ function applyState(next) {
     state.notifOpen = false;
     syncNotifButton();
     profilerCtrl?.onDeviceChanged();
+    dataCtrl?.onDeviceChanged();
   }
 
   if (state.stream?.wsOrigin) {
@@ -5275,6 +5286,7 @@ els.btnApps.addEventListener("click", () => setActiveDrawer("apps"));
 els.btnLogcat.addEventListener("click", () => setActiveDrawer("logcat"));
 els.btnNetwork.addEventListener("click", () => setActiveDrawer("network"));
 els.btnProfiler?.addEventListener("click", () => setActiveDrawer("profiler"));
+els.btnData?.addEventListener("click", () => setActiveDrawer("data"));
 els.profHudPill?.addEventListener("click", () => setActiveDrawer("profiler", { forceOpen: true }));
 els.btnExtended.addEventListener("click", () => setActiveDrawer("extended"));
 
@@ -5341,6 +5353,54 @@ if (els.profilerDrawer) {
     },
     onMacroRecordingChange: (active) => {
       els.deviceShell?.classList.toggle("macro-recording", Boolean(active));
+    },
+    showToast,
+  });
+}
+
+if (els.dataDrawer) {
+  dataCtrl = createDataInspectorController({
+    platform: "android",
+    container: els.dataDrawer,
+    createAgySelect,
+    callData: (action, payload = {}) =>
+      callServer("app_data", {
+        device: state.activeDevice?.serial || undefined,
+        action,
+        ...payload,
+      }),
+    onBadgeChange: (count) => {
+      if (!els.dataCountBadge) return;
+      els.dataCountBadge.textContent = String(count || 0);
+      els.dataCountBadge.classList.toggle("hidden", !count);
+    },
+    onAttachToChat: async (payload) => {
+      if (!payload?.text) return;
+      const caps = app.getHostCapabilities?.();
+      if (!caps?.updateModelContext) {
+        const ok = await copyTextToClipboard(payload.text);
+        showToast(ok ? "Copied data snapshot — paste into chat" : "Chat attachment unavailable", 2600);
+        return;
+      }
+      try {
+        await app.updateModelContext({
+          content: [
+            {
+              type: "text",
+              text: payload.text,
+              _meta: {
+                "com.google.antigravity/ui": {
+                  label: payload.label || "Android Data",
+                  description: payload.description || "App SQLite / Key-Value Storage",
+                },
+              },
+            },
+          ],
+        });
+        showToast(`Attached ${payload.label || "Data"} to chat`);
+      } catch (err) {
+        showToast(`Attach failed: ${err?.message || err}`, 3000);
+      }
     },
     showToast,
   });

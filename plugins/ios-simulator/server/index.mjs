@@ -17,6 +17,7 @@ import { z } from "zod";
 import { SimulatorManager } from "./simulator.mjs";
 import { LocalStreamServer } from "./stream_ws.mjs";
 import { IosProfiler } from "./profiler.mjs";
+import { IosDataInspector } from "./data_inspector.mjs";
 import { ensureNativeHelpers, setNativeBinDir } from "./native_bins.mjs";
 import { createPluginUpdateManager, normalizeUpdateChannel } from "./update_manager.mjs";
 
@@ -197,6 +198,7 @@ async function openHostFolder(rawPath) {
 const sim = new SimulatorManager();
 const streamServer = new LocalStreamServer(sim);
 const profiler = new IosProfiler(sim, activeDataDir);
+const dataInspector = new IosDataInspector(sim);
 const MAX_COMPONENT_SNAPSHOTS = 32;
 const componentSnapshots = new Map();
 
@@ -1115,6 +1117,116 @@ server.registerTool(
   }
 );
 
+server.registerTool(
+  "inspect_sqlite",
+  {
+    title: "Zero-Code iOS SQLite Inspector",
+    description:
+      "Inspect, browse, query, edit, and export SQLite databases directly inside the active or specified iOS Simulator app container & App Groups with zero SDK/code setup (CoreData, Expo SQLite, WatermelonDB, WebKit DBs, WAL-safe).",
+    inputSchema: {
+      device: z.string().optional().describe("Simulator UDID or name (optional; defaults to booted simulator)."),
+      packageName: z.string().optional().describe("Target iOS app bundleId (omit or 'auto' for running/active user app)."),
+      action: z
+        .enum([
+          "discover",
+          "inspect",
+          "structure",
+          "browse",
+          "query",
+          "update_row",
+          "insert_row",
+          "delete_row",
+          "drop_entity",
+          "drop_all",
+          "export",
+        ])
+        .optional()
+        .describe("SQLite action (default 'discover' lists all SQLite databases in the app container)."),
+      databaseId: z.string().optional().describe("Database ID from discover (relative container path)."),
+      schema: z.string().optional().describe("SQLite schema name (default 'main')."),
+      entity: z.string().optional().describe("Table or view name."),
+      sql: z.string().optional().describe("SQL query or multi-statement script for action='query'."),
+      readOnly: z.boolean().optional(),
+      params: z.array(z.any()).optional(),
+      limit: z.number().int().min(1).max(20000).optional(),
+      offset: z.number().int().min(0).optional(),
+      sortColumn: z.string().optional(),
+      sortDirection: z.enum(["asc", "desc"]).optional(),
+      whereClause: z.string().optional(),
+      search: z.string().optional(),
+      rowKey: z.record(z.string(), z.any()).optional(),
+      changes: z.any().optional(),
+      values: z.any().optional(),
+      disableForeignKeys: z.boolean().optional(),
+      format: z.enum(["json", "csv"]).optional(),
+      forceRefresh: z.boolean().optional(),
+    },
+  },
+  async (args = {}) => {
+    try {
+      const target = await sim.resolveSimulator(args.device);
+      const act = args.action || "discover";
+      const mapped = act === "discover" ? "discover" : `sqlite_${act}`;
+      const res = await dataInspector.handleAction(target.udid, { ...args, action: mapped });
+      return { content: [{ type: "text", text: jsonText(res) }] };
+    } catch (err) {
+      return errorResult(err);
+    }
+  }
+);
+
+server.registerTool(
+  "inspect_storage",
+  {
+    title: "Zero-Code iOS Key-Value Storage Inspector",
+    description:
+      "Inspect, search, edit, unlock, and export/import (Rozenite Snapshot V1) key-value storage inside the active or specified iOS Simulator app container with zero SDK/code setup (AsyncStorage RCTAsyncLocalStorage_V1, UserDefaults live via cfprefsd/plutil + App Groups, MMKV binary + optional AES unlock, and iOS Keychain metadata).",
+    inputSchema: {
+      device: z.string().optional().describe("Simulator UDID or name (optional; defaults to booted simulator)."),
+      packageName: z.string().optional().describe("Target iOS app bundleId (omit or 'auto' for running/active user app)."),
+      action: z
+        .enum([
+          "discover",
+          "list",
+          "get",
+          "set",
+          "delete",
+          "clear",
+          "unlock",
+          "lock",
+          "export_snapshot",
+          "import_snapshot",
+        ])
+        .optional()
+        .describe("Storage action (default 'discover' lists all detected key-value storages)."),
+      storageId: z.string().optional().describe("Storage ID from discover."),
+      key: z.string().optional(),
+      type: z.enum(["string", "number", "boolean", "buffer"]).optional(),
+      value: z.any().optional(),
+      offset: z.number().int().min(0).optional(),
+      limit: z.number().int().min(1).max(1000).optional(),
+      query: z.string().optional(),
+      typeFilter: z.string().optional(),
+      sortBy: z.enum(["key-asc", "key-desc", "size-desc", "type-asc"]).optional(),
+      encryptionKey: z.string().optional(),
+      snapshot: z.any().optional(),
+      mode: z.enum(["merge", "replace"]).optional(),
+      forceRefresh: z.boolean().optional(),
+    },
+  },
+  async (args = {}) => {
+    try {
+      const target = await sim.resolveSimulator(args.device);
+      const act = args.action || "discover";
+      const mapped = act === "discover" ? "discover" : `storage_${act}`;
+      const res = await dataInspector.handleAction(target.udid, { ...args, action: mapped });
+      return { content: [{ type: "text", text: jsonText(res) }] };
+    } catch (err) {
+      return errorResult(err);
+    }
+  }
+);
+
 // =============================================================================
 // 3. App-Only Tools (Hidden from model; called exclusively by the Side Pane UI)
 // =============================================================================
@@ -1587,6 +1699,93 @@ server.registerTool(
   }
 );
 
+server.registerTool(
+  "app_data",
+  {
+    title: "App Data Inspector (SQLite & Storage)",
+    description:
+      "App-only: zero-code SQLite database & Key-Value Storage (AsyncStorage, UserDefaults, MMKV, Keychain) inspector for the side pane Data tab.",
+    inputSchema: {
+      udid: z.string().optional(),
+      device: z.string().optional(),
+      packageName: z.string().optional(),
+      action: z
+        .enum([
+          "discover",
+          "list_apps",
+          "restart_app",
+          "copy_clipboard",
+          "sqlite_inspect",
+          "sqlite_structure",
+          "sqlite_browse",
+          "sqlite_query",
+          "sqlite_update_row",
+          "sqlite_insert_row",
+          "sqlite_delete_row",
+          "sqlite_drop_entity",
+          "sqlite_drop_all",
+          "sqlite_export",
+          "storage_list",
+          "storage_get",
+          "storage_set",
+          "storage_delete",
+          "storage_clear",
+          "storage_unlock",
+          "storage_lock",
+          "storage_export_snapshot",
+          "storage_import_snapshot",
+        ])
+        .optional(),
+      databaseId: z.string().optional(),
+      storageId: z.string().optional(),
+      schema: z.string().optional(),
+      entity: z.string().optional(),
+      sql: z.string().optional(),
+      readOnly: z.boolean().optional(),
+      params: z.array(z.any()).optional(),
+      maxRows: z.number().optional(),
+      limit: z.number().optional(),
+      offset: z.number().optional(),
+      sortColumn: z.string().optional(),
+      sortDirection: z.string().optional(),
+      whereClause: z.string().optional(),
+      search: z.string().optional(),
+      rowKey: z.record(z.string(), z.any()).optional(),
+      changes: z.any().optional(),
+      values: z.any().optional(),
+      disableForeignKeys: z.boolean().optional(),
+      format: z.enum(["json", "csv"]).optional(),
+      includeRowCounts: z.boolean().optional(),
+      key: z.string().optional(),
+      type: z.string().optional(),
+      value: z.any().optional(),
+      meta: z.record(z.string(), z.any()).optional(),
+      query: z.string().optional(),
+      typeFilter: z.string().optional(),
+      sortBy: z.string().optional(),
+      encryptionKey: z.string().optional(),
+      snapshot: z.any().optional(),
+      mode: z.enum(["merge", "replace"]).optional(),
+      forceRefresh: z.boolean().optional(),
+      text: z.string().optional(),
+    },
+    _meta: APP_ONLY_META,
+  },
+  async (args = {}) => {
+    try {
+      if (args.action === "copy_clipboard") {
+        const res = await dataInspector.handleAction(null, args);
+        return { content: [{ type: "text", text: "ok" }], structuredContent: res };
+      }
+      const target = await sim.resolveSimulator(args.udid || args.device);
+      const res = await dataInspector.handleAction(target.udid, args);
+      return { content: [{ type: "text", text: "ok" }], structuredContent: res };
+    } catch (err) {
+      return errorResult(err);
+    }
+  }
+);
+
 function isDirectCliEntry() {
   if (process.env.ORCA_PLUGIN_WORKER === "1") return false;
   if (!process.argv[1]) return false;
@@ -1605,6 +1804,7 @@ export const pluginRuntime = {
   manager: sim,
   streamServer,
   profiler,
+  dataInspector,
   ensureNativeHelpers: () => ensureNativeHelpers(activeDataDir),
   getDataDir: () => activeDataDir,
   setDataDir(dir) {
@@ -1663,6 +1863,7 @@ export const pluginRuntime = {
   savePluginSettings,
   updateManager,
   dispose() {
+    dataInspector.dispose();
     profiler.dispose();
     streamServer.dispose();
     if (typeof sim.stopNetworkCaptureSync === "function") {
@@ -1681,6 +1882,7 @@ async function main() {
   registerComponentSnapshotResource(server);
 
   const cleanup = () => {
+    dataInspector.dispose();
     profiler.dispose();
   };
   process.once("SIGINT", () => {

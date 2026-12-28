@@ -34,6 +34,10 @@ Use the bundled `ios-simulator` MCP tools (`sim`) to drive iOS Simulators native
    - To profile performance, call `read_profiler`:
      - `action="snapshot"` (default): real-time macOS Mach/`libproc` telemetry (CPU %, per-thread breakdown with React Native JS/Hermes spotlight, Xcode Memory Gauge `ri_phys_footprint` & RSS, Disk Read/Write KB/s, Network RX/TX, Energy Impact & Wakeups/s, anomalies).
      - Deep captures: `cpu_trace_start`/`cpu_trace_stop` (`/usr/bin/sample` 1kHz Flame Graph or `xctrace` Time Profiler), `memory_snapshot` (`vmmap` + `leaks` + `heap` classes) & `force_gc` (Simulated Memory Warning), and `system_trace_start`/`system_trace_stop` (Xcode Instruments `.trace` via `xcrun xctrace` — `Animation Hitches`, `SwiftUI`, `App Launch`, `Allocations`, `Leaks`, `Metal System Trace`, `System Trace`).
+   - To inspect app databases & local storage with zero SDK/code setup, call `inspect_sqlite` or `inspect_storage`:
+     - Auto-detects the active/running user app container & App Groups directly on APFS.
+     - `inspect_sqlite`: `discover`, `inspect`, `structure`, `browse`, `query` (multi-statement SQL), `update_row`/`insert_row`/`delete_row`, `drop_entity`/`drop_all`, `export` (`json`|`csv`).
+     - `inspect_storage`: `AsyncStorage` (`RCTAsyncLocalStorage_V1`), `UserDefaults` (live writes via `simctl spawn defaults`), `MMKV` (binary + optional AES `unlock`), and `iOS Keychain` metadata — plus Rozenite Snapshot V1 `export_snapshot` / `import_snapshot`.
 
 ## Tips & Guardrails
 

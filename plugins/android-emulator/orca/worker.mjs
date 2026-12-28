@@ -251,10 +251,10 @@ function assignProp(target, prop, value) {
     configurable: true
   });
 }
-function getElementAtPath(obj, path8) {
-  if (!path8)
+function getElementAtPath(obj, path9) {
+  if (!path9)
     return obj;
-  return path8.reduce((acc, key) => acc?.[key], obj);
+  return path9.reduce((acc, key) => acc?.[key], obj);
 }
 function promiseAllObject(promisesObj) {
   const keys = Object.keys(promisesObj);
@@ -503,11 +503,11 @@ function aborted(x, startIndex = 0) {
   }
   return false;
 }
-function prefixIssues(path8, issues) {
+function prefixIssues(path9, issues) {
   return issues.map((iss) => {
     var _a;
     (_a = iss).path ?? (_a.path = []);
-    iss.path.unshift(path8);
+    iss.path.unshift(path9);
     return iss;
   });
 }
@@ -696,7 +696,7 @@ function treeifyError(error40, _mapper) {
     return issue2.message;
   };
   const result = { errors: [] };
-  const processError = (error41, path8 = []) => {
+  const processError = (error41, path9 = []) => {
     var _a, _b;
     for (const issue2 of error41.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
@@ -706,7 +706,7 @@ function treeifyError(error40, _mapper) {
       } else if (issue2.code === "invalid_element") {
         processError({ issues: issue2.issues }, issue2.path);
       } else {
-        const fullpath = [...path8, ...issue2.path];
+        const fullpath = [...path9, ...issue2.path];
         if (fullpath.length === 0) {
           result.errors.push(mapper(issue2));
           continue;
@@ -736,9 +736,9 @@ function treeifyError(error40, _mapper) {
   processError(error40);
   return result;
 }
-function toDotPath(path8) {
+function toDotPath(path9) {
   const segs = [];
-  for (const seg of path8) {
+  for (const seg of path9) {
     if (typeof seg === "number")
       segs.push(`[${seg}]`);
     else if (typeof seg === "symbol")
@@ -14888,8 +14888,8 @@ var require_utils = __commonJS({
       }
       return ind;
     }
-    function removeDotSegments(path8) {
-      let input = path8;
+    function removeDotSegments(path9) {
+      let input = path9;
       const output = [];
       let nextSlash = -1;
       let len = 0;
@@ -14963,11 +14963,11 @@ var require_utils = __commonJS({
       }
       return output.join("");
     }
-    function removeDotSegmentsRelative(path8) {
-      if (path8 === "" || path8[0] === "/") {
-        return removeDotSegments(path8);
+    function removeDotSegmentsRelative(path9) {
+      if (path9 === "" || path9[0] === "/") {
+        return removeDotSegments(path9);
       }
-      const segments = path8.split("/");
+      const segments = path9.split("/");
       const last = segments.length - 1;
       const output = [];
       let trailingDirectory = false;
@@ -15330,8 +15330,8 @@ var require_schemes = __commonJS({
       }
       if (wsComponent.resourceName) {
         const queryIndex = wsComponent.resourceName.indexOf("?");
-        const path8 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
-        wsComponent.path = path8 && path8 !== "/" ? path8 : void 0;
+        const path9 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
+        wsComponent.path = path9 && path9 !== "/" ? path9 : void 0;
         wsComponent.query = queryIndex === -1 ? void 0 : wsComponent.resourceName.slice(queryIndex + 1);
         wsComponent.resourceName = void 0;
       }
@@ -18868,12 +18868,12 @@ var require_dist = __commonJS({
         throw new Error(`Unknown format "${name}"`);
       return f2;
     };
-    function addFormats(ajv, list, fs9, exportName) {
+    function addFormats(ajv, list, fs10, exportName) {
       var _a;
       var _b;
       (_a = (_b = ajv.opts.code).formats) !== null && _a !== void 0 ? _a : _b.formats = (0, codegen_1._)`require("ajv-formats/dist/formats").${exportName}`;
       for (const f2 of list)
-        ajv.addFormat(f2, fs9[f2]);
+        ajv.addFormat(f2, fs10[f2]);
     }
     module.exports = exports = formatsPlugin;
     Object.defineProperty(exports, "__esModule", { value: true });
@@ -22808,12 +22808,12 @@ var require_content_type = __commonJS({
 });
 
 // server/index.mjs
-import crypto7 from "node:crypto";
+import crypto9 from "node:crypto";
 import { execFile as execFile6 } from "node:child_process";
 import fsSync2 from "node:fs";
-import fs7 from "node:fs/promises";
-import os4 from "node:os";
-import path6 from "node:path";
+import fs8 from "node:fs/promises";
+import os5 from "node:os";
+import path7 from "node:path";
 import { promisify as promisify6 } from "node:util";
 import { fileURLToPath as fileURLToPath3 } from "node:url";
 
@@ -23295,8 +23295,8 @@ function getErrorMap() {
 
 // ../../node_modules/zod/v3/helpers/parseUtil.js
 var makeIssue = (params) => {
-  const { data, path: path8, errorMaps, issueData } = params;
-  const fullPath = [...path8, ...issueData.path || []];
+  const { data, path: path9, errorMaps, issueData } = params;
+  const fullPath = [...path9, ...issueData.path || []];
   const fullIssue = {
     ...issueData,
     path: fullPath
@@ -23412,11 +23412,11 @@ var errorUtil;
 
 // ../../node_modules/zod/v3/types.js
 var ParseInputLazyPath = class {
-  constructor(parent, value, path8, key) {
+  constructor(parent, value, path9, key) {
     this._cachedPath = [];
     this.parent = parent;
     this.data = value;
-    this._path = path8;
+    this._path = path9;
     this._key = key;
   }
   get path() {
@@ -27000,11 +27000,11 @@ function normalizeObjectSchema(schema) {
   }
   return void 0;
 }
-function getDotPath(path8) {
-  if (path8.length === 0) {
+function getDotPath(path9) {
+  if (path9.length === 0) {
     return "object root";
   }
-  return path8.reduce((acc, seg, index) => {
+  return path9.reduce((acc, seg, index) => {
     if (index === 0) {
       return String(seg);
     }
@@ -42779,18 +42779,2944 @@ duration_ms: ${dur * 1e3}
   }
 };
 
-// server/update_manager.mjs
-import crypto6 from "node:crypto";
-import { execFile as execFile5 } from "node:child_process";
+// server/data_inspector.mjs
+import { spawn as spawn5 } from "node:child_process";
+import crypto7 from "node:crypto";
 import fs6 from "node:fs/promises";
-import { existsSync, readFileSync } from "node:fs";
 import os3 from "node:os";
 import path5 from "node:path";
+
+// server/sqlite_engine.mjs
+import { createRequire } from "node:module";
+var require2 = createRequire(import.meta.url);
+var HIDDEN_ROWID_COLUMN = "__sqlite-hidden-rowid__";
+var SQLITE_MAGIC_HEADER = Buffer.from("SQLite format 3\0", "utf8");
+var DEFAULT_MAX_QUERY_ROWS = 1e3;
+var MAX_PREVIEW_BLOB_BYTES = 64 * 1024;
+var _DatabaseSync = null;
+function getDatabaseSync() {
+  if (_DatabaseSync) return _DatabaseSync;
+  try {
+    const mod = require2("node:sqlite");
+    if (mod && typeof mod.DatabaseSync === "function") {
+      _DatabaseSync = mod.DatabaseSync;
+      return _DatabaseSync;
+    }
+  } catch (err) {
+    throw new Error(
+      `Built-in node:sqlite is unavailable in this Node.js runtime (${process.version}). Upgrade to Node.js 22.5+ (Node 24 recommended). Cause: ${err?.message || err}`
+    );
+  }
+  throw new Error(`node:sqlite DatabaseSync unavailable in Node ${process.version}`);
+}
+function quoteSqlIdentifier(name) {
+  return `"${String(name ?? "").replace(/"/g, '""')}"`;
+}
+function qualifyEntityName(schema, entity) {
+  const s = String(schema || "main").trim() || "main";
+  return `${quoteSqlIdentifier(s)}.${quoteSqlIdentifier(entity)}`;
+}
+function stripLeadingCommentsAndWhitespace(sql) {
+  const src = String(sql || "");
+  let i = 0;
+  const n = src.length;
+  while (i < n) {
+    const ch = src[i];
+    if (/\s/.test(ch)) {
+      i++;
+      continue;
+    }
+    if (ch === "-" && src[i + 1] === "-") {
+      i += 2;
+      while (i < n && src[i] !== "\n") i++;
+      continue;
+    }
+    if (ch === "/" && src[i + 1] === "*") {
+      i += 2;
+      while (i < n && !(src[i] === "*" && src[i + 1] === "/")) i++;
+      i = Math.min(n, i + 2);
+      continue;
+    }
+    break;
+  }
+  return src.slice(i);
+}
+function classifyStatementType(sql) {
+  const clean = stripLeadingCommentsAndWhitespace(sql);
+  const m2 = clean.match(/^([a-zA-Z]+)/);
+  if (!m2) return "other";
+  const kw = m2[1].toLowerCase();
+  if (kw === "select" || kw === "values") return "select";
+  if (kw === "with") return "with";
+  if (kw === "insert" || kw === "replace") return "insert";
+  if (kw === "update") return "update";
+  if (kw === "delete") return "delete";
+  if (kw === "pragma") return "pragma";
+  if (kw === "create") return "create";
+  if (kw === "alter") return "alter";
+  if (kw === "drop") return "drop";
+  if (kw === "explain") return "explain";
+  if (kw === "begin" || kw === "commit" || kw === "end" || kw === "rollback" || kw === "savepoint" || kw === "release") {
+    return "transaction";
+  }
+  return "other";
+}
+function isReadOnlyStatement(sql) {
+  const clean = stripLeadingCommentsAndWhitespace(sql);
+  const type = classifyStatementType(clean);
+  if (type === "select" || type === "explain") return true;
+  if (type === "pragma") {
+    const body = clean.replace(/^pragma\s+/i, "");
+    if (/=/.test(body)) return false;
+    if (/^(wal_checkpoint|optimize|shrink_memory|incremental_vacuum|analysis_limit)/i.test(body)) return false;
+    return true;
+  }
+  if (type === "with") {
+    return !/\b(insert|update|delete|replace)\b/i.test(clean);
+  }
+  return false;
+}
+function countLineAt(src, offset) {
+  let line = 1;
+  for (let i = 0; i < offset && i < src.length; i++) {
+    if (src[i] === "\n") line++;
+  }
+  return line;
+}
+function splitSqlStatements(sql) {
+  const src = String(sql || "");
+  const n = src.length;
+  const statements = [];
+  let stmtStart = 0;
+  let i = 0;
+  let inTriggerBlock = false;
+  let caseDepth = 0;
+  let stmtTokens = [];
+  const pushStatement = (endOffset) => {
+    const raw = src.slice(stmtStart, endOffset);
+    const trimmed = raw.trim();
+    const meaningful = stripLeadingCommentsAndWhitespace(trimmed).trim();
+    if (meaningful.length > 0) {
+      let realStart = stmtStart;
+      while (realStart < endOffset && /\s/.test(src[realStart])) realStart++;
+      let realEnd = endOffset;
+      while (realEnd > realStart && /\s/.test(src[realEnd - 1])) realEnd--;
+      statements.push({
+        index: statements.length,
+        sql: trimmed,
+        startOffset: realStart,
+        endOffset: realEnd,
+        startLine: countLineAt(src, realStart),
+        endLine: countLineAt(src, Math.max(realStart, realEnd - 1)),
+        type: classifyStatementType(trimmed)
+      });
+    }
+    stmtStart = endOffset + 1;
+    inTriggerBlock = false;
+    caseDepth = 0;
+    stmtTokens = [];
+  };
+  while (i < n) {
+    const ch = src[i];
+    if (ch === "-" && src[i + 1] === "-") {
+      i += 2;
+      while (i < n && src[i] !== "\n") i++;
+      continue;
+    }
+    if (ch === "/" && src[i + 1] === "*") {
+      i += 2;
+      while (i < n && !(src[i] === "*" && src[i + 1] === "/")) i++;
+      i = Math.min(n, i + 2);
+      continue;
+    }
+    if (ch === "'") {
+      i++;
+      while (i < n) {
+        if (src[i] === "'" && src[i + 1] === "'") {
+          i += 2;
+          continue;
+        }
+        if (src[i] === "'") {
+          i++;
+          break;
+        }
+        i++;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      i++;
+      while (i < n) {
+        if (src[i] === '"' && src[i + 1] === '"') {
+          i += 2;
+          continue;
+        }
+        if (src[i] === '"') {
+          i++;
+          break;
+        }
+        i++;
+      }
+      continue;
+    }
+    if (ch === "`") {
+      i++;
+      while (i < n) {
+        if (src[i] === "`" && src[i + 1] === "`") {
+          i += 2;
+          continue;
+        }
+        if (src[i] === "`") {
+          i++;
+          break;
+        }
+        i++;
+      }
+      continue;
+    }
+    if (ch === "[") {
+      i++;
+      while (i < n && src[i] !== "]") i++;
+      if (i < n) i++;
+      continue;
+    }
+    if (/[a-zA-Z_]/.test(ch)) {
+      const start = i;
+      i++;
+      while (i < n && /[a-zA-Z0-9_]/.test(src[i])) i++;
+      const word = src.slice(start, i).toLowerCase();
+      if (stmtTokens.length < 6) stmtTokens.push(word);
+      const isCreateTrigger = stmtTokens[0] === "create" && (stmtTokens[1] === "trigger" || (stmtTokens[1] === "temp" || stmtTokens[1] === "temporary") && stmtTokens[2] === "trigger");
+      if (isCreateTrigger) {
+        if (word === "begin" && !inTriggerBlock) {
+          inTriggerBlock = true;
+          caseDepth = 0;
+        } else if (inTriggerBlock) {
+          if (word === "case") {
+            caseDepth++;
+          } else if (word === "end") {
+            if (caseDepth > 0) {
+              caseDepth--;
+            } else {
+              inTriggerBlock = false;
+            }
+          }
+        }
+      }
+      continue;
+    }
+    if (ch === ";" && !inTriggerBlock) {
+      pushStatement(i);
+      i++;
+      continue;
+    }
+    i++;
+  }
+  if (stmtStart < n) {
+    pushStatement(n);
+  }
+  return statements;
+}
+function serializeCellValue(value, { fullBlob = false } = {}) {
+  if (value === null || value === void 0) return null;
+  if (value instanceof Uint8Array || Buffer.isBuffer(value)) {
+    const buf = Buffer.isBuffer(value) ? value : Buffer.from(value.buffer, value.byteOffset, value.byteLength);
+    const previewBytes = buf.subarray(0, 16);
+    const previewHex = Array.from(previewBytes, (b) => b.toString(16).padStart(2, "0")).join(" ");
+    const truncated = !fullBlob && buf.length > MAX_PREVIEW_BLOB_BYTES;
+    const outBuf = truncated ? buf.subarray(0, MAX_PREVIEW_BLOB_BYTES) : buf;
+    return {
+      __sqliteType: "blob",
+      byteLength: buf.length,
+      preview: `BLOB (${buf.length} B)${buf.length > 0 ? ` \xB7 ${previewHex}${buf.length > 16 ? " \u2026" : ""}` : ""}`,
+      hex: Array.from(outBuf, (b) => b.toString(16).padStart(2, "0")).join(" "),
+      base64: outBuf.toString("base64"),
+      truncated
+    };
+  }
+  if (typeof value === "bigint") {
+    const asNum = Number(value);
+    return Number.isSafeInteger(asNum) ? asNum : value.toString();
+  }
+  return value;
+}
+function coerceCellInput(value, kind = "auto") {
+  if (kind === "null" || value === null || value === void 0) return null;
+  if (typeof value === "object" && value.__sqliteType === "blob") {
+    if (typeof value.base64 === "string") return Buffer.from(value.base64, "base64");
+    if (typeof value.hex === "string") return parseHexToBuffer(value.hex);
+  }
+  if (kind === "blob") {
+    if (value instanceof Uint8Array || Buffer.isBuffer(value)) return Buffer.from(value);
+    const s = String(value).trim();
+    if (s.startsWith("base64:")) return Buffer.from(s.slice(7), "base64");
+    return parseHexToBuffer(s);
+  }
+  if (kind === "number") {
+    const n = Number(value);
+    if (!Number.isFinite(n)) throw new Error(`Invalid numeric value: "${value}"`);
+    return n;
+  }
+  if (kind === "boolean") {
+    if (typeof value === "boolean") return value ? 1 : 0;
+    const s = String(value).trim().toLowerCase();
+    if (s === "true" || s === "1" || s === "yes") return 1;
+    if (s === "false" || s === "0" || s === "no") return 0;
+    throw new Error(`Invalid boolean value: "${value}"`);
+  }
+  if (kind === "json") {
+    const s = typeof value === "string" ? value : JSON.stringify(value);
+    JSON.parse(s);
+    return s;
+  }
+  if (kind === "text") {
+    return String(value);
+  }
+  if (typeof value === "boolean") return value ? 1 : 0;
+  if (typeof value === "number" || typeof value === "string") return value;
+  if (value instanceof Uint8Array || Buffer.isBuffer(value)) return Buffer.from(value);
+  return JSON.stringify(value);
+}
+function parseHexToBuffer(hexStr) {
+  const clean = String(hexStr || "").replace(/^0x/i, "").replace(/[\s,:-]+/g, "");
+  if (clean.length === 0) return Buffer.alloc(0);
+  if (clean.length % 2 !== 0 || !/^[0-9a-fA-F]+$/.test(clean)) {
+    throw new Error("Invalid hex byte sequence (must contain even number of 0-9 / A-F characters).");
+  }
+  return Buffer.from(clean, "hex");
+}
+function openDb(dbPath, { readOnly = true } = {}) {
+  const DatabaseSync = getDatabaseSync();
+  const db = new DatabaseSync(dbPath, { readOnly, timeout: 3e3 });
+  return db;
+}
+function withDb(dbPath, opts, fn) {
+  const db = openDb(dbPath, opts);
+  try {
+    return fn(db);
+  } finally {
+    try {
+      db.close();
+    } catch {
+    }
+  }
+}
+function getSchemaTableName(schema) {
+  return schema === "temp" ? "sqlite_temp_master" : `${quoteSqlIdentifier(schema)}.sqlite_master`;
+}
+function readSinglePragma(db, pragmaSql, fallback = null) {
+  try {
+    const row = db.prepare(pragmaSql).get();
+    if (!row) return fallback;
+    const vals = Object.values(row);
+    return vals.length > 0 ? vals[0] : fallback;
+  } catch {
+    return fallback;
+  }
+}
+function extractColumnNames(stmt, rows) {
+  try {
+    if (typeof stmt.columns === "function") {
+      const cols = stmt.columns();
+      if (Array.isArray(cols) && cols.length > 0) {
+        return cols.map((c) => c.name);
+      }
+    }
+  } catch {
+  }
+  if (Array.isArray(rows) && rows.length > 0 && rows[0] && typeof rows[0] === "object") {
+    return Object.keys(rows[0]);
+  }
+  return [];
+}
+function inspectDatabase(dbPath, { includeRowCounts = true } = {}) {
+  return withDb(dbPath, { readOnly: true }, (db) => {
+    const dbList = db.prepare("PRAGMA database_list").all();
+    const pageSize = Number(readSinglePragma(db, "PRAGMA page_size", 4096)) || 4096;
+    const pageCount = Number(readSinglePragma(db, "PRAGMA page_count", 0)) || 0;
+    const journalMode = String(readSinglePragma(db, "PRAGMA journal_mode", "delete") || "delete");
+    const foreignKeys = Boolean(Number(readSinglePragma(db, "PRAGMA foreign_keys", 0)));
+    const userVersion = Number(readSinglePragma(db, "PRAGMA user_version", 0)) || 0;
+    const encoding = String(readSinglePragma(db, "PRAGMA encoding", "UTF-8") || "UTF-8");
+    const schemas = [];
+    for (const d2 of dbList) {
+      const schemaName = String(d2.name || "main");
+      const master = getSchemaTableName(schemaName);
+      let items = [];
+      try {
+        items = db.prepare(
+          `SELECT type, name, tbl_name, sql FROM ${master}
+             WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%'
+             ORDER BY CASE type WHEN 'table' THEN 0 ELSE 1 END, name COLLATE NOCASE ASC`
+        ).all();
+      } catch {
+        items = [];
+      }
+      const tables = [];
+      const views = [];
+      for (const item of items) {
+        const entityName = String(item.name);
+        const type = item.type === "view" ? "view" : "table";
+        const ddl = String(item.sql || "");
+        const isWithoutRowid = /\bWITHOUT\s+ROWID\b/i.test(ddl);
+        let rowCount = null;
+        if (includeRowCounts) {
+          try {
+            const cntRow = db.prepare(`SELECT COUNT(*) AS cnt FROM ${qualifyEntityName(schemaName, entityName)}`).get();
+            rowCount = Number(cntRow?.cnt ?? 0);
+          } catch {
+            rowCount = null;
+          }
+        }
+        const entry = {
+          schema: schemaName,
+          name: entityName,
+          type,
+          rowCount,
+          isWithoutRowid,
+          sql: ddl
+        };
+        if (type === "table") tables.push(entry);
+        else views.push(entry);
+      }
+      schemas.push({
+        name: schemaName,
+        file: d2.file || "",
+        tables,
+        views
+      });
+    }
+    return {
+      schemas,
+      meta: {
+        pageSize,
+        pageCount,
+        estimatedSizeBytes: pageSize * pageCount,
+        journalMode,
+        foreignKeys,
+        userVersion,
+        encoding
+      }
+    };
+  });
+}
+function getEntityStructureFromDb(db, schema, entity) {
+  const schemaName = String(schema || "main").trim() || "main";
+  const master = getSchemaTableName(schemaName);
+  const metaRow = db.prepare(`SELECT type, name, sql FROM ${master} WHERE name = ? AND type IN ('table', 'view')`).get(entity);
+  if (!metaRow) {
+    throw new Error(`Entity "${schemaName}.${entity}" not found.`);
+  }
+  const entityType = metaRow.type === "view" ? "view" : "table";
+  const ddl = String(metaRow.sql || "");
+  const isWithoutRowid = /\bWITHOUT\s+ROWID\b/i.test(ddl);
+  let rawCols = [];
+  try {
+    rawCols = db.prepare(`PRAGMA ${quoteSqlIdentifier(schemaName)}.table_xinfo(${quoteSqlIdentifier(entity)})`).all();
+  } catch {
+    rawCols = db.prepare(`PRAGMA ${quoteSqlIdentifier(schemaName)}.table_info(${quoteSqlIdentifier(entity)})`).all();
+  }
+  const columns = rawCols.map((c) => {
+    const hidden = Number(c.hidden || 0);
+    const pk = Number(c.pk || 0);
+    return {
+      cid: Number(c.cid),
+      name: String(c.name),
+      type: String(c.type || ""),
+      notnull: Boolean(c.notnull),
+      defaultValue: c.dflt_value ?? null,
+      pk,
+      hidden,
+      generated: hidden === 2 || hidden === 3,
+      editable: entityType === "table" && hidden === 0
+    };
+  });
+  const pkColumns = columns.filter((c) => c.pk > 0).sort((a, b) => a.pk - b.pk).map((c) => c.name);
+  let foreignKeys = [];
+  if (entityType === "table") {
+    try {
+      const fks = db.prepare(`PRAGMA ${quoteSqlIdentifier(schemaName)}.foreign_key_list(${quoteSqlIdentifier(entity)})`).all();
+      foreignKeys = fks.map((fk) => ({
+        id: Number(fk.id),
+        seq: Number(fk.seq),
+        table: String(fk.table),
+        from: String(fk.from),
+        to: fk.to ? String(fk.to) : null,
+        onUpdate: String(fk.on_update || "NO ACTION"),
+        onDelete: String(fk.on_delete || "NO ACTION"),
+        match: String(fk.match || "NONE")
+      }));
+    } catch {
+      foreignKeys = [];
+    }
+  }
+  let indexes = [];
+  if (entityType === "table") {
+    try {
+      const idxList = db.prepare(`PRAGMA ${quoteSqlIdentifier(schemaName)}.index_list(${quoteSqlIdentifier(entity)})`).all();
+      indexes = idxList.map((idx) => {
+        const idxName = String(idx.name);
+        let idxCols = [];
+        try {
+          idxCols = db.prepare(`PRAGMA ${quoteSqlIdentifier(schemaName)}.index_info(${quoteSqlIdentifier(idxName)})`).all().sort((a, b) => Number(a.seqno) - Number(b.seqno)).map((ic) => ic.name != null ? String(ic.name) : "<expr>");
+        } catch {
+          idxCols = [];
+        }
+        return {
+          name: idxName,
+          unique: Boolean(idx.unique),
+          origin: String(idx.origin || "c"),
+          partial: Boolean(idx.partial),
+          columns: idxCols
+        };
+      });
+    } catch {
+      indexes = [];
+    }
+  }
+  let triggers = [];
+  try {
+    triggers = db.prepare(`SELECT name, sql FROM ${master} WHERE type = 'trigger' AND tbl_name = ? ORDER BY name ASC`).all(entity).map((t) => ({ name: String(t.name), sql: String(t.sql || "") }));
+  } catch {
+    triggers = [];
+  }
+  let rowIdentity;
+  if (entityType === "view") {
+    rowIdentity = { mode: "readonly", reason: "Views are read-only" };
+  } else if (pkColumns.length > 0) {
+    rowIdentity = { mode: "primary_key", columns: pkColumns };
+  } else if (!isWithoutRowid) {
+    const colSet = new Set(columns.map((c) => c.name.toLowerCase()));
+    const rowidAlias = !colSet.has("rowid") ? "rowid" : !colSet.has("_rowid_") ? "_rowid_" : !colSet.has("oid") ? "oid" : null;
+    if (rowidAlias) {
+      rowIdentity = { mode: "rowid", rowidColumn: rowidAlias, hiddenAlias: HIDDEN_ROWID_COLUMN };
+    } else {
+      rowIdentity = { mode: "readonly", reason: "Table shadows rowid, _rowid_, and oid without a primary key" };
+    }
+  } else {
+    rowIdentity = { mode: "readonly", reason: "WITHOUT ROWID table without a primary key" };
+  }
+  return {
+    schema: schemaName,
+    name: entity,
+    type: entityType,
+    sql: ddl,
+    isWithoutRowid,
+    columns,
+    primaryKeyColumns: pkColumns,
+    foreignKeys,
+    indexes,
+    triggers,
+    rowIdentity
+  };
+}
+function inspectEntityStructure(dbPath, schema = "main", entity) {
+  return withDb(dbPath, { readOnly: true }, (db) => getEntityStructureFromDb(db, schema, entity));
+}
+function browseEntity(dbPath, {
+  schema = "main",
+  entity,
+  limit = 100,
+  offset = 0,
+  sortColumn = null,
+  sortDirection = "asc",
+  whereClause = "",
+  search = ""
+} = {}) {
+  const t0 = performance.now();
+  const safeLimit = Math.min(1e3, Math.max(1, Number(limit) || 100));
+  const safeOffset = Math.max(0, Number(offset) || 0);
+  return withDb(dbPath, { readOnly: true }, (db) => {
+    const structure = getEntityStructureFromDb(db, schema, entity);
+    const qualified = qualifyEntityName(structure.schema, structure.name);
+    const visibleCols = structure.columns.filter((c) => c.hidden === 0 || c.hidden === 2 || c.hidden === 3);
+    const colNameSet = new Set(visibleCols.map((c) => c.name));
+    const selectParts = [];
+    if (structure.rowIdentity.mode === "rowid") {
+      selectParts.push(`${structure.rowIdentity.rowidColumn} AS ${quoteSqlIdentifier(HIDDEN_ROWID_COLUMN)}`);
+    }
+    if (visibleCols.length > 0) {
+      for (const c of visibleCols) selectParts.push(quoteSqlIdentifier(c.name));
+    } else {
+      selectParts.push("*");
+    }
+    const whereParts = [];
+    const params = [];
+    const trimmedWhere = String(whereClause || "").trim();
+    if (trimmedWhere) {
+      whereParts.push(`(${trimmedWhere})`);
+    }
+    const trimmedSearch = String(search || "").trim();
+    if (trimmedSearch && visibleCols.length > 0) {
+      const pattern = `%${trimmedSearch}%`;
+      const orParts = visibleCols.map((c) => `CAST(${quoteSqlIdentifier(c.name)} AS TEXT) LIKE ?`);
+      for (let k2 = 0; k2 < visibleCols.length; k2++) params.push(pattern);
+      whereParts.push(`(${orParts.join(" OR ")})`);
+    }
+    const whereSql = whereParts.length > 0 ? ` WHERE ${whereParts.join(" AND ")}` : "";
+    let orderSql = "";
+    if (sortColumn && colNameSet.has(sortColumn)) {
+      const dir = String(sortDirection || "asc").toLowerCase() === "desc" ? "DESC" : "ASC";
+      orderSql = ` ORDER BY ${quoteSqlIdentifier(sortColumn)} ${dir}`;
+    }
+    const countStmt = db.prepare(`SELECT COUNT(*) AS cnt FROM ${qualified}${whereSql}`);
+    const totalCount = Number(countStmt.get(...params)?.cnt ?? 0);
+    const dataSql = `SELECT ${selectParts.join(", ")} FROM ${qualified}${whereSql}${orderSql} LIMIT ? OFFSET ?`;
+    const dataStmt = db.prepare(dataSql);
+    const rawRows = dataStmt.all(...params, safeLimit, safeOffset);
+    const rows = rawRows.map((row) => {
+      const out = {};
+      for (const [k2, v2] of Object.entries(row)) {
+        out[k2] = serializeCellValue(v2);
+      }
+      return out;
+    });
+    const durationMs = Math.round((performance.now() - t0) * 100) / 100;
+    return {
+      schema: structure.schema,
+      entity: structure.name,
+      entityType: structure.type,
+      columns: visibleCols,
+      rows,
+      totalCount,
+      limit: safeLimit,
+      offset: safeOffset,
+      hasMore: safeOffset + rows.length < totalCount,
+      rowIdentity: structure.rowIdentity,
+      structure,
+      durationMs
+    };
+  });
+}
+function buildRowIdentityWhere(structure, rowKey) {
+  const id = structure.rowIdentity;
+  if (!id || id.mode === "readonly") {
+    throw new Error(id?.reason || `Entity "${structure.name}" does not support row mutations.`);
+  }
+  if (!rowKey || typeof rowKey !== "object") {
+    throw new Error("Missing rowKey identifying the target row.");
+  }
+  if (id.mode === "rowid") {
+    const rawVal = rowKey[HIDDEN_ROWID_COLUMN] ?? rowKey[id.rowidColumn] ?? rowKey.rowid;
+    if (rawVal === void 0 || rawVal === null) {
+      throw new Error(`Missing rowid in rowKey (${HIDDEN_ROWID_COLUMN}).`);
+    }
+    return { sql: `${id.rowidColumn} = ?`, params: [coerceCellInput(rawVal, "number")] };
+  }
+  const clauses = [];
+  const params = [];
+  for (const pkCol of id.columns) {
+    if (!(pkCol in rowKey)) {
+      throw new Error(`Missing primary key column "${pkCol}" in rowKey.`);
+    }
+    const v2 = rowKey[pkCol];
+    if (v2 === null || v2 === void 0) {
+      clauses.push(`${quoteSqlIdentifier(pkCol)} IS NULL`);
+    } else {
+      clauses.push(`${quoteSqlIdentifier(pkCol)} = ?`);
+      params.push(coerceCellInput(v2, "auto"));
+    }
+  }
+  return { sql: clauses.join(" AND "), params };
+}
+function updateRow(dbPath, { schema = "main", entity, rowKey, changes } = {}) {
+  return withDb(dbPath, { readOnly: false }, (db) => {
+    const structure = getEntityStructureFromDb(db, schema, entity);
+    const colMap = new Map(structure.columns.map((c) => [c.name, c]));
+    const { sql: whereSql, params: whereParams } = buildRowIdentityWhere(structure, rowKey);
+    const changeList = Array.isArray(changes) ? changes : Object.entries(changes || {}).map(
+      ([column, spec]) => spec && typeof spec === "object" && ("value" in spec || "kind" in spec) ? { column, value: spec.value, kind: spec.kind } : { column, value: spec, kind: "auto" }
+    );
+    if (changeList.length === 0) {
+      throw new Error("No column changes provided.");
+    }
+    const setParts = [];
+    const setParams = [];
+    for (const ch of changeList) {
+      const col = colMap.get(ch.column);
+      if (!col) throw new Error(`Unknown column "${ch.column}" on "${structure.name}".`);
+      if (!col.editable) throw new Error(`Column "${ch.column}" is generated or read-only.`);
+      setParts.push(`${quoteSqlIdentifier(ch.column)} = ?`);
+      setParams.push(coerceCellInput(ch.value, ch.kind || "auto"));
+    }
+    const qualified = qualifyEntityName(structure.schema, structure.name);
+    const sql = `UPDATE ${qualified} SET ${setParts.join(", ")} WHERE ${whereSql}`;
+    const info = db.prepare(sql).run(...setParams, ...whereParams);
+    return {
+      ok: true,
+      changes: Number(info?.changes ?? 0),
+      mutated: Number(info?.changes ?? 0) > 0
+    };
+  });
+}
+function insertRow(dbPath, { schema = "main", entity, values = {} } = {}) {
+  return withDb(dbPath, { readOnly: false }, (db) => {
+    const structure = getEntityStructureFromDb(db, schema, entity);
+    if (structure.type !== "table") {
+      throw new Error(`Cannot insert into view "${structure.name}".`);
+    }
+    const colMap = new Map(structure.columns.map((c) => [c.name, c]));
+    const entries = Array.isArray(values) ? values : Object.entries(values || {}).map(
+      ([column, spec]) => spec && typeof spec === "object" && ("value" in spec || "kind" in spec) ? { column, value: spec.value, kind: spec.kind } : { column, value: spec, kind: "auto" }
+    );
+    const qualified = qualifyEntityName(structure.schema, structure.name);
+    if (entries.length === 0) {
+      const info2 = db.prepare(`INSERT INTO ${qualified} DEFAULT VALUES`).run();
+      return {
+        ok: true,
+        changes: Number(info2?.changes ?? 1),
+        lastInsertRowid: serializeCellValue(info2?.lastInsertRowid ?? null),
+        mutated: true
+      };
+    }
+    const cols = [];
+    const placeholders = [];
+    const params = [];
+    for (const item of entries) {
+      const col = colMap.get(item.column);
+      if (!col) throw new Error(`Unknown column "${item.column}" on "${structure.name}".`);
+      if (!col.editable) throw new Error(`Column "${item.column}" is generated or read-only.`);
+      cols.push(quoteSqlIdentifier(item.column));
+      placeholders.push("?");
+      params.push(coerceCellInput(item.value, item.kind || "auto"));
+    }
+    const sql = `INSERT INTO ${qualified} (${cols.join(", ")}) VALUES (${placeholders.join(", ")})`;
+    const info = db.prepare(sql).run(...params);
+    return {
+      ok: true,
+      changes: Number(info?.changes ?? 1),
+      lastInsertRowid: serializeCellValue(info?.lastInsertRowid ?? null),
+      mutated: true
+    };
+  });
+}
+function deleteRow(dbPath, { schema = "main", entity, rowKey } = {}) {
+  return withDb(dbPath, { readOnly: false }, (db) => {
+    const structure = getEntityStructureFromDb(db, schema, entity);
+    const { sql: whereSql, params: whereParams } = buildRowIdentityWhere(structure, rowKey);
+    const qualified = qualifyEntityName(structure.schema, structure.name);
+    const info = db.prepare(`DELETE FROM ${qualified} WHERE ${whereSql}`).run(...whereParams);
+    return {
+      ok: true,
+      changes: Number(info?.changes ?? 0),
+      mutated: Number(info?.changes ?? 0) > 0
+    };
+  });
+}
+function dropEntity(dbPath, { schema = "main", entity, disableForeignKeys = false } = {}) {
+  return withDb(dbPath, { readOnly: false }, (db) => {
+    const structure = getEntityStructureFromDb(db, schema, entity);
+    const prevFk = Number(readSinglePragma(db, "PRAGMA foreign_keys", 0));
+    try {
+      if (disableForeignKeys) db.exec("PRAGMA foreign_keys = OFF");
+      const keyword = structure.type === "view" ? "VIEW" : "TABLE";
+      db.exec(`DROP ${keyword} ${qualifyEntityName(structure.schema, structure.name)}`);
+      return { ok: true, dropped: { schema: structure.schema, name: structure.name, type: structure.type }, mutated: true };
+    } finally {
+      if (disableForeignKeys) {
+        try {
+          db.exec(`PRAGMA foreign_keys = ${prevFk ? "ON" : "OFF"}`);
+        } catch {
+        }
+      }
+    }
+  });
+}
+function dropAllEntities(dbPath, { schema = "main", disableForeignKeys = true } = {}) {
+  return withDb(dbPath, { readOnly: false }, (db) => {
+    const schemaName = String(schema || "main").trim() || "main";
+    const master = getSchemaTableName(schemaName);
+    const items = db.prepare(`SELECT type, name FROM ${master} WHERE type IN ('view', 'table') AND name NOT LIKE 'sqlite_%'`).all();
+    const views = items.filter((i) => i.type === "view").map((i) => String(i.name));
+    const tables = items.filter((i) => i.type === "table").map((i) => String(i.name));
+    const prevFk = Number(readSinglePragma(db, "PRAGMA foreign_keys", 0));
+    try {
+      if (disableForeignKeys) db.exec("PRAGMA foreign_keys = OFF");
+      for (const v2 of views) {
+        db.exec(`DROP VIEW IF EXISTS ${qualifyEntityName(schemaName, v2)}`);
+      }
+      for (const t of tables) {
+        db.exec(`DROP TABLE IF EXISTS ${qualifyEntityName(schemaName, t)}`);
+      }
+      return {
+        ok: true,
+        schema: schemaName,
+        droppedViews: views,
+        droppedTables: tables,
+        mutated: views.length > 0 || tables.length > 0
+      };
+    } finally {
+      if (disableForeignKeys) {
+        try {
+          db.exec(`PRAGMA foreign_keys = ${prevFk ? "ON" : "OFF"}`);
+        } catch {
+        }
+      }
+    }
+  });
+}
+function executeScript(dbPath, sql, { readOnly = false, params = [], maxRowsPerResult = DEFAULT_MAX_QUERY_ROWS } = {}) {
+  const statements = splitSqlStatements(sql);
+  if (statements.length === 0) {
+    throw new Error("No executable SQL statements found.");
+  }
+  const allReadOnly = statements.every((s) => isReadOnlyStatement(s.sql));
+  const openReadOnly = readOnly || allReadOnly;
+  const maxRows = Math.min(5e3, Math.max(1, Number(maxRowsPerResult) || DEFAULT_MAX_QUERY_ROWS));
+  return withDb(dbPath, { readOnly: openReadOnly }, (db) => {
+    const completedResults = [];
+    let mutated = false;
+    let failedStatementIndex = null;
+    let errorInfo = null;
+    const scriptStart = performance.now();
+    for (const stmtMeta of statements) {
+      const t0 = performance.now();
+      const bindParams = statements.length === 1 && Array.isArray(params) ? params : [];
+      try {
+        const stmt = db.prepare(stmtMeta.sql);
+        const returnsRows = stmtMeta.type === "select" || stmtMeta.type === "explain" || stmtMeta.type === "pragma" || stmtMeta.type === "with" && isReadOnlyStatement(stmtMeta.sql) || /\bRETURNING\b/i.test(stmtMeta.sql);
+        if (returnsRows) {
+          let rows = [];
+          let truncated = false;
+          let columns = [];
+          try {
+            const allRows = stmt.all(...bindParams);
+            columns = extractColumnNames(stmt, allRows);
+            if (allRows.length > maxRows) {
+              truncated = true;
+              rows = allRows.slice(0, maxRows);
+            } else {
+              rows = allRows;
+            }
+            rows = rows.map((r2) => {
+              const out = {};
+              for (const [k2, v2] of Object.entries(r2)) out[k2] = serializeCellValue(v2);
+              return out;
+            });
+          } catch (innerErr) {
+            if (stmtMeta.type === "pragma") {
+              const info = stmt.run(...bindParams);
+              if (!isReadOnlyStatement(stmtMeta.sql)) mutated = true;
+              completedResults.push({
+                index: stmtMeta.index,
+                sql: stmtMeta.sql,
+                type: stmtMeta.type,
+                startLine: stmtMeta.startLine,
+                endLine: stmtMeta.endLine,
+                durationMs: Math.round((performance.now() - t0) * 100) / 100,
+                columns: [],
+                rows: [],
+                rowCount: 0,
+                truncated: false,
+                changes: Number(info?.changes ?? 0),
+                lastInsertRowid: null
+              });
+              continue;
+            }
+            throw innerErr;
+          }
+          if (!isReadOnlyStatement(stmtMeta.sql)) mutated = true;
+          completedResults.push({
+            index: stmtMeta.index,
+            sql: stmtMeta.sql,
+            type: stmtMeta.type,
+            startLine: stmtMeta.startLine,
+            endLine: stmtMeta.endLine,
+            durationMs: Math.round((performance.now() - t0) * 100) / 100,
+            columns,
+            rows,
+            rowCount: rows.length,
+            truncated,
+            changes: 0,
+            lastInsertRowid: null
+          });
+        } else {
+          if (readOnly) {
+            throw new Error(`Write statement (${stmtMeta.type.toUpperCase()}) is blocked in read-only mode.`);
+          }
+          const info = stmt.run(...bindParams);
+          if (stmtMeta.type !== "transaction") mutated = true;
+          completedResults.push({
+            index: stmtMeta.index,
+            sql: stmtMeta.sql,
+            type: stmtMeta.type,
+            startLine: stmtMeta.startLine,
+            endLine: stmtMeta.endLine,
+            durationMs: Math.round((performance.now() - t0) * 100) / 100,
+            columns: [],
+            rows: [],
+            rowCount: 0,
+            truncated: false,
+            changes: Number(info?.changes ?? 0),
+            lastInsertRowid: serializeCellValue(info?.lastInsertRowid ?? null)
+          });
+        }
+      } catch (err) {
+        failedStatementIndex = stmtMeta.index;
+        errorInfo = {
+          message: err?.message || String(err),
+          line: stmtMeta.startLine,
+          endLine: stmtMeta.endLine,
+          statementIndex: stmtMeta.index,
+          sql: stmtMeta.sql
+        };
+        break;
+      }
+    }
+    return {
+      ok: errorInfo === null,
+      statementsCount: statements.length,
+      completedResults,
+      failedStatementIndex,
+      error: errorInfo,
+      mutated,
+      totalDurationMs: Math.round((performance.now() - scriptStart) * 100) / 100
+    };
+  });
+}
+function escapeCsvCell(val) {
+  if (val === null || val === void 0) return "";
+  if (typeof val === "object" && val.__sqliteType === "blob") {
+    return `"${val.hex || ""}"`;
+  }
+  const s = typeof val === "object" ? JSON.stringify(val) : String(val);
+  if (/[",\r\n]/.test(s)) {
+    return `"${s.replace(/"/g, '""')}"`;
+  }
+  return s;
+}
+function exportEntity(dbPath, { schema = "main", entity, format = "json", whereClause = "", sortColumn = null, sortDirection = "asc", limit = 5e3 } = {}) {
+  const safeLimit = Math.min(2e4, Math.max(1, Number(limit) || 5e3));
+  const res = browseEntity(dbPath, {
+    schema,
+    entity,
+    limit: safeLimit,
+    offset: 0,
+    sortColumn,
+    sortDirection,
+    whereClause
+  });
+  const colNames = res.columns.map((c) => c.name);
+  const cleanRows = res.rows.map((r2) => {
+    const out = {};
+    for (const c of colNames) out[c] = r2[c];
+    return out;
+  });
+  if (format === "csv") {
+    const header = colNames.map(escapeCsvCell).join(",");
+    const body = cleanRows.map((r2) => colNames.map((c) => escapeCsvCell(r2[c])).join(",")).join("\n");
+    return {
+      format: "csv",
+      mimeType: "text/csv",
+      filename: `${entity}.csv`,
+      rowCount: cleanRows.length,
+      totalCount: res.totalCount,
+      truncated: cleanRows.length < res.totalCount,
+      content: `${header}
+${body}`
+    };
+  }
+  return {
+    format: "json",
+    mimeType: "application/json",
+    filename: `${entity}.json`,
+    rowCount: cleanRows.length,
+    totalCount: res.totalCount,
+    truncated: cleanRows.length < res.totalCount,
+    content: JSON.stringify(cleanRows, null, 2)
+  };
+}
+function checkpointWal(dbPath) {
+  return withDb(dbPath, { readOnly: false }, (db) => {
+    try {
+      return db.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get() || { ok: true };
+    } catch (err) {
+      return { ok: false, error: err?.message || String(err) };
+    }
+  });
+}
+function readRkStorageEntries(dbPath) {
+  return withDb(dbPath, { readOnly: true }, (db) => {
+    const tbl = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='catalystLocalStorage'").get();
+    if (!tbl) return [];
+    const rows = db.prepare("SELECT key, value FROM catalystLocalStorage ORDER BY key ASC").all();
+    return rows.map((r2) => ({
+      key: String(r2.key),
+      type: "string",
+      value: r2.value == null ? "" : String(r2.value)
+    }));
+  });
+}
+function writeRkStorageEntry(dbPath, key, value) {
+  return withDb(dbPath, { readOnly: false }, (db) => {
+    db.prepare("CREATE TABLE IF NOT EXISTS catalystLocalStorage (key TEXT PRIMARY KEY, value TEXT NOT NULL)").run();
+    db.prepare("INSERT OR REPLACE INTO catalystLocalStorage (key, value) VALUES (?, ?)").run(
+      String(key),
+      String(value ?? "")
+    );
+    return { ok: true };
+  });
+}
+function deleteRkStorageEntry(dbPath, key) {
+  return withDb(dbPath, { readOnly: false }, (db) => {
+    db.prepare("DELETE FROM catalystLocalStorage WHERE key = ?").run(String(key));
+    return { ok: true };
+  });
+}
+function clearRkStorage(dbPath) {
+  return withDb(dbPath, { readOnly: false }, (db) => {
+    db.prepare("DELETE FROM catalystLocalStorage").run();
+    return { ok: true };
+  });
+}
+
+// server/storage_parsers.mjs
+import crypto6 from "node:crypto";
+var MAX_STRING_PREVIEW_CODE_POINTS = 256;
+var MAX_BUFFER_PREVIEW_BYTES = 16;
+var STORAGE_SNAPSHOT_VERSION = 1;
+var STORAGE_SNAPSHOT_PLUGIN = "@rozenite/storage-plugin";
+function getUtf8ByteLength(str) {
+  return Buffer.byteLength(String(str ?? ""), "utf8");
+}
+function sliceCodePoints(str, maxPoints) {
+  const s = String(str ?? "");
+  let count = 0;
+  let end = 0;
+  for (const ch of s) {
+    if (count >= maxPoints) {
+      return { text: s.slice(0, end), truncated: true };
+    }
+    count++;
+    end += ch.length;
+  }
+  return { text: s, truncated: false };
+}
+function normalizeBufferValue(val) {
+  if (Array.isArray(val)) return val.map((b) => Number(b) & 255);
+  if (val instanceof Uint8Array || Buffer.isBuffer(val)) return Array.from(val);
+  if (typeof val === "string") {
+    const clean = val.replace(/^0x/i, "").replace(/[\s,:-]+/g, "");
+    if (!clean) return [];
+    if (clean.length % 2 === 0 && /^[0-9a-fA-F]+$/.test(clean)) {
+      return Array.from(Buffer.from(clean, "hex"));
+    }
+    return Array.from(Buffer.from(val, "base64"));
+  }
+  return [];
+}
+function toStorageEntryPreview(entry) {
+  const key = String(entry.key ?? "");
+  const type = entry.type || "string";
+  const meta = entry.meta || void 0;
+  if (type === "string") {
+    const str = String(entry.value ?? "");
+    const { text, truncated } = sliceCodePoints(str, MAX_STRING_PREVIEW_CODE_POINTS);
+    return {
+      key,
+      type: "string",
+      preview: truncated ? `${text}\u2026` : text,
+      valueSize: getUtf8ByteLength(str),
+      isTruncated: truncated,
+      ...meta ? { meta } : {}
+    };
+  }
+  if (type === "number") {
+    const n = Number(entry.value);
+    const s = Number.isFinite(n) ? String(n) : String(entry.value ?? "0");
+    return {
+      key,
+      type: "number",
+      preview: s,
+      valueSize: 8,
+      isTruncated: false,
+      ...meta ? { meta } : {}
+    };
+  }
+  if (type === "boolean") {
+    const b = Boolean(entry.value);
+    return {
+      key,
+      type: "boolean",
+      preview: b ? "true" : "false",
+      valueSize: 1,
+      isTruncated: false,
+      ...meta ? { meta } : {}
+    };
+  }
+  if (type === "buffer") {
+    const bytes = normalizeBufferValue(entry.value);
+    const head = bytes.slice(0, MAX_BUFFER_PREVIEW_BYTES);
+    const hex = head.map((b) => b.toString(16).padStart(2, "0")).join(" ");
+    const truncated = bytes.length > MAX_BUFFER_PREVIEW_BYTES;
+    return {
+      key,
+      type: "buffer",
+      preview: bytes.length === 0 ? "(empty buffer)" : `${hex}${truncated ? " \u2026" : ""}`,
+      valueSize: bytes.length,
+      isTruncated: truncated,
+      ...meta ? { meta } : {}
+    };
+  }
+  const preview = String(entry.preview ?? entry.value ?? "Encrypted");
+  return {
+    key,
+    type,
+    preview,
+    valueSize: Number(entry.valueSize || 0),
+    isTruncated: false,
+    ...meta ? { meta } : {}
+  };
+}
+function paginateStorageEntries(entries = [], { offset = 0, limit = 100, query = "", typeFilter = "all", sortBy = "key-asc" } = {}) {
+  const q = String(query || "").trim().toLowerCase();
+  const tf = String(typeFilter || "all").toLowerCase();
+  let filtered = entries.filter((e) => {
+    if (tf && tf !== "all" && String(e.type).toLowerCase() !== tf) return false;
+    if (!q) return true;
+    if (String(e.key || "").toLowerCase().includes(q)) return true;
+    if (e.type === "string" && String(e.value ?? "").toLowerCase().includes(q)) return true;
+    if (e.type === "number" && String(e.value ?? "").includes(q)) return true;
+    if (e.type === "boolean" && String(e.value ?? "").includes(q)) return true;
+    if (e.preview && String(e.preview).toLowerCase().includes(q)) return true;
+    return false;
+  });
+  const sorted = [...filtered];
+  if (sortBy === "key-desc") {
+    sorted.sort((a, b) => String(b.key).localeCompare(String(a.key)));
+  } else if (sortBy === "size-desc") {
+    sorted.sort((a, b) => toStorageEntryPreview(b).valueSize - toStorageEntryPreview(a).valueSize);
+  } else if (sortBy === "type-asc") {
+    sorted.sort((a, b) => String(a.type).localeCompare(String(b.type)) || String(a.key).localeCompare(String(b.key)));
+  } else {
+    sorted.sort((a, b) => String(a.key).localeCompare(String(b.key)));
+  }
+  const safeOffset = Math.max(0, Number(offset) || 0);
+  const safeLimit = Math.min(1e3, Math.max(1, Number(limit) || 100));
+  const slice = sorted.slice(safeOffset, safeOffset + safeLimit).map(toStorageEntryPreview);
+  return {
+    entries: slice,
+    totalCount: entries.length,
+    filteredCount: sorted.length,
+    offset: safeOffset,
+    limit: safeLimit,
+    hasMore: safeOffset + slice.length < sorted.length
+  };
+}
+function buildStorageSnapshotV1({ storage, entries }) {
+  const exportable = (entries || []).filter((e) => ["string", "number", "boolean", "buffer"].includes(e.type)).map((e) => ({
+    key: String(e.key),
+    type: e.type,
+    value: e.type === "buffer" ? normalizeBufferValue(e.value) : e.value
+  }));
+  return {
+    version: STORAGE_SNAPSHOT_VERSION,
+    plugin: STORAGE_SNAPSHOT_PLUGIN,
+    createdAt: (/* @__PURE__ */ new Date()).toISOString(),
+    storage: {
+      adapterId: storage?.adapterId || "unknown",
+      storageId: storage?.storageId || storage?.id || "default",
+      adapterName: storage?.adapterName || "Storage",
+      storageName: storage?.storageName || storage?.name || "Default",
+      capabilities: storage?.capabilities || {
+        supportedTypes: ["string", "number", "boolean", "buffer"],
+        supportsClear: true,
+        supportsDelete: true
+      }
+    },
+    entries: exportable
+  };
+}
+function parseStorageSnapshotV1(raw) {
+  const errors = [];
+  let obj = raw;
+  if (typeof raw === "string") {
+    try {
+      obj = JSON.parse(raw);
+    } catch (err) {
+      return { ok: false, errors: [`Invalid JSON: ${err.message}`], snapshot: null };
+    }
+  }
+  if (!obj || typeof obj !== "object" || Array.isArray(obj)) {
+    return { ok: false, errors: ["Snapshot root must be a JSON object."], snapshot: null };
+  }
+  if (obj.version !== 1) {
+    errors.push(`Unsupported snapshot version: ${obj.version} (expected 1).`);
+  }
+  if (obj.plugin && obj.plugin !== STORAGE_SNAPSHOT_PLUGIN) {
+    errors.push(`Unexpected snapshot plugin: ${obj.plugin}.`);
+  }
+  if (!Array.isArray(obj.entries)) {
+    errors.push("Snapshot 'entries' must be an array.");
+  }
+  const validEntries = [];
+  if (Array.isArray(obj.entries)) {
+    const seen = /* @__PURE__ */ new Set();
+    for (let i = 0; i < obj.entries.length; i++) {
+      const e = obj.entries[i];
+      if (!e || typeof e !== "object") {
+        errors.push(`Entry #${i} is not an object.`);
+        continue;
+      }
+      if (typeof e.key !== "string" || e.key.length === 0) {
+        errors.push(`Entry #${i} has an invalid key.`);
+        continue;
+      }
+      if (seen.has(e.key)) {
+        errors.push(`Duplicate key in snapshot: "${e.key}".`);
+        continue;
+      }
+      seen.add(e.key);
+      if (e.type === "string" && typeof e.value === "string") {
+        validEntries.push({ key: e.key, type: "string", value: e.value });
+      } else if (e.type === "number" && typeof e.value === "number" && Number.isFinite(e.value)) {
+        validEntries.push({ key: e.key, type: "number", value: e.value });
+      } else if (e.type === "boolean" && typeof e.value === "boolean") {
+        validEntries.push({ key: e.key, type: "boolean", value: e.value });
+      } else if (e.type === "buffer" && Array.isArray(e.value)) {
+        validEntries.push({ key: e.key, type: "buffer", value: normalizeBufferValue(e.value) });
+      } else {
+        errors.push(`Entry "${e.key}" has invalid type/value (${e.type}).`);
+      }
+    }
+  }
+  return {
+    ok: errors.length === 0,
+    errors,
+    snapshot: errors.length === 0 ? { ...obj, entries: validEntries } : null
+  };
+}
+var CRC32_TABLE = new Uint32Array(256);
+for (let i = 0; i < 256; i++) {
+  let c = i;
+  for (let k2 = 0; k2 < 8; k2++) {
+    c = (c & 1) !== 0 ? 3988292384 ^ c >>> 1 : c >>> 1;
+  }
+  CRC32_TABLE[i] = c >>> 0;
+}
+function crc32(buf) {
+  let c = 4294967295;
+  for (let i = 0; i < buf.length; i++) {
+    c = CRC32_TABLE[(c ^ buf[i]) & 255] ^ c >>> 8;
+  }
+  return (c ^ 4294967295) >>> 0;
+}
+function readVarint(buf, offset) {
+  let result = 0n;
+  let shift = 0n;
+  let pos = offset;
+  const maxPos = Math.min(buf.length, offset + 10);
+  while (pos < maxPos) {
+    const byte = buf[pos++];
+    result |= BigInt(byte & 127) << shift;
+    if ((byte & 128) === 0) {
+      return { value: result, nextOffset: pos };
+    }
+    shift += 7n;
+  }
+  return null;
+}
+function writeVarint(num) {
+  let v2 = typeof num === "bigint" ? num : BigInt(num);
+  if (v2 < 0n) {
+    v2 = BigInt.asUintN(64, v2);
+  }
+  const out = [];
+  while (v2 >= 0x80n) {
+    out.push(Number(v2 & 0x7fn | 0x80n));
+    v2 >>= 7n;
+  }
+  out.push(Number(v2));
+  return Buffer.from(out);
+}
+function isValidUtf8Text(buf, { allowEmpty = false } = {}) {
+  if (buf.length === 0) return allowEmpty;
+  let i = 0;
+  while (i < buf.length) {
+    const b = buf[i];
+    if (b === 0) return false;
+    if (b < 128) {
+      if (b < 32 && b !== 9 && b !== 10 && b !== 13) return false;
+      if (b === 127) return false;
+      i++;
+    } else if ((b & 224) === 192) {
+      if (i + 1 >= buf.length || (buf[i + 1] & 192) !== 128) return false;
+      const cp = (b & 31) << 6 | buf[i + 1] & 63;
+      if (cp < 128) return false;
+      i += 2;
+    } else if ((b & 240) === 224) {
+      if (i + 2 >= buf.length || (buf[i + 1] & 192) !== 128 || (buf[i + 2] & 192) !== 128) return false;
+      const cp = (b & 15) << 12 | (buf[i + 1] & 63) << 6 | buf[i + 2] & 63;
+      if (cp < 2048 || cp >= 55296 && cp <= 57343) return false;
+      i += 3;
+    } else if ((b & 248) === 240) {
+      if (i + 3 >= buf.length || (buf[i + 1] & 192) !== 128 || (buf[i + 2] & 192) !== 128 || (buf[i + 3] & 192) !== 128) {
+        return false;
+      }
+      const cp = (b & 7) << 18 | (buf[i + 1] & 63) << 12 | (buf[i + 2] & 63) << 6 | buf[i + 3] & 63;
+      if (cp < 65536 || cp > 1114111) return false;
+      i += 4;
+    } else {
+      return false;
+    }
+  }
+  return true;
+}
+function parseMmkvMeta(crcBuf) {
+  if (!crcBuf || crcBuf.length < 28) {
+    return {
+      crcDigest: 0,
+      version: 0,
+      sequence: 0,
+      iv: Buffer.alloc(16),
+      hasIv: false,
+      actualSize: 0,
+      hasActualSize: false,
+      lastActualSize: 0,
+      lastCRCDigest: 0,
+      flags: 0n,
+      enableKeyExpire: false,
+      rawLength: crcBuf?.length || 0
+    };
+  }
+  const crcDigest = crcBuf.readUInt32LE(0);
+  const version2 = crcBuf.readUInt32LE(4);
+  const sequence = crcBuf.readUInt32LE(8);
+  const iv = Buffer.from(crcBuf.subarray(12, 28));
+  const hasIv = iv.some((b) => b !== 0);
+  const hasActualSize = version2 >= 3 && crcBuf.length >= 32;
+  const actualSize = hasActualSize ? crcBuf.readUInt32LE(28) : 0;
+  const lastActualSize = crcBuf.length >= 36 ? crcBuf.readUInt32LE(32) : 0;
+  const lastCRCDigest = crcBuf.length >= 40 ? crcBuf.readUInt32LE(36) : 0;
+  const flags = version2 >= 4 && crcBuf.length >= 112 ? crcBuf.readBigUInt64LE(104) : 0n;
+  const enableKeyExpire = Boolean(flags & 1n);
+  return {
+    crcDigest,
+    version: version2,
+    sequence,
+    iv,
+    hasIv,
+    actualSize,
+    hasActualSize,
+    lastActualSize,
+    lastCRCDigest,
+    flags,
+    enableKeyExpire,
+    rawLength: crcBuf.length
+  };
+}
+function makeMmkvAesKey(keyStr) {
+  const raw = Buffer.from(String(keyStr || ""), "utf8");
+  if (raw.length > 16) {
+    const k162 = Buffer.alloc(16);
+    raw.copy(k162, 0, 0, 16);
+    return { algo: "aes-128-cfb", key: k162 };
+  }
+  const k16 = Buffer.alloc(16);
+  raw.copy(k16, 0, 0, Math.min(raw.length, 16));
+  return { algo: "aes-128-cfb", key: k16 };
+}
+function decryptMmkvBytes(payloadBuf, keyStr, ivBuf) {
+  const { algo, key } = makeMmkvAesKey(keyStr);
+  const iv = Buffer.alloc(16);
+  if (ivBuf) ivBuf.copy(iv, 0, 0, Math.min(ivBuf.length, 16));
+  const decipher = crypto6.createDecipheriv(algo, key, iv);
+  return Buffer.concat([decipher.update(payloadBuf), decipher.final()]);
+}
+function encryptMmkvBytes(payloadBuf, keyStr, ivBuf) {
+  const { algo, key } = makeMmkvAesKey(keyStr);
+  const iv = Buffer.alloc(16);
+  if (ivBuf) ivBuf.copy(iv, 0, 0, Math.min(ivBuf.length, 16));
+  const cipher = crypto6.createCipheriv(algo, key, iv);
+  return Buffer.concat([cipher.update(payloadBuf), cipher.final()]);
+}
+function decodeMmkvRawValue(rawVal) {
+  if (!rawVal || rawVal.length === 0) {
+    return { type: "string", value: "", meta: { mmkvEncoding: "empty" } };
+  }
+  if (rawVal.length === 1 && (rawVal[0] === 0 || rawVal[0] === 1)) {
+    return {
+      type: "boolean",
+      value: rawVal[0] === 1,
+      meta: { mmkvEncoding: "bool", rawHex: rawVal.toString("hex") }
+    };
+  }
+  const lv = readVarint(rawVal, 0);
+  if (lv && lv.value >= 0n && lv.value <= BigInt(rawVal.length)) {
+    const innerLen = Number(lv.value);
+    if (lv.nextOffset + innerLen === rawVal.length) {
+      const inner = rawVal.subarray(lv.nextOffset);
+      if (isValidUtf8Text(inner, { allowEmpty: true })) {
+        return {
+          type: "string",
+          value: inner.toString("utf8"),
+          meta: { mmkvEncoding: "string" }
+        };
+      }
+      return {
+        type: "buffer",
+        value: Array.from(inner),
+        meta: { mmkvEncoding: "bytes" }
+      };
+    }
+  }
+  if (rawVal.length === 8) {
+    const d2 = rawVal.readDoubleLE(0);
+    if (Number.isFinite(d2) && (d2 === 0 || Math.abs(d2) >= 1e-12 && Math.abs(d2) <= 1e18)) {
+      return {
+        type: "number",
+        value: d2,
+        meta: { mmkvEncoding: "double" }
+      };
+    }
+  }
+  if (lv && lv.nextOffset === rawVal.length) {
+    const signed = BigInt.asIntN(64, lv.value);
+    const asNum = Number(signed);
+    if (Number.isSafeInteger(asNum)) {
+      return {
+        type: "number",
+        value: asNum,
+        meta: { mmkvEncoding: "varint" }
+      };
+    }
+    return {
+      type: "string",
+      value: signed.toString(),
+      meta: { mmkvEncoding: "int64" }
+    };
+  }
+  if (rawVal.length === 4) {
+    const f2 = rawVal.readFloatLE(0);
+    if (Number.isFinite(f2) && (f2 === 0 || Math.abs(f2) >= 1e-7 && Math.abs(f2) <= 1e12)) {
+      return {
+        type: "number",
+        value: Math.round(f2 * 1e6) / 1e6,
+        meta: { mmkvEncoding: "float" }
+      };
+    }
+  }
+  return {
+    type: "buffer",
+    value: Array.from(rawVal),
+    meta: { mmkvEncoding: "raw" }
+  };
+}
+function encodeMmkvRawValue(type, value, encodingHint) {
+  if (type === "boolean") {
+    return Buffer.from([value ? 1 : 0]);
+  }
+  if (type === "number") {
+    const n = Number(value);
+    if (!Number.isFinite(n)) throw new Error(`Invalid MMKV number: ${value}`);
+    if (encodingHint === "varint" && Number.isInteger(n)) {
+      return writeVarint(BigInt(n));
+    }
+    if (encodingHint === "float") {
+      const b2 = Buffer.alloc(4);
+      b2.writeFloatLE(n, 0);
+      return b2;
+    }
+    const b = Buffer.alloc(8);
+    b.writeDoubleLE(n, 0);
+    return b;
+  }
+  if (type === "buffer") {
+    const bytes = Buffer.from(normalizeBufferValue(value));
+    return Buffer.concat([writeVarint(bytes.length), bytes]);
+  }
+  const utf8 = Buffer.from(String(value ?? ""), "utf8");
+  return Buffer.concat([writeVarint(utf8.length), utf8]);
+}
+function walkMmkvPairsFrom(payload, startPos = 0) {
+  const map2 = /* @__PURE__ */ new Map();
+  let pos = startPos;
+  let parsedPairs = 0;
+  while (pos < payload.length) {
+    const kLenVar = readVarint(payload, pos);
+    if (!kLenVar || kLenVar.value < 0n || kLenVar.value > 65536n) {
+      return { ok: false, reason: "Invalid key length varint" };
+    }
+    const kLen = Number(kLenVar.value);
+    pos = kLenVar.nextOffset;
+    if (kLen === 0) {
+      return { ok: false, reason: "Zero-length key encountered" };
+    }
+    if (pos + kLen > payload.length) {
+      return { ok: false, reason: "Key extends beyond payload" };
+    }
+    const keyBuf = payload.subarray(pos, pos + kLen);
+    if (!isValidUtf8Text(keyBuf)) {
+      return { ok: false, reason: "Non-UTF8 key bytes (likely encrypted)" };
+    }
+    const key = keyBuf.toString("utf8");
+    pos += kLen;
+    const vLenVar = readVarint(payload, pos);
+    if (!vLenVar || vLenVar.value < 0n || vLenVar.value > BigInt(payload.length - pos)) {
+      return { ok: false, reason: "Invalid value length varint" };
+    }
+    const vLen = Number(vLenVar.value);
+    pos = vLenVar.nextOffset;
+    if (pos + vLen > payload.length) {
+      return { ok: false, reason: "Value extends beyond payload" };
+    }
+    const valBuf = Buffer.from(payload.subarray(pos, pos + vLen));
+    pos += vLen;
+    parsedPairs++;
+    if (vLen === 0) {
+      map2.delete(key);
+    } else {
+      map2.set(key, valBuf);
+    }
+  }
+  return { ok: true, map: map2, parsedPairs };
+}
+function tryWalkMmkvPayload(payload) {
+  if (!payload || payload.length === 0) {
+    return { ok: true, map: /* @__PURE__ */ new Map(), parsedPairs: 0, hasLeadingVarint: false };
+  }
+  const lead = readVarint(payload, 0);
+  if (lead && lead.nextOffset <= payload.length) {
+    const withLead = walkMmkvPairsFrom(payload, lead.nextOffset);
+    if (withLead.ok) {
+      return { ...withLead, hasLeadingVarint: true };
+    }
+  }
+  const direct = walkMmkvPairsFrom(payload, 0);
+  if (direct.ok) {
+    return { ...direct, hasLeadingVarint: false };
+  }
+  return direct;
+}
+function parseMmkvFile(dataBuf, crcBuf = null, { encryptionKey = null } = {}) {
+  const meta = parseMmkvMeta(crcBuf);
+  if (!dataBuf || dataBuf.length < 4) {
+    return {
+      ok: true,
+      encrypted: meta.hasIv,
+      locked: false,
+      entries: [],
+      rawMap: /* @__PURE__ */ new Map(),
+      meta,
+      actualSize: 0
+    };
+  }
+  const headerActualSize = dataBuf.readUInt32LE(0);
+  const actualSize = meta.version >= 3 && meta.hasActualSize ? meta.actualSize : headerActualSize;
+  if (actualSize === 0) {
+    return {
+      ok: true,
+      encrypted: meta.hasIv,
+      locked: false,
+      entries: [],
+      rawMap: /* @__PURE__ */ new Map(),
+      meta,
+      actualSize: 0
+    };
+  }
+  if (4 + actualSize > dataBuf.length) {
+    return {
+      ok: false,
+      encrypted: meta.hasIv,
+      locked: meta.hasIv,
+      error: `MMKV actualSize (${actualSize}) exceeds file length (${dataBuf.length - 4}).`,
+      entries: [],
+      rawMap: /* @__PURE__ */ new Map(),
+      meta,
+      actualSize
+    };
+  }
+  const rawPayload = dataBuf.subarray(4, 4 + actualSize);
+  const decodeEntries = (map2) => {
+    const out = [];
+    for (const [k2, rawV] of map2.entries()) {
+      const effectiveVal = meta.enableKeyExpire && rawV.length >= 4 ? rawV.subarray(0, rawV.length - 4) : rawV;
+      const dec = decodeMmkvRawValue(effectiveVal);
+      out.push({ key: k2, type: dec.type, value: dec.value, meta: dec.meta });
+    }
+    return out;
+  };
+  if (meta.hasIv) {
+    if (!encryptionKey) {
+      return {
+        ok: true,
+        encrypted: true,
+        locked: true,
+        entries: [],
+        rawMap: /* @__PURE__ */ new Map(),
+        meta,
+        actualSize
+      };
+    }
+    const decrypted = decryptMmkvBytes(rawPayload, encryptionKey, meta.iv);
+    const walked2 = tryWalkMmkvPayload(decrypted);
+    if (!walked2.ok) {
+      return {
+        ok: false,
+        encrypted: true,
+        locked: true,
+        error: "Decryption failed \u2014 check encryption key.",
+        entries: [],
+        rawMap: /* @__PURE__ */ new Map(),
+        meta,
+        actualSize
+      };
+    }
+    return {
+      ok: true,
+      encrypted: true,
+      locked: false,
+      entries: decodeEntries(walked2.map),
+      rawMap: walked2.map,
+      meta,
+      actualSize
+    };
+  }
+  const walked = tryWalkMmkvPayload(rawPayload);
+  if (!walked.ok) {
+    if (encryptionKey) {
+      const decrypted = decryptMmkvBytes(rawPayload, encryptionKey, meta.iv);
+      const retry = tryWalkMmkvPayload(decrypted);
+      if (retry.ok) {
+        return {
+          ok: true,
+          encrypted: true,
+          locked: false,
+          entries: decodeEntries(retry.map),
+          rawMap: retry.map,
+          meta,
+          actualSize
+        };
+      }
+    }
+    return {
+      ok: false,
+      encrypted: true,
+      locked: true,
+      error: walked.reason,
+      entries: [],
+      rawMap: /* @__PURE__ */ new Map(),
+      meta,
+      actualSize
+    };
+  }
+  return {
+    ok: true,
+    encrypted: false,
+    locked: false,
+    entries: decodeEntries(walked.map),
+    rawMap: walked.map,
+    meta,
+    actualSize
+  };
+}
+function serializeMmkvFile(rawMap, prevCrcBuf = null, { encryptionKey = null } = {}) {
+  const prevMeta = parseMmkvMeta(prevCrcBuf);
+  const bodyChunks = [];
+  for (const [key, rawVal] of rawMap.entries()) {
+    const kBuf = Buffer.from(String(key), "utf8");
+    const vBuf = Buffer.isBuffer(rawVal) ? rawVal : Buffer.from(rawVal);
+    bodyChunks.push(writeVarint(kBuf.length), kBuf, writeVarint(vBuf.length), vBuf);
+  }
+  const bodyBuf = Buffer.concat(bodyChunks);
+  const plainPayload = bodyBuf.length > 0 ? Buffer.concat([writeVarint(bodyBuf.length), bodyBuf]) : Buffer.alloc(0);
+  let payload = plainPayload;
+  let iv = Buffer.alloc(16);
+  if (encryptionKey && (prevMeta.hasIv || encryptionKey.length > 0)) {
+    iv = prevMeta.hasIv ? Buffer.from(prevMeta.iv) : crypto6.randomBytes(16);
+    payload = encryptMmkvBytes(plainPayload, encryptionKey, iv);
+  }
+  const actualSize = payload.length;
+  const targetVersion = prevMeta.version > 0 ? Math.max(prevMeta.version, 3) : 4;
+  const totalNeeded = 4 + actualSize;
+  const pageSize = 4096;
+  const allocSize = Math.max(pageSize, Math.ceil(totalNeeded / pageSize) * pageSize);
+  const dataBuf = Buffer.alloc(allocSize);
+  dataBuf.writeUInt32LE(targetVersion < 3 ? actualSize : 0, 0);
+  payload.copy(dataBuf, 4);
+  const digest = actualSize > 0 ? crc32(payload) : 0;
+  const crcSize = Math.max(4096, prevCrcBuf?.length || 4096);
+  const crcBuf = prevCrcBuf && prevCrcBuf.length >= 112 ? Buffer.from(prevCrcBuf) : Buffer.alloc(crcSize);
+  crcBuf.writeUInt32LE(digest >>> 0, 0);
+  crcBuf.writeUInt32LE(targetVersion >>> 0, 4);
+  crcBuf.writeUInt32LE((prevMeta.sequence || 0) + 1 >>> 0, 8);
+  iv.copy(crcBuf, 12, 0, 16);
+  crcBuf.writeUInt32LE(actualSize >>> 0, 28);
+  crcBuf.writeUInt32LE(actualSize >>> 0, 32);
+  crcBuf.writeUInt32LE(digest >>> 0, 36);
+  if (targetVersion >= 4 && (!prevCrcBuf || prevCrcBuf.length < 112)) {
+    crcBuf.writeBigUInt64LE(prevMeta.flags || 0n, 104);
+  }
+  return { dataBuf, crcBuf, actualSize, crcDigest: digest };
+}
+function decodeXmlEntities(str) {
+  return String(str ?? "").replace(/&#x([0-9a-fA-F]+);/g, (_2, hex) => String.fromCodePoint(parseInt(hex, 16))).replace(/&#([0-9]+);/g, (_2, dec) => String.fromCodePoint(parseInt(dec, 10))).replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+}
+function encodeXmlEntities(str) {
+  return String(str ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;");
+}
+function isEncryptedSharedPrefs(fileName, entries = []) {
+  const lower = String(fileName || "").toLowerCase();
+  if (lower.includes("securestore") || lower.includes("secure_store") || lower.includes("encrypted")) {
+    return true;
+  }
+  for (const e of entries) {
+    if (String(e.key || "").includes("__androidx_security_crypto_encrypted_prefs")) {
+      return true;
+    }
+  }
+  return false;
+}
+function parseSharedPrefsXml(xmlText) {
+  const src = String(xmlText || "");
+  const entries = [];
+  const tagRe = /<(string|int|long|float|boolean|set)\s+name="([^"]*)"(?:\s+value="([^"]*)")?\s*(?:\/>|>([\s\S]*?)<\/\1>)/g;
+  let m2;
+  while ((m2 = tagRe.exec(src)) !== null) {
+    const tag = m2[1];
+    const key = decodeXmlEntities(m2[2]);
+    const attrVal = m2[3];
+    const inner = m2[4];
+    if (tag === "string") {
+      const text = decodeXmlEntities(inner !== void 0 ? inner : attrVal ?? "");
+      entries.push({ key, type: "string", value: text, meta: { xmlTag: "string" } });
+    } else if (tag === "boolean") {
+      entries.push({
+        key,
+        type: "boolean",
+        value: String(attrVal).toLowerCase() === "true",
+        meta: { xmlTag: "boolean" }
+      });
+    } else if (tag === "int" || tag === "long" || tag === "float") {
+      const n = Number(attrVal);
+      entries.push({
+        key,
+        type: "number",
+        value: Number.isFinite(n) ? n : 0,
+        meta: { xmlTag: tag }
+      });
+    } else if (tag === "set") {
+      const items = [];
+      const itemRe = /<string>([\s\S]*?)<\/string>/g;
+      let sm;
+      while ((sm = itemRe.exec(inner || "")) !== null) {
+        items.push(decodeXmlEntities(sm[1]));
+      }
+      entries.push({
+        key,
+        type: "string",
+        value: JSON.stringify(items),
+        meta: { xmlTag: "set" }
+      });
+    }
+  }
+  return entries;
+}
+function serializeSharedPrefsXml(entries = []) {
+  const lines = ["<?xml version='1.0' encoding='utf-8' standalone='yes' ?>", "<map>"];
+  for (const e of entries) {
+    const nameAttr = encodeXmlEntities(e.key);
+    const hint = e.meta?.xmlTag;
+    if (e.type === "boolean") {
+      lines.push(`    <boolean name="${nameAttr}" value="${e.value ? "true" : "false"}" />`);
+    } else if (e.type === "number") {
+      const n = Number(e.value);
+      const tag = hint === "int" || hint === "long" || hint === "float" ? hint : Number.isInteger(n) ? n >= -2147483648 && n <= 2147483647 ? "int" : "long" : "float";
+      lines.push(`    <${tag} name="${nameAttr}" value="${Number.isFinite(n) ? n : 0}" />`);
+    } else if (hint === "set") {
+      let arr = [];
+      try {
+        const parsed = JSON.parse(String(e.value));
+        if (Array.isArray(parsed)) arr = parsed.map((x) => String(x));
+      } catch {
+        arr = [String(e.value ?? "")];
+      }
+      lines.push(`    <set name="${nameAttr}">`);
+      for (const item of arr) {
+        lines.push(`        <string>${encodeXmlEntities(item)}</string>`);
+      }
+      lines.push("    </set>");
+    } else if (e.type === "buffer") {
+      const b64 = Buffer.from(normalizeBufferValue(e.value)).toString("base64");
+      lines.push(`    <string name="${nameAttr}">${encodeXmlEntities(b64)}</string>`);
+    } else {
+      lines.push(`    <string name="${nameAttr}">${encodeXmlEntities(e.value)}</string>`);
+    }
+  }
+  lines.push("</map>", "");
+  return lines.join("\n");
+}
+function skipPbField(buf, offset, wireType) {
+  if (wireType === 0) {
+    const v2 = readVarint(buf, offset);
+    return v2 ? v2.nextOffset : buf.length;
+  }
+  if (wireType === 1) return Math.min(buf.length, offset + 8);
+  if (wireType === 2) {
+    const len = readVarint(buf, offset);
+    return len ? Math.min(buf.length, len.nextOffset + Number(len.value)) : buf.length;
+  }
+  if (wireType === 5) return Math.min(buf.length, offset + 4);
+  return buf.length;
+}
+function parseDataStoreValueMessage(buf) {
+  let pos = 0;
+  while (pos < buf.length) {
+    const tagVar = readVarint(buf, pos);
+    if (!tagVar) break;
+    pos = tagVar.nextOffset;
+    const tag = Number(tagVar.value);
+    const fieldNum = tag >>> 3;
+    const wireType = tag & 7;
+    if (fieldNum === 1 && wireType === 0) {
+      const v2 = readVarint(buf, pos);
+      return { type: "boolean", value: v2 ? v2.value !== 0n : false, meta: { pbKind: "bool" } };
+    }
+    if (fieldNum === 2 && wireType === 5 && pos + 4 <= buf.length) {
+      const f2 = buf.readFloatLE(pos);
+      return { type: "number", value: Math.round(f2 * 1e6) / 1e6, meta: { pbKind: "float" } };
+    }
+    if (fieldNum === 3 && wireType === 0) {
+      const v2 = readVarint(buf, pos);
+      const signed = v2 ? Number(BigInt.asIntN(32, v2.value)) : 0;
+      return { type: "number", value: signed, meta: { pbKind: "int" } };
+    }
+    if (fieldNum === 4 && wireType === 0) {
+      const v2 = readVarint(buf, pos);
+      const signed = v2 ? BigInt.asIntN(64, v2.value) : 0n;
+      const asNum = Number(signed);
+      return Number.isSafeInteger(asNum) ? { type: "number", value: asNum, meta: { pbKind: "long" } } : { type: "string", value: signed.toString(), meta: { pbKind: "long" } };
+    }
+    if (fieldNum === 5 && wireType === 2) {
+      const len = readVarint(buf, pos);
+      if (!len) break;
+      const s = buf.subarray(len.nextOffset, len.nextOffset + Number(len.value)).toString("utf8");
+      return { type: "string", value: s, meta: { pbKind: "string" } };
+    }
+    if (fieldNum === 6 && wireType === 2) {
+      const len = readVarint(buf, pos);
+      if (!len) break;
+      const setBuf = buf.subarray(len.nextOffset, len.nextOffset + Number(len.value));
+      const strings = [];
+      let sp = 0;
+      while (sp < setBuf.length) {
+        const st = readVarint(setBuf, sp);
+        if (!st) break;
+        sp = st.nextOffset;
+        const sf = Number(st.value) >>> 3;
+        const sw = Number(st.value) & 7;
+        if (sf === 1 && sw === 2) {
+          const sl = readVarint(setBuf, sp);
+          if (!sl) break;
+          strings.push(setBuf.subarray(sl.nextOffset, sl.nextOffset + Number(sl.value)).toString("utf8"));
+          sp = sl.nextOffset + Number(sl.value);
+        } else {
+          sp = skipPbField(setBuf, sp, sw);
+        }
+      }
+      return { type: "string", value: JSON.stringify(strings), meta: { pbKind: "stringSet" } };
+    }
+    if (fieldNum === 7 && wireType === 1 && pos + 8 <= buf.length) {
+      return { type: "number", value: buf.readDoubleLE(pos), meta: { pbKind: "double" } };
+    }
+    if (fieldNum === 8 && wireType === 2) {
+      const len = readVarint(buf, pos);
+      if (!len) break;
+      const bytes = Array.from(buf.subarray(len.nextOffset, len.nextOffset + Number(len.value)));
+      return { type: "buffer", value: bytes, meta: { pbKind: "bytes" } };
+    }
+    pos = skipPbField(buf, pos, wireType);
+  }
+  return { type: "string", value: "", meta: { pbKind: "string" } };
+}
+function parseDataStorePb(buf) {
+  if (!buf || buf.length === 0) return [];
+  const entries = [];
+  let pos = 0;
+  while (pos < buf.length) {
+    const tagVar = readVarint(buf, pos);
+    if (!tagVar) break;
+    pos = tagVar.nextOffset;
+    const fieldNum = Number(tagVar.value) >>> 3;
+    const wireType = Number(tagVar.value) & 7;
+    if (fieldNum === 1 && wireType === 2) {
+      const lenVar = readVarint(buf, pos);
+      if (!lenVar) break;
+      const entryBuf = buf.subarray(lenVar.nextOffset, lenVar.nextOffset + Number(lenVar.value));
+      pos = lenVar.nextOffset + Number(lenVar.value);
+      let key = "";
+      let valDecoded = { type: "string", value: "", meta: { pbKind: "string" } };
+      let ep = 0;
+      while (ep < entryBuf.length) {
+        const et = readVarint(entryBuf, ep);
+        if (!et) break;
+        ep = et.nextOffset;
+        const ef = Number(et.value) >>> 3;
+        const ew = Number(et.value) & 7;
+        if (ef === 1 && ew === 2) {
+          const kl = readVarint(entryBuf, ep);
+          if (!kl) break;
+          key = entryBuf.subarray(kl.nextOffset, kl.nextOffset + Number(kl.value)).toString("utf8");
+          ep = kl.nextOffset + Number(kl.value);
+        } else if (ef === 2 && ew === 2) {
+          const vl = readVarint(entryBuf, ep);
+          if (!vl) break;
+          valDecoded = parseDataStoreValueMessage(
+            entryBuf.subarray(vl.nextOffset, vl.nextOffset + Number(vl.value))
+          );
+          ep = vl.nextOffset + Number(vl.value);
+        } else {
+          ep = skipPbField(entryBuf, ep, ew);
+        }
+      }
+      if (key) {
+        entries.push({ key, ...valDecoded });
+      }
+    } else {
+      pos = skipPbField(buf, pos, wireType);
+    }
+  }
+  return entries;
+}
+function encodePbLengthDelimited(fieldNum, payloadBuf) {
+  const tag = writeVarint(fieldNum << 3 | 2);
+  return Buffer.concat([tag, writeVarint(payloadBuf.length), payloadBuf]);
+}
+function encodeDataStoreValueMessage(entry) {
+  const hint = entry.meta?.pbKind;
+  if (entry.type === "boolean") {
+    return Buffer.concat([writeVarint(1 << 3 | 0), writeVarint(entry.value ? 1 : 0)]);
+  }
+  if (entry.type === "number") {
+    const n = Number(entry.value);
+    if (hint === "float") {
+      const b2 = Buffer.alloc(4);
+      b2.writeFloatLE(n, 0);
+      return Buffer.concat([writeVarint(2 << 3 | 5), b2]);
+    }
+    if (hint === "int" || hint !== "double" && hint !== "long" && Number.isInteger(n) && n >= -2147483648 && n <= 2147483647) {
+      return Buffer.concat([writeVarint(3 << 3 | 0), writeVarint(BigInt(Math.trunc(n)))]);
+    }
+    if (hint === "long" || hint !== "double" && Number.isInteger(n)) {
+      return Buffer.concat([writeVarint(4 << 3 | 0), writeVarint(BigInt(Math.trunc(n)))]);
+    }
+    const b = Buffer.alloc(8);
+    b.writeDoubleLE(n, 0);
+    return Buffer.concat([writeVarint(7 << 3 | 1), b]);
+  }
+  if (entry.type === "buffer") {
+    return encodePbLengthDelimited(8, Buffer.from(normalizeBufferValue(entry.value)));
+  }
+  if (hint === "stringSet") {
+    let arr = [];
+    try {
+      const parsed = JSON.parse(String(entry.value));
+      if (Array.isArray(parsed)) arr = parsed.map((x) => String(x));
+    } catch {
+      arr = [String(entry.value ?? "")];
+    }
+    const inner = Buffer.concat(arr.map((s) => encodePbLengthDelimited(1, Buffer.from(s, "utf8"))));
+    return encodePbLengthDelimited(6, inner);
+  }
+  return encodePbLengthDelimited(5, Buffer.from(String(entry.value ?? ""), "utf8"));
+}
+function serializeDataStorePb(entries = []) {
+  const chunks = [];
+  for (const entry of entries) {
+    const keyPart = encodePbLengthDelimited(1, Buffer.from(String(entry.key), "utf8"));
+    const valPart = encodePbLengthDelimited(2, encodeDataStoreValueMessage(entry));
+    chunks.push(encodePbLengthDelimited(1, Buffer.concat([keyPart, valPart])));
+  }
+  return Buffer.concat(chunks);
+}
+
+// server/data_inspector.mjs
+var PKG_RE = /^[a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)+$/;
+var CACHE_TTL_MS = 2500;
+function shQuote(str) {
+  return `'${String(str ?? "").replace(/'/g, "'\\''")}'`;
+}
+function assertValidPackage(pkg) {
+  const s = String(pkg || "").trim();
+  if (!PKG_RE.test(s)) {
+    throw new Error(`Invalid Android package name: "${pkg}"`);
+  }
+  return s;
+}
+function assertSafeRelPath(relPath) {
+  const clean = String(relPath || "").replace(/\\/g, "/").replace(/^\/+/, "");
+  if (!clean || clean.includes("..") || clean.includes("\0") || clean.startsWith("-")) {
+    throw new Error(`Unsafe sandbox relative path: "${relPath}"`);
+  }
+  return clean;
+}
+function runRawSpawn(bin, args, { stdinBuf = null, timeoutMs = 2e4, maxBytes = 64 * 1024 * 1024 } = {}) {
+  return new Promise((resolve, reject) => {
+    const child = spawn5(bin, args, { stdio: ["pipe", "pipe", "pipe"] });
+    const outChunks = [];
+    const errChunks = [];
+    let outLen = 0;
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      try {
+        child.kill("SIGKILL");
+      } catch {
+      }
+      reject(new Error(`Command timed out after ${timeoutMs}ms: ${bin} ${args.slice(0, 4).join(" ")}`));
+    }, timeoutMs);
+    child.stdout.on("data", (chunk) => {
+      outLen += chunk.length;
+      if (outLen <= maxBytes) {
+        outChunks.push(chunk);
+      } else if (!settled) {
+        settled = true;
+        clearTimeout(timer);
+        try {
+          child.kill("SIGKILL");
+        } catch {
+        }
+        reject(new Error(`Output exceeded ${Math.round(maxBytes / (1024 * 1024))} MB safety limit.`));
+      }
+    });
+    child.stderr.on("data", (chunk) => errChunks.push(chunk));
+    child.on("error", (err) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      reject(err);
+    });
+    child.on("close", (code) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve({
+        code: code ?? 0,
+        stdout: Buffer.concat(outChunks),
+        stderr: Buffer.concat(errChunks).toString("utf8")
+      });
+    });
+    if (stdinBuf !== null && stdinBuf !== void 0) {
+      child.stdin.write(Buffer.isBuffer(stdinBuf) ? stdinBuf : Buffer.from(String(stdinBuf), "utf8"));
+    }
+    child.stdin.end();
+  });
+}
+function classifySqliteSource(relPath) {
+  const lower = relPath.toLowerCase();
+  const base = path5.basename(relPath);
+  if (base === "RKStorage") return "AsyncStorage (RKStorage)";
+  if (lower.includes("/sqlite/") || lower.startsWith("files/sqlite/")) return "Expo SQLite";
+  if (lower.includes("app_webview") || lower.includes("webview")) return "WebView";
+  if (lower.includes("watermelon")) return "WatermelonDB";
+  if (lower.includes("room") || lower.includes("androidx.work")) return "Room / AndroidX";
+  if (lower.includes("google_app_measurement") || lower.includes("firebase") || lower.includes("crashlytics")) {
+    return "SDK Internal";
+  }
+  return "SQLite";
+}
+function isAuxiliarySqliteFile(name) {
+  return /(-wal|-shm|-journal|-mj[0-9a-f]+)$/i.test(name);
+}
+function isLikelySqliteExtension(name) {
+  return /\.(db|sqlite|sqlite3|db3|s3db)$/i.test(name);
+}
+var AndroidDataInspector = class {
+  constructor(androidManager) {
+    this.android = androidManager;
+    this.cacheDir = path5.join(os3.tmpdir(), "agy-android-data-inspector");
+    this.accessCache = /* @__PURE__ */ new Map();
+    this.dbPullCache = /* @__PURE__ */ new Map();
+    this.encryptionKeys = /* @__PURE__ */ new Map();
+    this.discoveryCache = /* @__PURE__ */ new Map();
+  }
+  async _getAdbBin() {
+    return await this.android.resolveAdb?.() || this.android._adbBin || "adb";
+  }
+  async _detectAccessMode(serial, pkg, { force = false } = {}) {
+    const cacheKey2 = `${serial}:${pkg}`;
+    const cached2 = this.accessCache.get(cacheKey2);
+    if (!force && cached2 && Date.now() - cached2.checkedAt < 15e3) {
+      return cached2.mode;
+    }
+    const adbBin = await this._getAdbBin();
+    const runAsProbe = await runRawSpawn(adbBin, ["-s", serial, "shell", "run-as", pkg, "id"], {
+      timeoutMs: 5e3
+    }).catch(() => ({ code: 1, stdout: Buffer.alloc(0), stderr: "" }));
+    const runAsOut = `${runAsProbe.stdout.toString("utf8")} ${runAsProbe.stderr}`;
+    if (runAsProbe.code === 0 && /uid=/.test(runAsOut) && !/not debuggable|unknown package/i.test(runAsOut)) {
+      this.accessCache.set(cacheKey2, { mode: "run-as", checkedAt: Date.now() });
+      return "run-as";
+    }
+    const idProbe = await runRawSpawn(adbBin, ["-s", serial, "shell", "id"], { timeoutMs: 4e3 }).catch(() => ({
+      code: 1,
+      stdout: Buffer.alloc(0),
+      stderr: ""
+    }));
+    if (idProbe.code === 0 && /uid=0\b/.test(idProbe.stdout.toString("utf8"))) {
+      this.accessCache.set(cacheKey2, { mode: "root", checkedAt: Date.now() });
+      return "root";
+    }
+    const suProbe = await runRawSpawn(adbBin, ["-s", serial, "shell", "su", "0", "id"], { timeoutMs: 4e3 }).catch(
+      () => ({ code: 1, stdout: Buffer.alloc(0), stderr: "" })
+    );
+    if (suProbe.code === 0 && /uid=0\b/.test(suProbe.stdout.toString("utf8"))) {
+      this.accessCache.set(cacheKey2, { mode: "su", checkedAt: Date.now() });
+      return "su";
+    }
+    const reason = /not debuggable/i.test(runAsOut) ? `App "${pkg}" is a non-debuggable release build and this device is not rooted. Switch to a debug build (debuggable=true) or use a rooted Android emulator to inspect its private sandbox.` : /unknown package/i.test(runAsOut) ? `Package "${pkg}" is not installed on this device.` : `Cannot access sandbox for "${pkg}" (${runAsOut.trim() || "permission denied"}). Ensure the app is debuggable or the emulator is rooted.`;
+    const err = new Error(reason);
+    err.code = "SANDBOX_ACCESS_DENIED";
+    throw err;
+  }
+  /**
+   * Run a POSIX shell script inside the app's private data directory (`/data/data/<pkg>`).
+   * Always passes a single remote command string so `adb exec-out` does not double-quote arguments,
+   * and uses `exec-out` for raw binary stdout fidelity (zero CR/LF mangling).
+   */
+  async _execSandbox(serial, pkg, mode, script, { stdinBuf = null, timeoutMs = 2e4, binary = false } = {}) {
+    const adbBin = await this._getAdbBin();
+    const wrapped = `cd /data/data/${pkg} 2>/dev/null || cd /data/user/0/${pkg} 2>/dev/null || exit 99; ${script}`;
+    let remoteCmd;
+    if (mode === "run-as") {
+      remoteCmd = `run-as ${pkg} sh -c ${shQuote(wrapped)}`;
+    } else if (mode === "su") {
+      remoteCmd = `su 0 sh -c ${shQuote(wrapped)}`;
+    } else {
+      remoteCmd = `sh -c ${shQuote(wrapped)}`;
+    }
+    const subCmd = binary ? "exec-out" : "shell";
+    const args = ["-s", serial, subCmd, remoteCmd];
+    const res = await runRawSpawn(adbBin, args, { stdinBuf, timeoutMs });
+    return res;
+  }
+  async _readSandboxFile(serial, pkg, mode, relPath, { optional: optional2 = false } = {}) {
+    const safe = assertSafeRelPath(relPath);
+    const script = `if [ -f ${shQuote(safe)} ] && [ -r ${shQuote(safe)} ]; then printf 'OK\\n'; cat ${shQuote(safe)}; else printf 'MISSING\\n'; fi`;
+    const res = await this._execSandbox(serial, pkg, mode, script, {
+      binary: true,
+      timeoutMs: 2e4
+    });
+    const out = res.stdout;
+    if (out.length >= 3 && out[0] === 79 && out[1] === 75 && out[2] === 10) {
+      return out.subarray(3);
+    }
+    if (out.subarray(0, 8).toString("utf8") === "MISSING\n") {
+      if (optional2) return null;
+      const err = new Error(`File not found in sandbox: ${safe}`);
+      err.code = "ENOENT";
+      throw err;
+    }
+    throw new Error(`Failed reading ${safe}: ${out.toString("utf8").trim().slice(0, 240) || res.stderr.trim() || `exit ${res.code}`}`);
+  }
+  _wrapBase64(buf) {
+    const b64 = (Buffer.isBuffer(buf) ? buf : Buffer.from(String(buf), "utf8")).toString("base64");
+    const lines = [];
+    for (let i = 0; i < b64.length; i += 76) {
+      lines.push(b64.slice(i, i + 76));
+    }
+    return Buffer.from(lines.join("\n") + "\n", "ascii");
+  }
+  async _writeSandboxFile(serial, pkg, mode, relPath, contentBuf, { extraAfterMv = "" } = {}) {
+    const safe = assertSafeRelPath(relPath);
+    const tmp = `${safe}.agytmp.${process.pid}`;
+    const dir = path5.posix.dirname(safe);
+    const mkdirCmd = dir && dir !== "." ? `mkdir -p ${shQuote(dir)} && ` : "";
+    const afterCmd = extraAfterMv ? ` && ${extraAfterMv}` : "";
+    const script = `${mkdirCmd}base64 -d > ${shQuote(tmp)} && mv ${shQuote(tmp)} ${shQuote(safe)}${afterCmd} && printf '__AGY_WRITE_OK__\\n'`;
+    const res = await this._execSandbox(serial, pkg, mode, script, {
+      stdinBuf: this._wrapBase64(contentBuf),
+      binary: false,
+      timeoutMs: 3e4
+    });
+    if (res.code !== 0 || !res.stdout.toString("utf8").includes("__AGY_WRITE_OK__")) {
+      throw new Error(`Failed writing ${safe}: ${res.stderr.trim() || res.stdout.toString("utf8").trim() || `exit ${res.code}`}`);
+    }
+  }
+  async _resolveTargetApp(serial, requestedPackage) {
+    const [apps, fg] = await Promise.all([
+      this.android.listApps(serial, { includeSystem: false }).catch(() => []),
+      this.android.getForegroundPackage(serial).catch(() => null)
+    ]);
+    const runningMap = await this.android.getRunningProcessMap?.(serial).catch(() => /* @__PURE__ */ new Map());
+    const appList = apps.map((a) => {
+      const id = typeof a === "string" ? a : a.packageName || a.id;
+      const name = typeof a === "string" ? id.split(".").pop() : a.label || a.name || id.split(".").pop();
+      return {
+        id,
+        name,
+        running: Boolean(runningMap?.has?.(id)),
+        foreground: id === fg
+      };
+    }).filter((a) => a.id && PKG_RE.test(a.id)).sort((a, b) => Number(b.foreground) - Number(a.foreground) || Number(b.running) - Number(a.running) || a.id.localeCompare(b.id));
+    let chosen = null;
+    const req = String(requestedPackage || "").trim();
+    if (req && req !== "auto" && req !== "__foreground__") {
+      chosen = assertValidPackage(req);
+    } else if (fg && PKG_RE.test(fg) && !/^com\.(android\.launcher|google\.android\.apps\.nexuslauncher|android\.systemui)$/i.test(fg)) {
+      chosen = fg;
+    } else if (appList.length > 0) {
+      chosen = appList[0].id;
+    }
+    return {
+      packageName: chosen,
+      appName: appList.find((a) => a.id === chosen)?.name || chosen?.split(".").pop() || null,
+      foregroundApp: fg,
+      apps: appList
+    };
+  }
+  async _scanSandboxFiles(serial, pkg, mode) {
+    const scanScript = `
+for d in databases shared_prefs files no_backup app_webview; do
+  if [ -d "$d" ]; then
+    find "$d" -maxdepth 4 -type f 2>/dev/null
+  fi
+done | while IFS= read -r f; do
+  sz=$(stat -c '%s' "$f" 2>/dev/null || wc -c < "$f" 2>/dev/null || echo 0)
+  mt=$(stat -c '%Y' "$f" 2>/dev/null || echo 0)
+  hdr=""
+  case "$f" in
+    *-wal|*-shm|*-journal|*.xml|*.crc|*.png|*.jpg|*.jpeg|*.webp|*.mp4|*.so|*.dex|*.oat|*.vdex|*.jar|*.apk) ;;
+    *)
+      if [ "$sz" -ge 100 ] 2>/dev/null; then
+        h=$(dd if="$f" bs=15 count=1 2>/dev/null)
+        if [ "$h" = "SQLite format 3" ]; then hdr="SQLITE"; fi
+      fi
+      ;;
+  esac
+  printf '%s\\t%s\\t%s\\t%s\\n' "$f" "$sz" "$mt" "$hdr"
+done`;
+    const res = await this._execSandbox(serial, pkg, mode, scanScript, { binary: false, timeoutMs: 18e3 });
+    if (res.code !== 0 && res.stdout.length === 0) {
+      throw new Error(`Sandbox scan failed for ${pkg}: ${res.stderr.trim() || `exit ${res.code}`}`);
+    }
+    const files = [];
+    const lines = res.stdout.toString("utf8").split(/\r?\n/);
+    for (const line of lines) {
+      if (!line.trim()) continue;
+      const parts = line.split("	");
+      if (parts.length < 3) continue;
+      const relPath = parts[0].replace(/^\.\//, "");
+      const sizeBytes = Number(parts[1]) || 0;
+      const mtimeMs = (Number(parts[2]) || 0) * 1e3;
+      const headerTag = (parts[3] || "").trim();
+      files.push({ relPath, sizeBytes, mtimeMs, isSqliteHeader: headerTag === "SQLITE" });
+    }
+    return files;
+  }
+  /**
+   * Pulls a SQLite DB along with its `-wal` and `-shm` sidecar files into a host temp dir
+   * so `node:sqlite` sees uncommitted WAL transactions accurately.
+   */
+  async _pullSqliteBundle(serial, pkg, mode, relPath, { force = false } = {}) {
+    const safe = assertSafeRelPath(relPath);
+    const cacheKey2 = `${serial}:${pkg}:${safe}`;
+    const existing = this.dbPullCache.get(cacheKey2);
+    if (!force && existing && Date.now() - existing.pulledAt < CACHE_TTL_MS) {
+      try {
+        await fs6.stat(existing.localPath);
+        return existing.localPath;
+      } catch {
+      }
+    }
+    const hash = crypto7.createHash("sha1").update(cacheKey2).digest("hex").slice(0, 16);
+    const dir = path5.join(this.cacheDir, hash);
+    await fs6.rm(dir, { recursive: true, force: true }).catch(() => {
+    });
+    await fs6.mkdir(dir, { recursive: true });
+    const baseName = path5.posix.basename(safe);
+    const localPath = path5.join(dir, baseName);
+    const mainBuf = await this._readSandboxFile(serial, pkg, mode, safe);
+    await fs6.writeFile(localPath, mainBuf);
+    for (const suffix of ["-wal", "-shm"]) {
+      const sideRel = `${safe}${suffix}`;
+      const sideBuf = await this._readSandboxFile(serial, pkg, mode, sideRel, { optional: true }).catch(() => null);
+      if (sideBuf && sideBuf.length > 0) {
+        await fs6.writeFile(`${localPath}${suffix}`, sideBuf);
+      }
+    }
+    this.dbPullCache.set(cacheKey2, { localPath, dir, pulledAt: Date.now() });
+    return localPath;
+  }
+  async _pushSqliteBundleBack(serial, pkg, mode, relPath, localPath) {
+    const safe = assertSafeRelPath(relPath);
+    checkpointWal(localPath);
+    const dbBuf = await fs6.readFile(localPath);
+    await this._writeSandboxFile(serial, pkg, mode, safe, dbBuf, {
+      extraAfterMv: `rm -f ${shQuote(`${safe}-wal`)} ${shQuote(`${safe}-shm`)}`
+    });
+    this.dbPullCache.delete(`${serial}:${pkg}:${safe}`);
+    this.discoveryCache.delete(`${serial}:${pkg}`);
+  }
+  async discover(serial, { packageName, forceRefresh = false } = {}) {
+    const target = await this._resolveTargetApp(serial, packageName);
+    if (!target.packageName) {
+      return {
+        ok: true,
+        platform: "android",
+        packageName: null,
+        appName: null,
+        accessMode: null,
+        accessError: "No user app detected. Launch a debuggable app on the emulator or select one from the App Picker.",
+        apps: target.apps,
+        foregroundApp: target.foregroundApp,
+        databases: [],
+        storages: [],
+        revision: String(Date.now())
+      };
+    }
+    const pkg = target.packageName;
+    const discKey = `${serial}:${pkg}`;
+    if (!forceRefresh) {
+      const cached2 = this.discoveryCache.get(discKey);
+      if (cached2 && Date.now() - cached2.at < 2e3) {
+        return { ...cached2.result, apps: target.apps, foregroundApp: target.foregroundApp };
+      }
+    }
+    let mode;
+    try {
+      mode = await this._detectAccessMode(serial, pkg, { force: forceRefresh });
+    } catch (err) {
+      return {
+        ok: false,
+        platform: "android",
+        packageName: pkg,
+        appName: target.appName,
+        accessMode: null,
+        accessError: err.message,
+        apps: target.apps,
+        foregroundApp: target.foregroundApp,
+        databases: [],
+        storages: [],
+        revision: String(Date.now())
+      };
+    }
+    const files = await this._scanSandboxFiles(serial, pkg, mode);
+    const fileSet = new Set(files.map((f2) => f2.relPath));
+    const databases = [];
+    const storages = [];
+    for (const f2 of files) {
+      const base = path5.posix.basename(f2.relPath);
+      if (isAuxiliarySqliteFile(base)) continue;
+      if (f2.isSqliteHeader || isLikelySqliteExtension(base) && f2.sizeBytes >= 100) {
+        databases.push({
+          id: f2.relPath,
+          name: base,
+          path: f2.relPath,
+          sourceLabel: classifySqliteSource(f2.relPath),
+          sizeBytes: f2.sizeBytes,
+          mtimeMs: f2.mtimeMs,
+          hasWal: fileSet.has(`${f2.relPath}-wal`),
+          hasShm: fileSet.has(`${f2.relPath}-shm`),
+          readOnly: false
+        });
+        if (base === "RKStorage") {
+          let entryCount = null;
+          try {
+            const localDb = await this._pullSqliteBundle(serial, pkg, mode, f2.relPath, { force: forceRefresh });
+            entryCount = readRkStorageEntries(localDb).length;
+          } catch {
+            entryCount = null;
+          }
+          storages.push({
+            id: `async-storage:${f2.relPath}`,
+            adapterId: "async-storage",
+            adapterName: "AsyncStorage",
+            name: "RKStorage",
+            path: f2.relPath,
+            entryCount,
+            readOnly: false,
+            encrypted: false,
+            locked: false,
+            requiresRestartOnWrite: false,
+            capabilities: {
+              supportedTypes: ["string"],
+              supportsClear: true,
+              supportsDelete: true,
+              supportsUnlock: false
+            }
+          });
+        }
+        continue;
+      }
+      if (f2.relPath.startsWith("shared_prefs/") && base.endsWith(".xml")) {
+        const prefName = base.replace(/\.xml$/i, "");
+        let entryCount = null;
+        let encrypted = false;
+        try {
+          const xmlBuf = await this._readSandboxFile(serial, pkg, mode, f2.relPath);
+          const entries = parseSharedPrefsXml(xmlBuf.toString("utf8"));
+          entryCount = entries.length;
+          encrypted = isEncryptedSharedPrefs(base, entries);
+        } catch {
+          entryCount = null;
+        }
+        storages.push({
+          id: `shared-prefs:${f2.relPath}`,
+          adapterId: encrypted ? "secure-store" : "shared-preferences",
+          adapterName: encrypted ? "SecureStore / Encrypted" : "SharedPreferences",
+          name: prefName,
+          path: f2.relPath,
+          entryCount,
+          readOnly: encrypted,
+          encrypted,
+          locked: false,
+          requiresRestartOnWrite: true,
+          capabilities: {
+            supportedTypes: encrypted ? [] : ["string", "number", "boolean"],
+            supportsClear: !encrypted,
+            supportsDelete: !encrypted,
+            supportsUnlock: false
+          },
+          ...encrypted ? { note: "Values are encrypted by Android Keystore (metadata & keys visible read-only)." } : {}
+        });
+        continue;
+      }
+      if (/(?:^|\/)mmkv\/[^/]+$/i.test(f2.relPath) && !base.endsWith(".crc")) {
+        const crcRel = `${f2.relPath}.crc`;
+        const hasCrc = fileSet.has(crcRel);
+        const keyKey = `${serial}:${pkg}:mmkv:${f2.relPath}`;
+        const encKey = this.encryptionKeys.get(keyKey) || null;
+        let entryCount = null;
+        let encrypted = false;
+        let locked = false;
+        try {
+          const dataBuf = await this._readSandboxFile(serial, pkg, mode, f2.relPath);
+          const crcBuf = hasCrc ? await this._readSandboxFile(serial, pkg, mode, crcRel).catch(() => null) : null;
+          const parsed = parseMmkvFile(dataBuf, crcBuf, { encryptionKey: encKey });
+          encrypted = parsed.encrypted;
+          locked = parsed.locked;
+          entryCount = locked ? null : parsed.entries.length;
+        } catch {
+          entryCount = null;
+        }
+        storages.push({
+          id: `mmkv:${f2.relPath}`,
+          adapterId: "mmkv",
+          adapterName: "MMKV",
+          name: base,
+          path: f2.relPath,
+          entryCount,
+          readOnly: locked,
+          encrypted,
+          locked,
+          requiresRestartOnWrite: true,
+          capabilities: {
+            supportedTypes: ["string", "number", "boolean", "buffer"],
+            supportsClear: !locked,
+            supportsDelete: !locked,
+            supportsUnlock: encrypted
+          },
+          ...locked ? { note: "MMKV file is AES-encrypted. Enter your dev encryptionKey to unlock in-memory." } : {}
+        });
+        continue;
+      }
+      if (base.endsWith(".preferences_pb")) {
+        const dsName = base.replace(/\.preferences_pb$/i, "");
+        let entryCount = null;
+        try {
+          const pbBuf = await this._readSandboxFile(serial, pkg, mode, f2.relPath);
+          entryCount = parseDataStorePb(pbBuf).length;
+        } catch {
+          entryCount = null;
+        }
+        storages.push({
+          id: `datastore:${f2.relPath}`,
+          adapterId: "datastore",
+          adapterName: "Jetpack DataStore",
+          name: dsName,
+          path: f2.relPath,
+          entryCount,
+          readOnly: false,
+          encrypted: false,
+          locked: false,
+          requiresRestartOnWrite: true,
+          capabilities: {
+            supportedTypes: ["string", "number", "boolean", "buffer"],
+            supportsClear: true,
+            supportsDelete: true,
+            supportsUnlock: false
+          }
+        });
+      }
+    }
+    databases.sort((a, b) => {
+      const aSdk = a.sourceLabel === "SDK Internal" ? 1 : 0;
+      const bSdk = b.sourceLabel === "SDK Internal" ? 1 : 0;
+      return aSdk - bSdk || a.name.localeCompare(b.name);
+    });
+    const adapterOrder = { "async-storage": 0, mmkv: 1, datastore: 2, "shared-preferences": 3, "secure-store": 4 };
+    storages.sort(
+      (a, b) => (adapterOrder[a.adapterId] ?? 9) - (adapterOrder[b.adapterId] ?? 9) || a.name.localeCompare(b.name)
+    );
+    const revHash = crypto7.createHash("sha1").update(files.map((f2) => `${f2.relPath}:${f2.sizeBytes}:${f2.mtimeMs}`).join("|")).digest("hex").slice(0, 12);
+    const result = {
+      ok: true,
+      platform: "android",
+      packageName: pkg,
+      appName: target.appName,
+      accessMode: mode,
+      accessError: null,
+      apps: target.apps,
+      foregroundApp: target.foregroundApp,
+      databases,
+      storages,
+      revision: revHash
+    };
+    this.discoveryCache.set(discKey, { result, at: Date.now() });
+    return result;
+  }
+  // ── Storage Read / Write Internals ─────────────────────────────────────────
+  _parseStorageId(storageId) {
+    const idx = String(storageId || "").indexOf(":");
+    if (idx <= 0) throw new Error(`Invalid storageId: "${storageId}"`);
+    return {
+      kind: storageId.slice(0, idx),
+      relPath: assertSafeRelPath(storageId.slice(idx + 1))
+    };
+  }
+  async _loadStorageEntries(serial, pkg, mode, storageId, { forceRefresh = false } = {}) {
+    const { kind, relPath } = this._parseStorageId(storageId);
+    if (kind === "async-storage") {
+      const localDb = await this._pullSqliteBundle(serial, pkg, mode, relPath, { force: forceRefresh });
+      const entries = readRkStorageEntries(localDb);
+      return {
+        kind,
+        relPath,
+        localDb,
+        entries,
+        encrypted: false,
+        locked: false,
+        readOnly: false,
+        requiresRestartOnWrite: false,
+        storageMeta: {
+          id: storageId,
+          adapterId: "async-storage",
+          adapterName: "AsyncStorage",
+          name: path5.posix.basename(relPath),
+          capabilities: { supportedTypes: ["string"], supportsClear: true, supportsDelete: true, supportsUnlock: false }
+        }
+      };
+    }
+    if (kind === "shared-prefs") {
+      const xmlBuf = await this._readSandboxFile(serial, pkg, mode, relPath);
+      const rawEntries = parseSharedPrefsXml(xmlBuf.toString("utf8"));
+      const encrypted = isEncryptedSharedPrefs(path5.posix.basename(relPath), rawEntries);
+      const entries = encrypted ? rawEntries.filter((e) => !String(e.key).includes("__androidx_security_crypto_encrypted_prefs")).map((e) => ({
+        key: e.key,
+        type: "encrypted",
+        value: "Encrypted (Android Keystore)",
+        preview: "Encrypted (Android Keystore)",
+        valueSize: Buffer.byteLength(String(e.value ?? ""), "utf8"),
+        meta: { readOnly: true, xmlTag: e.meta?.xmlTag }
+      })) : rawEntries;
+      return {
+        kind,
+        relPath,
+        entries,
+        encrypted,
+        locked: false,
+        readOnly: encrypted,
+        requiresRestartOnWrite: true,
+        storageMeta: {
+          id: storageId,
+          adapterId: encrypted ? "secure-store" : "shared-preferences",
+          adapterName: encrypted ? "SecureStore / Encrypted" : "SharedPreferences",
+          name: path5.posix.basename(relPath).replace(/\.xml$/i, ""),
+          capabilities: {
+            supportedTypes: encrypted ? [] : ["string", "number", "boolean"],
+            supportsClear: !encrypted,
+            supportsDelete: !encrypted,
+            supportsUnlock: false
+          }
+        }
+      };
+    }
+    if (kind === "mmkv") {
+      const crcRel = `${relPath}.crc`;
+      const dataBuf = await this._readSandboxFile(serial, pkg, mode, relPath);
+      const crcBuf = await this._readSandboxFile(serial, pkg, mode, crcRel).catch(() => null);
+      const encKey = this.encryptionKeys.get(`${serial}:${pkg}:${storageId}`) || null;
+      const parsed = parseMmkvFile(dataBuf, crcBuf, { encryptionKey: encKey });
+      return {
+        kind,
+        relPath,
+        crcRel,
+        crcBuf,
+        rawMap: parsed.rawMap,
+        entries: parsed.entries,
+        encrypted: parsed.encrypted,
+        locked: parsed.locked,
+        error: parsed.error || null,
+        readOnly: parsed.locked,
+        requiresRestartOnWrite: true,
+        storageMeta: {
+          id: storageId,
+          adapterId: "mmkv",
+          adapterName: "MMKV",
+          name: path5.posix.basename(relPath),
+          capabilities: {
+            supportedTypes: ["string", "number", "boolean", "buffer"],
+            supportsClear: !parsed.locked,
+            supportsDelete: !parsed.locked,
+            supportsUnlock: parsed.encrypted
+          }
+        }
+      };
+    }
+    if (kind === "datastore") {
+      const pbBuf = await this._readSandboxFile(serial, pkg, mode, relPath);
+      const entries = parseDataStorePb(pbBuf);
+      return {
+        kind,
+        relPath,
+        entries,
+        encrypted: false,
+        locked: false,
+        readOnly: false,
+        requiresRestartOnWrite: true,
+        storageMeta: {
+          id: storageId,
+          adapterId: "datastore",
+          adapterName: "Jetpack DataStore",
+          name: path5.posix.basename(relPath).replace(/\.preferences_pb$/i, ""),
+          capabilities: {
+            supportedTypes: ["string", "number", "boolean", "buffer"],
+            supportsClear: true,
+            supportsDelete: true,
+            supportsUnlock: false
+          }
+        }
+      };
+    }
+    throw new Error(`Unsupported Android storage kind: "${kind}"`);
+  }
+  async _persistStorageEntries(serial, pkg, mode, loaded, nextEntries, { mutatedKey, mutatedEntry, deletedKey, clearAll } = {}) {
+    if (loaded.readOnly) {
+      throw new Error("This storage is read-only or locked.");
+    }
+    if (loaded.kind === "async-storage") {
+      const localDb = await this._pullSqliteBundle(serial, pkg, mode, loaded.relPath, { force: true });
+      if (clearAll) {
+        clearRkStorage(localDb);
+      } else if (deletedKey !== void 0) {
+        deleteRkStorageEntry(localDb, deletedKey);
+      } else if (mutatedKey !== void 0) {
+        writeRkStorageEntry(localDb, mutatedKey, mutatedEntry.value);
+      } else {
+        clearRkStorage(localDb);
+        for (const e of nextEntries) {
+          writeRkStorageEntry(localDb, e.key, e.value);
+        }
+      }
+      await this._pushSqliteBundleBack(serial, pkg, mode, loaded.relPath, localDb);
+      return { ok: true, requiresRestart: false };
+    }
+    if (loaded.kind === "shared-prefs") {
+      const xml = serializeSharedPrefsXml(nextEntries);
+      await this._writeSandboxFile(serial, pkg, mode, loaded.relPath, Buffer.from(xml, "utf8"));
+      this.discoveryCache.delete(`${serial}:${pkg}`);
+      return { ok: true, requiresRestart: true };
+    }
+    if (loaded.kind === "mmkv") {
+      const encKey = this.encryptionKeys.get(`${serial}:${pkg}:${loaded.storageMeta.id}`) || null;
+      const rawMap = new Map(loaded.rawMap || []);
+      if (clearAll) {
+        rawMap.clear();
+      } else if (deletedKey !== void 0) {
+        rawMap.delete(deletedKey);
+      } else if (mutatedKey !== void 0) {
+        rawMap.set(mutatedKey, encodeMmkvRawValue(mutatedEntry.type, mutatedEntry.value, mutatedEntry.meta?.mmkvEncoding));
+      } else {
+        rawMap.clear();
+        for (const e of nextEntries) {
+          rawMap.set(e.key, encodeMmkvRawValue(e.type, e.value, e.meta?.mmkvEncoding));
+        }
+      }
+      const { dataBuf, crcBuf } = serializeMmkvFile(rawMap, loaded.crcBuf, { encryptionKey: encKey });
+      await this._writeSandboxFile(serial, pkg, mode, loaded.relPath, dataBuf);
+      await this._writeSandboxFile(serial, pkg, mode, loaded.crcRel, crcBuf);
+      this.discoveryCache.delete(`${serial}:${pkg}`);
+      return { ok: true, requiresRestart: true };
+    }
+    if (loaded.kind === "datastore") {
+      const pbBuf = serializeDataStorePb(nextEntries);
+      await this._writeSandboxFile(serial, pkg, mode, loaded.relPath, pbBuf);
+      this.discoveryCache.delete(`${serial}:${pkg}`);
+      return { ok: true, requiresRestart: true };
+    }
+    throw new Error(`Cannot persist storage kind: ${loaded.kind}`);
+  }
+  // ── Unified Action Dispatcher ──────────────────────────────────────────────
+  async handleAction(serial, args = {}) {
+    const action = args.action || "discover";
+    if (action === "copy_clipboard") {
+      const text = String(args.text ?? "");
+      await runRawSpawn("pbcopy", [], { stdinBuf: Buffer.from(text, "utf8"), timeoutMs: 5e3 });
+      return { ok: true, copied: text.length };
+    }
+    if (action === "list_apps") {
+      const target2 = await this._resolveTargetApp(serial, args.packageName);
+      return { ok: true, platform: "android", ...target2 };
+    }
+    if (action === "discover") {
+      return this.discover(serial, {
+        packageName: args.packageName,
+        forceRefresh: Boolean(args.forceRefresh)
+      });
+    }
+    const target = await this._resolveTargetApp(serial, args.packageName);
+    if (!target.packageName) {
+      throw new Error("No target Android app selected or running.");
+    }
+    const pkg = target.packageName;
+    if (action === "restart_app") {
+      await this.android.appControl(serial, { action: "stop", packageName: pkg }).catch(() => {
+      });
+      await this.android.appControl(serial, { action: "launch", packageName: pkg });
+      this.discoveryCache.delete(`${serial}:${pkg}`);
+      return { ok: true, restarted: pkg };
+    }
+    const mode = await this._detectAccessMode(serial, pkg);
+    if (action.startsWith("sqlite_")) {
+      const dbRel = assertSafeRelPath(args.databaseId || args.dbId);
+      const isMutation = [
+        "sqlite_update_row",
+        "sqlite_insert_row",
+        "sqlite_delete_row",
+        "sqlite_drop_entity",
+        "sqlite_drop_all"
+      ].includes(action);
+      const localDb = await this._pullSqliteBundle(serial, pkg, mode, dbRel, {
+        force: Boolean(args.forceRefresh) || isMutation || action === "sqlite_query" && !args.readOnly
+      });
+      if (action === "sqlite_inspect") {
+        const res = inspectDatabase(localDb, { includeRowCounts: args.includeRowCounts !== false });
+        return { ok: true, databaseId: dbRel, packageName: pkg, ...res };
+      }
+      if (action === "sqlite_structure") {
+        const res = inspectEntityStructure(localDb, args.schema || "main", args.entity);
+        return { ok: true, databaseId: dbRel, packageName: pkg, structure: res };
+      }
+      if (action === "sqlite_browse") {
+        const res = browseEntity(localDb, args);
+        return { ok: true, databaseId: dbRel, packageName: pkg, ...res };
+      }
+      if (action === "sqlite_export") {
+        const res = exportEntity(localDb, args);
+        return { ok: true, databaseId: dbRel, packageName: pkg, ...res };
+      }
+      if (action === "sqlite_query") {
+        const res = executeScript(localDb, args.sql, {
+          readOnly: Boolean(args.readOnly),
+          params: args.params,
+          maxRowsPerResult: args.maxRows
+        });
+        if (res.mutated) {
+          await this._pushSqliteBundleBack(serial, pkg, mode, dbRel, localDb);
+        }
+        return { ...res, databaseId: dbRel, packageName: pkg, requiresRestart: res.mutated };
+      }
+      if (action === "sqlite_update_row") {
+        const res = updateRow(localDb, args);
+        if (res.mutated) await this._pushSqliteBundleBack(serial, pkg, mode, dbRel, localDb);
+        return { ...res, databaseId: dbRel, packageName: pkg, requiresRestart: res.mutated };
+      }
+      if (action === "sqlite_insert_row") {
+        const res = insertRow(localDb, args);
+        if (res.mutated) await this._pushSqliteBundleBack(serial, pkg, mode, dbRel, localDb);
+        return { ...res, databaseId: dbRel, packageName: pkg, requiresRestart: res.mutated };
+      }
+      if (action === "sqlite_delete_row") {
+        const res = deleteRow(localDb, args);
+        if (res.mutated) await this._pushSqliteBundleBack(serial, pkg, mode, dbRel, localDb);
+        return { ...res, databaseId: dbRel, packageName: pkg, requiresRestart: res.mutated };
+      }
+      if (action === "sqlite_drop_entity") {
+        const res = dropEntity(localDb, args);
+        if (res.mutated) await this._pushSqliteBundleBack(serial, pkg, mode, dbRel, localDb);
+        return { ...res, databaseId: dbRel, packageName: pkg, requiresRestart: res.mutated };
+      }
+      if (action === "sqlite_drop_all") {
+        const res = dropAllEntities(localDb, args);
+        if (res.mutated) await this._pushSqliteBundleBack(serial, pkg, mode, dbRel, localDb);
+        return { ...res, databaseId: dbRel, packageName: pkg, requiresRestart: res.mutated };
+      }
+      throw new Error(`Unknown SQLite action: ${action}`);
+    }
+    if (action === "storage_unlock") {
+      const storageId2 = String(args.storageId || "");
+      const key = String(args.encryptionKey || "");
+      if (!key) throw new Error("Please enter an encryption key.");
+      const mapKey = `${serial}:${pkg}:${storageId2}`;
+      this.encryptionKeys.set(mapKey, key);
+      const loaded2 = await this._loadStorageEntries(serial, pkg, mode, storageId2, { forceRefresh: true });
+      if (loaded2.locked) {
+        this.encryptionKeys.delete(mapKey);
+        throw new Error(loaded2.error || "Failed to decrypt MMKV file with that key.");
+      }
+      this.discoveryCache.delete(`${serial}:${pkg}`);
+      return {
+        ok: true,
+        storageId: storageId2,
+        unlocked: true,
+        entryCount: loaded2.entries.length
+      };
+    }
+    if (action === "storage_lock") {
+      const storageId2 = String(args.storageId || "");
+      this.encryptionKeys.delete(`${serial}:${pkg}:${storageId2}`);
+      this.discoveryCache.delete(`${serial}:${pkg}`);
+      return { ok: true, storageId: storageId2, locked: true };
+    }
+    const storageId = String(args.storageId || "");
+    const loaded = await this._loadStorageEntries(serial, pkg, mode, storageId, {
+      forceRefresh: Boolean(args.forceRefresh)
+    });
+    if (action === "storage_list") {
+      const page = paginateStorageEntries(loaded.entries, args);
+      return {
+        ok: true,
+        packageName: pkg,
+        storage: loaded.storageMeta,
+        encrypted: loaded.encrypted,
+        locked: loaded.locked,
+        readOnly: loaded.readOnly,
+        requiresRestartOnWrite: loaded.requiresRestartOnWrite,
+        error: loaded.error || null,
+        ...page
+      };
+    }
+    if (action === "storage_get") {
+      const key = String(args.key ?? "");
+      const found = loaded.entries.find((e) => e.key === key);
+      if (!found) throw new Error(`Key "${key}" not found in storage.`);
+      return {
+        ok: true,
+        packageName: pkg,
+        storageId,
+        entry: {
+          ...found,
+          valueSize: toStorageEntryPreview(found).valueSize
+        }
+      };
+    }
+    if (action === "storage_set") {
+      const key = String(args.key ?? "");
+      if (!key) throw new Error("Storage key cannot be empty.");
+      const type = args.type || "string";
+      const supported = loaded.storageMeta.capabilities?.supportedTypes || [];
+      if (supported.length > 0 && !supported.includes(type)) {
+        throw new Error(`Storage "${loaded.storageMeta.adapterName}" does not support type "${type}". Supported: ${supported.join(", ")}`);
+      }
+      const existingIdx = loaded.entries.findIndex((e) => e.key === key);
+      const nextEntry = {
+        key,
+        type,
+        value: type === "buffer" ? normalizeBufferValue(args.value) : type === "number" ? Number(args.value) : type === "boolean" ? Boolean(args.value) : String(args.value ?? ""),
+        meta: args.meta || (existingIdx >= 0 ? loaded.entries[existingIdx].meta : void 0)
+      };
+      const nextEntries = [...loaded.entries];
+      if (existingIdx >= 0) nextEntries[existingIdx] = nextEntry;
+      else nextEntries.push(nextEntry);
+      const res = await this._persistStorageEntries(serial, pkg, mode, loaded, nextEntries, {
+        mutatedKey: key,
+        mutatedEntry: nextEntry
+      });
+      return { ...res, storageId, key, type };
+    }
+    if (action === "storage_delete") {
+      const key = String(args.key ?? "");
+      const nextEntries = loaded.entries.filter((e) => e.key !== key);
+      const res = await this._persistStorageEntries(serial, pkg, mode, loaded, nextEntries, { deletedKey: key });
+      return { ...res, storageId, deletedKey: key };
+    }
+    if (action === "storage_clear") {
+      const res = await this._persistStorageEntries(serial, pkg, mode, loaded, [], { clearAll: true });
+      return { ...res, storageId, cleared: true };
+    }
+    if (action === "storage_export_snapshot") {
+      const snapshot = buildStorageSnapshotV1({
+        storage: {
+          adapterId: loaded.storageMeta.adapterId,
+          storageId,
+          adapterName: loaded.storageMeta.adapterName,
+          storageName: loaded.storageMeta.name,
+          capabilities: loaded.storageMeta.capabilities
+        },
+        entries: loaded.entries
+      });
+      return {
+        ok: true,
+        storageId,
+        filename: `${loaded.storageMeta.name.replace(/[^a-zA-Z0-9._-]+/g, "_")}-snapshot.json`,
+        snapshot
+      };
+    }
+    if (action === "storage_import_snapshot") {
+      const parsed = parseStorageSnapshotV1(args.snapshot);
+      if (!parsed.ok) {
+        throw new Error(`Invalid Rozenite Snapshot V1: ${parsed.errors.join("; ")}`);
+      }
+      const modeOpt = args.mode === "replace" ? "replace" : "merge";
+      const supported = new Set(loaded.storageMeta.capabilities?.supportedTypes || ["string"]);
+      const map2 = /* @__PURE__ */ new Map();
+      if (modeOpt === "merge") {
+        for (const e of loaded.entries) map2.set(e.key, e);
+      }
+      let importedCount = 0;
+      let skippedCount = 0;
+      for (const item of parsed.snapshot.entries) {
+        if (!supported.has(item.type)) {
+          if (supported.has("string")) {
+            map2.set(item.key, {
+              key: item.key,
+              type: "string",
+              value: item.type === "buffer" ? Buffer.from(item.value).toString("base64") : String(item.value)
+            });
+            importedCount++;
+          } else {
+            skippedCount++;
+          }
+        } else {
+          map2.set(item.key, item);
+          importedCount++;
+        }
+      }
+      const res = await this._persistStorageEntries(serial, pkg, mode, loaded, Array.from(map2.values()));
+      return {
+        ...res,
+        storageId,
+        mode: modeOpt,
+        importedCount,
+        skippedCount,
+        totalCount: map2.size
+      };
+    }
+    throw new Error(`Unsupported data inspector action: ${action}`);
+  }
+  dispose() {
+    this.dbPullCache.clear();
+    this.encryptionKeys.clear();
+    this.discoveryCache.clear();
+    fs6.rm(this.cacheDir, { recursive: true, force: true }).catch(() => {
+    });
+  }
+};
+
+// server/update_manager.mjs
+import crypto8 from "node:crypto";
+import { execFile as execFile5 } from "node:child_process";
+import fs7 from "node:fs/promises";
+import { existsSync, readFileSync } from "node:fs";
+import os4 from "node:os";
+import path6 from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 import { promisify as promisify5 } from "node:util";
 var execFileAsync5 = promisify5(execFile5);
 var __filename = fileURLToPath2(import.meta.url);
-var __dirname2 = path5.dirname(__filename);
+var __dirname2 = path6.dirname(__filename);
 var REPO_OWNER = "hainmzxcv";
 var REPO_NAME = "antigravity-mobile-simulators";
 var REPO_URL = `https://github.com/${REPO_OWNER}/${REPO_NAME}`;
@@ -42943,7 +45869,7 @@ async function downloadFileCapped(url2, destPath, { maxBytes = MAX_TARBALL_BYTES
     }
     throw new Error("Archive exceeded safety size cap");
   }
-  const hash = crypto6.createHash("sha256");
+  const hash = crypto8.createHash("sha256");
   const chunks = [];
   let total = 0;
   if (res.body && typeof res.body[Symbol.asyncIterator] === "function") {
@@ -42962,7 +45888,7 @@ async function downloadFileCapped(url2, destPath, { maxBytes = MAX_TARBALL_BYTES
     hash.update(buf);
     chunks.push(buf);
   }
-  await fs6.writeFile(destPath, Buffer.concat(chunks));
+  await fs7.writeFile(destPath, Buffer.concat(chunks));
   return { bytes: total, sha256: hash.digest("hex") };
 }
 function parseRateLimitRetryMs(res) {
@@ -42977,11 +45903,11 @@ function parseRateLimitRetryMs(res) {
   }
   return 6e4;
 }
-function decodeXmlEntities(str) {
+function decodeXmlEntities2(str) {
   return String(str || "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#39;/g, "'");
 }
 function stripHtmlTags(html) {
-  return decodeXmlEntities(
+  return decodeXmlEntities2(
     String(html || "").replace(/<br\s*\/?>/gi, "\n").replace(/<\/(?:p|div|li|h[1-6])>/gi, "\n").replace(/<li[^>]*>/gi, "- ").replace(/<[^>]+>/g, "")
   ).replace(/\n{3,}/g, "\n\n").trim();
 }
@@ -42995,9 +45921,9 @@ function parseReleasesAtomFeed(xml) {
     const titleMatch = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(block);
     const updatedMatch = /<updated>([\s\S]*?)<\/updated>/i.exec(block);
     const contentMatch = /<content[^>]*>([\s\S]*?)<\/content>/i.exec(block);
-    const releaseUrl = decodeXmlEntities(linkMatch?.[1] || "");
+    const releaseUrl = decodeXmlEntities2(linkMatch?.[1] || "");
     const tagMatch = /\/releases\/tag\/([^/?#]+)/i.exec(releaseUrl);
-    const tagName = tagMatch ? decodeURIComponent(tagMatch[1]) : decodeXmlEntities(titleMatch?.[1] || "").trim();
+    const tagName = tagMatch ? decodeURIComponent(tagMatch[1]) : decodeXmlEntities2(titleMatch?.[1] || "").trim();
     const sem = parseSemver(tagName);
     if (!sem) continue;
     entries.push({
@@ -43032,7 +45958,7 @@ function pickLatestCandidate(candidates, channel) {
 function createPluginUpdateManager({
   pluginId,
   displayName,
-  pluginRootDir = path5.resolve(__dirname2, ".."),
+  pluginRootDir = path6.resolve(__dirname2, ".."),
   getDataDir,
   isOrcaWorker = () => true,
   log = () => {
@@ -43040,11 +45966,11 @@ function createPluginUpdateManager({
 }) {
   let activeInstallPromise = null;
   let lastManualCheckAt = 0;
-  const getCachePath = () => path5.join(getDataDir(), "update-cache.json");
-  const getInstallStatePath = () => path5.join(getDataDir(), "update-install.json");
+  const getCachePath = () => path6.join(getDataDir(), "update-cache.json");
+  const getInstallStatePath = () => path6.join(getDataDir(), "update-install.json");
   function readCurrentVersion() {
     for (const rel of ["plugin.json", "package.json", "orca-plugin.json"]) {
-      const fp = path5.join(pluginRootDir, rel);
+      const fp = path6.join(pluginRootDir, rel);
       try {
         if (!existsSync(fp)) continue;
         const parsed = JSON.parse(readFileSync(fp, "utf8"));
@@ -43057,8 +45983,8 @@ function createPluginUpdateManager({
     return "1.0.0";
   }
   function detectInstallContext() {
-    const repoCandidate = path5.resolve(pluginRootDir, "../..");
-    const hasGitRepo = existsSync(path5.join(repoCandidate, ".git")) && existsSync(path5.join(repoCandidate, "scripts", "install.sh")) && existsSync(path5.join(repoCandidate, "plugins", pluginId));
+    const repoCandidate = path6.resolve(pluginRootDir, "../..");
+    const hasGitRepo = existsSync(path6.join(repoCandidate, ".git")) && existsSync(path6.join(repoCandidate, "scripts", "install.sh")) && existsSync(path6.join(repoCandidate, "plugins", pluginId));
     const orcaMode = Boolean(isOrcaWorker());
     if (hasGitRepo) {
       return {
@@ -43078,19 +46004,19 @@ function createPluginUpdateManager({
         updateCommand: `git clone --depth 1 ${REPO_URL}.git /tmp/agy-sim && cd /tmp/agy-sim && ./scripts/install.sh --all --orca`
       };
     }
-    const parentDir = path5.dirname(pluginRootDir);
-    const inPluginsDir = path5.basename(pluginRootDir) === pluginId && existsSync(path5.join(pluginRootDir, "plugin.json"));
+    const parentDir = path6.dirname(pluginRootDir);
+    const inPluginsDir = path6.basename(pluginRootDir) === pluginId && existsSync(path6.join(pluginRootDir, "plugin.json"));
     return {
       installMode: "antigravity-copy",
       repoRoot: null,
-      pluginsParentDir: inPluginsDir ? parentDir : path5.join(os3.homedir(), ".gemini", "config", "plugins"),
+      pluginsParentDir: inPluginsDir ? parentDir : path6.join(os4.homedir(), ".gemini", "config", "plugins"),
       canInstall: inPluginsDir,
       updateCommand: `curl -fsSL ${REPO_URL}/archive/refs/heads/main.tar.gz | tar -xz -C /tmp && /tmp/${REPO_NAME}-main/scripts/install.sh --all -y`
     };
   }
   async function readJsonFile(fp) {
     try {
-      const raw = await fs6.readFile(fp, "utf8");
+      const raw = await fs7.readFile(fp, "utf8");
       const parsed = JSON.parse(raw);
       return parsed && typeof parsed === "object" ? parsed : null;
     } catch {
@@ -43098,10 +46024,10 @@ function createPluginUpdateManager({
     }
   }
   async function writeJsonFile(fp, value) {
-    await fs6.mkdir(path5.dirname(fp), { recursive: true });
+    await fs7.mkdir(path6.dirname(fp), { recursive: true });
     const tmp = `${fp}.${process.pid}.${Date.now()}.tmp`;
-    await fs6.writeFile(tmp, JSON.stringify(value, null, 2), "utf8");
-    await fs6.rename(tmp, fp);
+    await fs7.writeFile(tmp, JSON.stringify(value, null, 2), "utf8");
+    await fs7.rename(tmp, fp);
   }
   async function readCache(channel) {
     const norm = normalizeUpdateChannel(channel);
@@ -43146,13 +46072,13 @@ function createPluginUpdateManager({
     if (saved.status === "completed" && saved.version) {
       const cmp = compareVersions(currentVersion, saved.version);
       if (cmp !== null && cmp >= 0) {
-        await fs6.unlink(getInstallStatePath()).catch(() => {
+        await fs7.unlink(getInstallStatePath()).catch(() => {
         });
         return { status: "idle", currentVersion };
       }
     }
     if ((saved.status === "failed" || saved.status === "rolled-back") && Date.now() - (saved.updatedAt || 0) > 9e5) {
-      await fs6.unlink(getInstallStatePath()).catch(() => {
+      await fs7.unlink(getInstallStatePath()).catch(() => {
       });
       return { status: "idle", currentVersion };
     }
@@ -43465,7 +46391,7 @@ function createPluginUpdateManager({
     for (const line of lines) {
       const m2 = /^([0-9a-fA-F]{64})\s+\*?(.+)$/.exec(line.trim());
       if (!m2) continue;
-      if (path5.basename(m2[2].trim()) === path5.basename(assetName)) {
+      if (path6.basename(m2[2].trim()) === path6.basename(assetName)) {
         if (m2[1].toLowerCase() !== actualSha256.toLowerCase()) {
           throw new Error(`SHA-256 checksum mismatch for ${assetName}`);
         }
@@ -43505,13 +46431,13 @@ function createPluginUpdateManager({
       version: targetVersion,
       detail: "Applying update\u2026"
     });
-    const agyPluginsDir = path5.join(os3.homedir(), ".gemini", "config", "plugins");
-    const hasAgyAndroid = existsSync(path5.join(agyPluginsDir, "android-emulator"));
-    const hasAgyIos = existsSync(path5.join(agyPluginsDir, "ios-simulator"));
+    const agyPluginsDir = path6.join(os4.homedir(), ".gemini", "config", "plugins");
+    const hasAgyAndroid = existsSync(path6.join(agyPluginsDir, "android-emulator"));
+    const hasAgyIos = existsSync(path6.join(agyPluginsDir, "ios-simulator"));
     if (hasAgyAndroid || hasAgyIos) {
       const flag = hasAgyAndroid && hasAgyIos ? "--all" : hasAgyAndroid ? "--android" : "--ios";
       const safeEnv = { ...process.env, ANTIGRAVITY_CSRF_TOKEN: "" };
-      await execFileAsync5("bash", [path5.join(repoRoot, "scripts", "install.sh"), flag, "-y"], {
+      await execFileAsync5("bash", [path6.join(repoRoot, "scripts", "install.sh"), flag, "-y"], {
         cwd: repoRoot,
         env: safeEnv,
         timeout: 18e4
@@ -43530,10 +46456,10 @@ function createPluginUpdateManager({
     if (!tarballUrl || !isAllowedGitHubUrl(tarballUrl)) {
       throw new Error("No verified GitHub download archive found for this release.");
     }
-    const stagingDir = path5.join(getDataDir(), `.update-staging-${Date.now()}-${crypto6.randomBytes(3).toString("hex")}`);
-    const tarPath = path5.join(stagingDir, "release.tar.gz");
-    const extractDir = path5.join(stagingDir, "src");
-    await fs6.mkdir(extractDir, { recursive: true });
+    const stagingDir = path6.join(getDataDir(), `.update-staging-${Date.now()}-${crypto8.randomBytes(3).toString("hex")}`);
+    const tarPath = path6.join(stagingDir, "release.tar.gz");
+    const extractDir = path6.join(stagingDir, "src");
+    await fs7.mkdir(extractDir, { recursive: true });
     try {
       await writeInstallState({
         status: "downloading",
@@ -43550,9 +46476,9 @@ function createPluginUpdateManager({
         await verifyChecksumIfProvided(checkResult.checksumUrl, checkResult.tarballAssetName, dl.sha256);
       }
       await execFileAsync5("tar", ["-xzf", tarPath, "-C", extractDir], { timeout: 6e4 });
-      const topEntries = (await fs6.readdir(extractDir)).filter((name) => !name.startsWith("."));
-      const extractedRoot = topEntries.length === 1 && existsSync(path5.join(extractDir, topEntries[0], "scripts", "install.sh")) ? path5.join(extractDir, topEntries[0]) : extractDir;
-      const installerPath = path5.join(extractedRoot, "scripts", "install.sh");
+      const topEntries = (await fs7.readdir(extractDir)).filter((name) => !name.startsWith("."));
+      const extractedRoot = topEntries.length === 1 && existsSync(path6.join(extractDir, topEntries[0], "scripts", "install.sh")) ? path6.join(extractDir, topEntries[0]) : extractDir;
+      const installerPath = path6.join(extractedRoot, "scripts", "install.sh");
       if (!existsSync(installerPath)) {
         throw new Error("Downloaded archive is missing scripts/install.sh");
       }
@@ -43562,13 +46488,13 @@ function createPluginUpdateManager({
         detail: `Installing v${targetVersion}\u2026`
       });
       const targetParent = ctx.pluginsParentDir;
-      const hasAndroid = existsSync(path5.join(targetParent, "android-emulator"));
-      const hasIos = existsSync(path5.join(targetParent, "ios-simulator"));
+      const hasAndroid = existsSync(path6.join(targetParent, "android-emulator"));
+      const hasIos = existsSync(path6.join(targetParent, "ios-simulator"));
       const pluginFlag = hasAndroid && hasIos ? "--all" : pluginId === "ios-simulator" ? "--ios" : "--android";
-      const backupDir = path5.join(stagingDir, "backup");
+      const backupDir = path6.join(stagingDir, "backup");
       let hasBackup = false;
       try {
-        await fs6.mkdir(backupDir, { recursive: true });
+        await fs7.mkdir(backupDir, { recursive: true });
         await execFileAsync5(
           "rsync",
           [
@@ -43620,7 +46546,7 @@ function createPluginUpdateManager({
         throw installErr;
       }
     } finally {
-      await fs6.rm(stagingDir, { recursive: true, force: true }).catch(() => {
+      await fs7.rm(stagingDir, { recursive: true, force: true }).catch(() => {
       });
     }
   }
@@ -43703,26 +46629,26 @@ function createPluginUpdateManager({
 
 // server/index.mjs
 var execFileAsync6 = promisify6(execFile6);
-var __dirname3 = path6.dirname(fileURLToPath3(import.meta.url));
+var __dirname3 = path7.dirname(fileURLToPath3(import.meta.url));
 var APP_URI = "ui://android-emulator/app.html";
-var APP_HTML_PATH = process.env.ANDROID_EMULATOR_APP_HTML || path6.resolve(__dirname3, "../ui/app.html");
+var APP_HTML_PATH = process.env.ANDROID_EMULATOR_APP_HTML || path7.resolve(__dirname3, "../ui/app.html");
 function resolveDefaultDataDir() {
   if (process.env.MOBILE_SIM_DATA_DIR) {
-    return path6.resolve(process.env.MOBILE_SIM_DATA_DIR);
+    return path7.resolve(process.env.MOBILE_SIM_DATA_DIR);
   }
   if (true) {
-    return path6.join(os4.homedir(), ".orca-mobile-simulators", "android-emulator");
+    return path7.join(os5.homedir(), ".orca-mobile-simulators", "android-emulator");
   }
-  return path6.resolve(__dirname3, "../data");
+  return path7.resolve(__dirname3, "../data");
 }
 var activeDataDir = resolveDefaultDataDir();
-var getGpsPresetsPath = () => path6.join(activeDataDir, "gps-presets.json");
-var getSettingsPath = () => path6.join(activeDataDir, "settings.json");
-var DEFAULT_CAPTURE_DIR = path6.join(os4.homedir(), "Desktop");
+var getGpsPresetsPath = () => path7.join(activeDataDir, "gps-presets.json");
+var getSettingsPath = () => path7.join(activeDataDir, "settings.json");
+var DEFAULT_CAPTURE_DIR = path7.join(os5.homedir(), "Desktop");
 var updateManager = createPluginUpdateManager({
   pluginId: "android-emulator",
   displayName: "Android Emulator",
-  pluginRootDir: path6.resolve(__dirname3, ".."),
+  pluginRootDir: path7.resolve(__dirname3, ".."),
   getDataDir: () => activeDataDir,
   log: (msg) => process.stderr.write(`[android-emulator][updater] ${msg}
 `)
@@ -43730,23 +46656,23 @@ var updateManager = createPluginUpdateManager({
 function resolveUserDir(rawPath, fallback = DEFAULT_CAPTURE_DIR) {
   let s = String(rawPath || "").trim();
   if (!s) return fallback;
-  if (s === "~") return os4.homedir();
+  if (s === "~") return os5.homedir();
   if (s.startsWith("~/") || s.startsWith("~\\")) {
-    s = path6.join(os4.homedir(), s.slice(2));
+    s = path7.join(os5.homedir(), s.slice(2));
   }
-  const resolved = path6.resolve(s);
+  const resolved = path7.resolve(s);
   return resolved.length > 1 ? resolved.replace(/[\\/]+$/, "") : resolved;
 }
 function formatDisplayDir(absPath) {
-  const home = os4.homedir();
+  const home = os5.homedir();
   if (absPath === home) return "~";
-  if (absPath.startsWith(home + path6.sep)) return `~${absPath.slice(home.length)}`;
+  if (absPath.startsWith(home + path7.sep)) return `~${absPath.slice(home.length)}`;
   return absPath;
 }
 async function loadPluginSettings() {
   let saved = {};
   try {
-    const raw = await fs7.readFile(getSettingsPath(), "utf8");
+    const raw = await fs8.readFile(getSettingsPath(), "utf8");
     const parsed = JSON.parse(raw);
     if (parsed && typeof parsed === "object") saved = parsed;
   } catch {
@@ -43780,7 +46706,7 @@ async function savePluginSettings(patch = {}) {
     ["Video folder", nextVideo]
   ]) {
     try {
-      const st = await fs7.stat(dir);
+      const st = await fs8.stat(dir);
       if (!st.isDirectory()) {
         throw new Error(`${label} path points to a file, not a folder: ${dir}`);
       }
@@ -43789,8 +46715,8 @@ async function savePluginSettings(patch = {}) {
     }
   }
   const settingsPath = getSettingsPath();
-  await fs7.mkdir(path6.dirname(settingsPath), { recursive: true });
-  await fs7.writeFile(
+  await fs8.mkdir(path7.dirname(settingsPath), { recursive: true });
+  await fs8.writeFile(
     settingsPath,
     JSON.stringify(
       {
@@ -43811,7 +46737,7 @@ async function pickHostFolder({ prompt = "Choose save folder", defaultDir } = {}
   const def = resolveUserDir(defaultDir, DEFAULT_CAPTURE_DIR);
   let existingDef = "";
   try {
-    const st = await fs7.stat(def);
+    const st = await fs8.stat(def);
     if (st.isDirectory()) existingDef = def;
   } catch {
   }
@@ -43860,18 +46786,18 @@ async function pickHostFolder({ prompt = "Choose save folder", defaultDir } = {}
 }
 async function openHostFolder(rawPath) {
   const dir = resolveUserDir(rawPath, DEFAULT_CAPTURE_DIR);
-  await fs7.mkdir(dir, { recursive: true });
+  await fs8.mkdir(dir, { recursive: true });
   const cmd = process.platform === "darwin" ? "open" : process.platform === "win32" ? "explorer" : "xdg-open";
   await execFileAsync6(cmd, [dir], { timeout: 1e4 });
   return { ok: true, path: dir };
 }
 async function loadGpsPresets() {
   try {
-    const raw = await fs7.readFile(getGpsPresetsPath(), "utf8");
+    const raw = await fs8.readFile(getGpsPresetsPath(), "utf8");
     const arr = JSON.parse(raw);
     if (!Array.isArray(arr)) return [];
     return arr.filter((p2) => p2 && typeof p2.name === "string" && Number.isFinite(Number(p2.lat)) && Number.isFinite(Number(p2.lng))).map((p2) => ({
-      id: String(p2.id || crypto7.randomBytes(4).toString("hex")),
+      id: String(p2.id || crypto9.randomBytes(4).toString("hex")),
       name: String(p2.name).trim().slice(0, 48),
       lat: Number(p2.lat),
       lng: Number(p2.lng),
@@ -43883,8 +46809,8 @@ async function loadGpsPresets() {
 }
 async function writeGpsPresets(list) {
   const presetsPath = getGpsPresetsPath();
-  await fs7.mkdir(path6.dirname(presetsPath), { recursive: true });
-  await fs7.writeFile(presetsPath, JSON.stringify(list, null, 2), "utf8");
+  await fs8.mkdir(path7.dirname(presetsPath), { recursive: true });
+  await fs8.writeFile(presetsPath, JSON.stringify(list, null, 2), "utf8");
   return list;
 }
 async function saveGpsPreset(payload = {}) {
@@ -43896,7 +46822,7 @@ async function saveGpsPreset(payload = {}) {
   if (!Number.isFinite(lat) || lat < -90 || lat > 90) throw new Error("Latitude must be between -90 and 90.");
   if (!Number.isFinite(lng) || lng < -180 || lng > 180) throw new Error("Longitude must be between -180 and 180.");
   const list = await loadGpsPresets();
-  const id = payload.id ? String(payload.id) : crypto7.randomBytes(5).toString("hex");
+  const id = payload.id ? String(payload.id) : crypto9.randomBytes(5).toString("hex");
   const existingIdx = list.findIndex((p2) => p2.id === id || p2.name.toLowerCase() === name.toLowerCase());
   const item = {
     id: existingIdx >= 0 ? list[existingIdx].id : id,
@@ -43920,6 +46846,7 @@ async function deleteGpsPreset(id) {
 var android = new AndroidManager();
 var streamServer = new AndroidStreamServer(android);
 var profiler = new AndroidProfiler(android, activeDataDir);
+var dataInspector = new AndroidDataInspector(android);
 var MAX_COMPONENT_SNAPSHOTS = 32;
 var componentSnapshots = /* @__PURE__ */ new Map();
 function getComponentSnapshot(uriOrId) {
@@ -43935,7 +46862,7 @@ function saveComponentSnapshot({ base64: base643, mimeType = "image/png", label 
   if (!clean) throw new Error("Empty component snapshot image data");
   const approxBytes = Math.floor(clean.length * 3 / 4);
   if (approxBytes > 25e5) throw new Error("Component snapshot exceeds 2.5 MB limit");
-  const id = crypto7.randomBytes(6).toString("hex");
+  const id = crypto9.randomBytes(6).toString("hex");
   const uri = `android-emulator://component/${id}.png`;
   componentSnapshots.set(id, {
     id,
@@ -43983,7 +46910,7 @@ function registerUiResource() {
       _meta: meta
     },
     async () => {
-      const html = await fs7.readFile(APP_HTML_PATH, "utf8");
+      const html = await fs8.readFile(APP_HTML_PATH, "utf8");
       const currentMeta = getResourceMeta();
       return {
         contents: [
@@ -44984,6 +47911,106 @@ server.registerTool(
     }
   }
 );
+server.registerTool(
+  "inspect_sqlite",
+  {
+    title: "Zero-Code Android SQLite Inspector",
+    description: "Inspect, browse, query, edit, and export SQLite databases inside the foreground or specified Android app with zero SDK/code setup (auto-detects databases/, Expo SQLite, Room, WatermelonDB, RKStorage, WebView DBs via run-as or root; WAL-safe).",
+    inputSchema: {
+      device: external_exports.string().optional().describe("Emulator serial or AVD name (optional; defaults to active running device)."),
+      packageName: external_exports.string().optional().describe("Target Android package name (omit or 'auto' for foreground app)."),
+      action: external_exports.enum([
+        "discover",
+        "inspect",
+        "structure",
+        "browse",
+        "query",
+        "update_row",
+        "insert_row",
+        "delete_row",
+        "drop_entity",
+        "drop_all",
+        "export"
+      ]).optional().describe("SQLite action (default 'discover' lists all SQLite databases in the app sandbox)."),
+      databaseId: external_exports.string().optional().describe("Database ID (sandbox relative path from discover, e.g. 'databases/app.db')."),
+      schema: external_exports.string().optional().describe("SQLite schema name (default 'main')."),
+      entity: external_exports.string().optional().describe("Table or view name."),
+      sql: external_exports.string().optional().describe("SQL query or multi-statement script for action='query'."),
+      readOnly: external_exports.boolean().optional().describe("Force read-only query execution (default false)."),
+      params: external_exports.array(external_exports.any()).optional().describe("Optional positional parameters for single-statement query."),
+      limit: external_exports.number().int().min(1).max(2e4).optional(),
+      offset: external_exports.number().int().min(0).optional(),
+      sortColumn: external_exports.string().optional(),
+      sortDirection: external_exports.enum(["asc", "desc"]).optional(),
+      whereClause: external_exports.string().optional(),
+      search: external_exports.string().optional(),
+      rowKey: external_exports.record(external_exports.string(), external_exports.any()).optional().describe("Primary key map or { '__sqlite-hidden-rowid__': id } for update_row/delete_row."),
+      changes: external_exports.any().optional().describe("Column updates map or array of { column, value, kind } for update_row."),
+      values: external_exports.any().optional().describe("Column values map or array for insert_row."),
+      disableForeignKeys: external_exports.boolean().optional(),
+      format: external_exports.enum(["json", "csv"]).optional().describe("Export format for action='export'."),
+      forceRefresh: external_exports.boolean().optional()
+    }
+  },
+  async (args = {}) => {
+    try {
+      const target = await android.resolveDevice(args.device);
+      const act = args.action || "discover";
+      const mapped = act === "discover" ? "discover" : `sqlite_${act}`;
+      const res = await dataInspector.handleAction(target.serial, { ...args, action: mapped });
+      return { content: [{ type: "text", text: jsonText(res) }] };
+    } catch (err) {
+      return errorResult(err);
+    }
+  }
+);
+server.registerTool(
+  "inspect_storage",
+  {
+    title: "Zero-Code Android Key-Value Storage Inspector",
+    description: "Inspect, search, edit, unlock, and export/import (Rozenite Snapshot V1) key-value storage inside the foreground or specified Android app with zero SDK/code setup (AsyncStorage RKStorage, MMKV binary + optional AES key unlock, SharedPreferences XML, Jetpack Preferences DataStore .preferences_pb, and SecureStore metadata).",
+    inputSchema: {
+      device: external_exports.string().optional().describe("Emulator serial or AVD name (optional; defaults to active running device)."),
+      packageName: external_exports.string().optional().describe("Target Android package name (omit or 'auto' for foreground app)."),
+      action: external_exports.enum([
+        "discover",
+        "list",
+        "get",
+        "set",
+        "delete",
+        "clear",
+        "unlock",
+        "lock",
+        "export_snapshot",
+        "import_snapshot"
+      ]).optional().describe("Storage action (default 'discover' lists all detected key-value storages)."),
+      storageId: external_exports.string().optional().describe("Storage ID from discover (e.g. 'async-storage:databases/RKStorage')."),
+      key: external_exports.string().optional().describe("Entry key for get/set/delete."),
+      type: external_exports.enum(["string", "number", "boolean", "buffer"]).optional().describe("Entry value type for set."),
+      value: external_exports.any().optional().describe("Entry value for set."),
+      offset: external_exports.number().int().min(0).optional(),
+      limit: external_exports.number().int().min(1).max(1e3).optional(),
+      query: external_exports.string().optional().describe("Filter string for list."),
+      typeFilter: external_exports.string().optional(),
+      sortBy: external_exports.enum(["key-asc", "key-desc", "size-desc", "type-asc"]).optional(),
+      encryptionKey: external_exports.string().optional().describe("Dev AES encryptionKey for unlocking encrypted MMKV files in memory."),
+      snapshot: external_exports.any().optional().describe("Rozenite StorageSnapshotV1 JSON object or string for import_snapshot."),
+      mode: external_exports.enum(["merge", "replace"]).optional().describe("Import mode (default 'merge')."),
+      forceRefresh: external_exports.boolean().optional()
+    }
+  },
+  async (args = {}) => {
+    try {
+      const target = await android.resolveDevice(args.device);
+      const act = args.action || "discover";
+      const mapped = act === "discover" ? "discover" : `storage_${act}`;
+      const res = await dataInspector.handleAction(target.serial, { ...args, action: mapped });
+      return { content: [{ type: "text", text: jsonText(res) }] };
+    } catch (err) {
+      return errorResult(err);
+    }
+  }
+);
 K3(
   server,
   "app_state",
@@ -45336,9 +48363,9 @@ K3(
           break;
         case "save_screenshot": {
           const settings = await loadPluginSettings();
-          await fs7.mkdir(settings.screenshotDir, { recursive: true });
+          await fs8.mkdir(settings.screenshotDir, { recursive: true });
           const stamp = (/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-").slice(0, 19);
-          const savePath = path6.join(settings.screenshotDir, `Android-${target.name.replace(/\s+/g, "-")}-${stamp}.png`);
+          const savePath = path7.join(settings.screenshotDir, `Android-${target.name.replace(/\s+/g, "-")}-${stamp}.png`);
           const shot = await android.captureScreenshot(serial, { format: "png", savePath, maxWidth: 0 });
           result = { ok: true, savedPath: shot.savedPath };
           break;
@@ -45571,6 +48598,89 @@ K3(
 );
 K3(
   server,
+  "app_data",
+  {
+    title: "Data Inspector UI Control (SQLite & Storage)",
+    description: "App-only: zero-code SQLite database & Key-Value Storage (AsyncStorage, MMKV, SharedPreferences, DataStore, SecureStore) inspector for the side pane Data tab.",
+    inputSchema: {
+      device: external_exports.string().optional(),
+      packageName: external_exports.string().optional(),
+      action: external_exports.enum([
+        "discover",
+        "list_apps",
+        "restart_app",
+        "copy_clipboard",
+        "sqlite_inspect",
+        "sqlite_structure",
+        "sqlite_browse",
+        "sqlite_query",
+        "sqlite_update_row",
+        "sqlite_insert_row",
+        "sqlite_delete_row",
+        "sqlite_drop_entity",
+        "sqlite_drop_all",
+        "sqlite_export",
+        "storage_list",
+        "storage_get",
+        "storage_set",
+        "storage_delete",
+        "storage_clear",
+        "storage_unlock",
+        "storage_lock",
+        "storage_export_snapshot",
+        "storage_import_snapshot"
+      ]).optional(),
+      databaseId: external_exports.string().optional(),
+      storageId: external_exports.string().optional(),
+      schema: external_exports.string().optional(),
+      entity: external_exports.string().optional(),
+      sql: external_exports.string().optional(),
+      readOnly: external_exports.boolean().optional(),
+      params: external_exports.array(external_exports.any()).optional(),
+      maxRows: external_exports.number().optional(),
+      limit: external_exports.number().optional(),
+      offset: external_exports.number().optional(),
+      sortColumn: external_exports.string().optional(),
+      sortDirection: external_exports.string().optional(),
+      whereClause: external_exports.string().optional(),
+      search: external_exports.string().optional(),
+      rowKey: external_exports.record(external_exports.string(), external_exports.any()).optional(),
+      changes: external_exports.any().optional(),
+      values: external_exports.any().optional(),
+      disableForeignKeys: external_exports.boolean().optional(),
+      format: external_exports.enum(["json", "csv"]).optional(),
+      includeRowCounts: external_exports.boolean().optional(),
+      key: external_exports.string().optional(),
+      type: external_exports.string().optional(),
+      value: external_exports.any().optional(),
+      meta: external_exports.record(external_exports.string(), external_exports.any()).optional(),
+      query: external_exports.string().optional(),
+      typeFilter: external_exports.string().optional(),
+      sortBy: external_exports.string().optional(),
+      encryptionKey: external_exports.string().optional(),
+      snapshot: external_exports.any().optional(),
+      mode: external_exports.enum(["merge", "replace"]).optional(),
+      forceRefresh: external_exports.boolean().optional(),
+      text: external_exports.string().optional()
+    },
+    _meta: { ui: { visibility: ["app"] } }
+  },
+  async (args = {}) => {
+    try {
+      if (args.action === "copy_clipboard") {
+        const res2 = await dataInspector.handleAction(null, args);
+        return { content: [{ type: "text", text: "ok" }], structuredContent: res2 };
+      }
+      const target = await android.resolveDevice(args.device);
+      const res = await dataInspector.handleAction(target.serial, args);
+      return { content: [{ type: "text", text: "ok" }], structuredContent: res };
+    } catch (err) {
+      return errorResult(err);
+    }
+  }
+);
+K3(
+  server,
   "app_attach_component",
   {
     title: "Store Inspected Android Component Snapshot",
@@ -45599,8 +48709,8 @@ function isDirectCliEntry() {
   if (!process.argv[1]) return false;
   try {
     const selfPath = fsSync2.realpathSync(fileURLToPath3(import.meta.url));
-    const entryPath = fsSync2.realpathSync(path6.resolve(process.argv[1]));
-    return selfPath === entryPath && path6.basename(selfPath) === "index.mjs";
+    const entryPath = fsSync2.realpathSync(path7.resolve(process.argv[1]));
+    return selfPath === entryPath && path7.basename(selfPath) === "index.mjs";
   } catch {
     return false;
   }
@@ -45611,10 +48721,11 @@ var pluginRuntime = {
   manager: android,
   streamServer,
   profiler,
+  dataInspector,
   getDataDir: () => activeDataDir,
   setDataDir(dir) {
     if (!dir) return activeDataDir;
-    activeDataDir = path6.resolve(dir);
+    activeDataDir = path7.resolve(dir);
     profiler.setDataDir(activeDataDir);
     return activeDataDir;
   },
@@ -45662,6 +48773,7 @@ var pluginRuntime = {
   savePluginSettings,
   updateManager,
   dispose() {
+    dataInspector.dispose();
     profiler.dispose();
     streamServer.dispose();
     android.stopNetworkCaptureSync();
@@ -45678,6 +48790,7 @@ async function main() {
   registerUiResource();
   registerComponentSnapshotResource(server);
   const cleanupNetwork = () => {
+    dataInspector.dispose();
     profiler.dispose();
     android.stopNetworkCaptureSync();
     android._cleanupWebViewForwardsSync();
@@ -45703,13 +48816,13 @@ if (isDirectCliEntry()) {
 }
 
 // orca/src/orca_bridge.mjs
-import crypto8 from "node:crypto";
+import crypto10 from "node:crypto";
 import { execFile as execFile7 } from "node:child_process";
 import { EventEmitter } from "node:events";
-import fs8 from "node:fs/promises";
+import fs9 from "node:fs/promises";
 import http4 from "node:http";
-import os5 from "node:os";
-import path7 from "node:path";
+import os6 from "node:os";
+import path8 from "node:path";
 import { promisify as promisify7 } from "node:util";
 
 // ../../node_modules/@hono/node-server/dist/index.mjs
@@ -45901,8 +49014,8 @@ var validateRequestTarget = (target) => {
   const query = target.indexOf("?");
   const backslash = target.indexOf("\\");
   if (backslash !== -1 && (query === -1 || backslash < query)) throw new RequestError("Backslash in request path");
-  const path8 = query === -1 ? target : target.slice(0, query);
-  if (path8.includes("%") && reEncodedDotSegment.test(path8)) throw new RequestError("Encoded dot segment in request path");
+  const path9 = query === -1 ? target : target.slice(0, query);
+  if (path9.includes("%") && reEncodedDotSegment.test(path9)) throw new RequestError("Encoded dot segment in request path");
 };
 var buildUrl = (scheme, host, incomingUrl) => {
   const url2 = `${scheme}://${host}${incomingUrl}`;
@@ -48425,7 +51538,7 @@ async function startStreamableHttpMcpServer({ port, name, createMcpServer, log }
           }
           const mcpServer = createMcpServer({ includeAppTools: false });
           const transport = new StreamableHTTPServerTransport({
-            sessionIdGenerator: () => crypto8.randomUUID(),
+            sessionIdGenerator: () => crypto10.randomUUID(),
             onsessioninitialized: (sid) => {
               sessions.set(sid, { transport, server: mcpServer, lastSeen: Date.now() });
             }
@@ -48547,15 +51660,15 @@ async function handleAttachContext({
 }) {
   const textParts = [];
   const savedFiles = [];
-  const attachDir = path7.join(dataDir, "attachments");
+  const attachDir = path8.join(dataDir, "attachments");
   const persistImage = async (base64Data, mimeType = "image/png", prefix = "capture") => {
     const clean = String(base64Data || "").replace(/^data:image\/[a-z+]+;base64,/i, "").trim();
     if (!clean) return null;
-    await fs8.mkdir(attachDir, { recursive: true });
+    await fs9.mkdir(attachDir, { recursive: true });
     const ext = mimeType === "image/jpeg" ? "jpg" : "png";
-    const fileName = `${platform}-${prefix}-${Date.now()}-${crypto8.randomBytes(3).toString("hex")}.${ext}`;
-    const fullPath = path7.join(attachDir, fileName);
-    await fs8.writeFile(fullPath, Buffer.from(clean, "base64"));
+    const fileName = `${platform}-${prefix}-${Date.now()}-${crypto10.randomBytes(3).toString("hex")}.${ext}`;
+    const fullPath = path8.join(attachDir, fileName);
+    await fs9.writeFile(fullPath, Buffer.from(clean, "base64"));
     return fullPath;
   };
   for (const block of Array.isArray(content) ? content : []) {
@@ -48574,11 +51687,11 @@ async function handleAttachContext({
     }
   }
   try {
-    const entries = await fs8.readdir(attachDir);
+    const entries = await fs9.readdir(attachDir);
     if (entries.length > 30) {
       const sorted = entries.sort();
       for (const old of sorted.slice(0, entries.length - 30)) {
-        await fs8.unlink(path7.join(attachDir, old)).catch(() => {
+        await fs9.unlink(path8.join(attachDir, old)).catch(() => {
         });
       }
     }
@@ -48731,7 +51844,7 @@ function createOrcaWorker({
     let lastStatusKey = "";
     let attachToAgentTerminal = true;
     let mcpServerEnabled = true;
-    const dataDir = process.env.MOBILE_SIM_DATA_DIR || path7.join(os5.homedir(), ".orca-mobile-simulators", pluginId);
+    const dataDir = process.env.MOBILE_SIM_DATA_DIR || path8.join(os6.homedir(), ".orca-mobile-simulators", pluginId);
     runtime.setDataDir(dataDir);
     runtime.streamServer.enableVirtualMode();
     const granted = new Set(orca.grantedCapabilities || []);
@@ -48857,7 +51970,7 @@ function createOrcaWorker({
             }
           }
         }
-        const sessionId = crypto8.randomBytes(8).toString("hex");
+        const sessionId = crypto10.randomBytes(8).toString("hex");
         const client = new VirtualWsClient({
           sessionId,
           panelId,
@@ -48935,9 +52048,9 @@ function createOrcaWorker({
     disposables.push(
       orca.commands.register(`${pluginId}.screenshot`, async () => {
         const settings = await runtime.loadPluginSettings().catch(() => ({}));
-        const saveDir = settings?.screenshotDir || path7.join(os5.homedir(), "Desktop");
+        const saveDir = settings?.screenshotDir || path8.join(os6.homedir(), "Desktop");
         const fileName = `${platform}-screenshot-${(/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-")}.png`;
-        const savePath = path7.join(saveDir, fileName);
+        const savePath = path8.join(saveDir, fileName);
         const res = await runtime.invokeTool("screenshot", { savePath });
         if (res?.isError) {
           const msg = res.content?.[0]?.text || "Screenshot failed";

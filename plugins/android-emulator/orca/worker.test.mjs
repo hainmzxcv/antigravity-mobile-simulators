@@ -213,8 +213,11 @@ test("android worker serves localhost Streamable HTTP MCP exposing only agent-fa
       const names = parsed.result.tools.map((t) => t.name);
       assert.ok(names.includes("list_emulators"), "Exposes list_emulators");
       assert.ok(names.includes("perfetto_automation"), "Exposes perfetto_automation");
+      assert.ok(names.includes("inspect_sqlite"), "Exposes inspect_sqlite");
+      assert.ok(names.includes("inspect_storage"), "Exposes inspect_storage");
       assert.ok(!names.includes("app_state"), "Does not leak app-only tool app_state");
       assert.ok(!names.includes("app_profiler"), "Does not leak app-only tool app_profiler");
+      assert.ok(!names.includes("app_data"), "Does not leak app-only tool app_data");
       assert.deepEqual(worker.refusals, []);
     } finally {
       await worker.deactivate();

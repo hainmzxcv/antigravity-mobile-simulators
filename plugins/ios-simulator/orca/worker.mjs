@@ -251,10 +251,10 @@ function assignProp(target, prop, value) {
     configurable: true
   });
 }
-function getElementAtPath(obj, path8) {
-  if (!path8)
+function getElementAtPath(obj, path10) {
+  if (!path10)
     return obj;
-  return path8.reduce((acc, key) => acc?.[key], obj);
+  return path10.reduce((acc, key) => acc?.[key], obj);
 }
 function promiseAllObject(promisesObj) {
   const keys = Object.keys(promisesObj);
@@ -503,11 +503,11 @@ function aborted(x, startIndex = 0) {
   }
   return false;
 }
-function prefixIssues(path8, issues) {
+function prefixIssues(path10, issues) {
   return issues.map((iss) => {
     var _a;
     (_a = iss).path ?? (_a.path = []);
-    iss.path.unshift(path8);
+    iss.path.unshift(path10);
     return iss;
   });
 }
@@ -696,7 +696,7 @@ function treeifyError(error40, _mapper) {
     return issue2.message;
   };
   const result = { errors: [] };
-  const processError = (error41, path8 = []) => {
+  const processError = (error41, path10 = []) => {
     var _a, _b;
     for (const issue2 of error41.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
@@ -706,7 +706,7 @@ function treeifyError(error40, _mapper) {
       } else if (issue2.code === "invalid_element") {
         processError({ issues: issue2.issues }, issue2.path);
       } else {
-        const fullpath = [...path8, ...issue2.path];
+        const fullpath = [...path10, ...issue2.path];
         if (fullpath.length === 0) {
           result.errors.push(mapper(issue2));
           continue;
@@ -736,9 +736,9 @@ function treeifyError(error40, _mapper) {
   processError(error40);
   return result;
 }
-function toDotPath(path8) {
+function toDotPath(path10) {
   const segs = [];
-  for (const seg of path8) {
+  for (const seg of path10) {
     if (typeof seg === "number")
       segs.push(`[${seg}]`);
     else if (typeof seg === "symbol")
@@ -14888,8 +14888,8 @@ var require_utils = __commonJS({
       }
       return ind;
     }
-    function removeDotSegments(path8) {
-      let input = path8;
+    function removeDotSegments(path10) {
+      let input = path10;
       const output = [];
       let nextSlash = -1;
       let len = 0;
@@ -14963,11 +14963,11 @@ var require_utils = __commonJS({
       }
       return output.join("");
     }
-    function removeDotSegmentsRelative(path8) {
-      if (path8 === "" || path8[0] === "/") {
-        return removeDotSegments(path8);
+    function removeDotSegmentsRelative(path10) {
+      if (path10 === "" || path10[0] === "/") {
+        return removeDotSegments(path10);
       }
-      const segments = path8.split("/");
+      const segments = path10.split("/");
       const last = segments.length - 1;
       const output = [];
       let trailingDirectory = false;
@@ -15330,8 +15330,8 @@ var require_schemes = __commonJS({
       }
       if (wsComponent.resourceName) {
         const queryIndex = wsComponent.resourceName.indexOf("?");
-        const path8 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
-        wsComponent.path = path8 && path8 !== "/" ? path8 : void 0;
+        const path10 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
+        wsComponent.path = path10 && path10 !== "/" ? path10 : void 0;
         wsComponent.query = queryIndex === -1 ? void 0 : wsComponent.resourceName.slice(queryIndex + 1);
         wsComponent.resourceName = void 0;
       }
@@ -18868,12 +18868,12 @@ var require_dist = __commonJS({
         throw new Error(`Unknown format "${name}"`);
       return f2;
     };
-    function addFormats(ajv, list, fs8, exportName) {
+    function addFormats(ajv, list, fs11, exportName) {
       var _a;
       var _b;
       (_a = (_b = ajv.opts.code).formats) !== null && _a !== void 0 ? _a : _b.formats = (0, codegen_1._)`require("ajv-formats/dist/formats").${exportName}`;
       for (const f2 of list)
-        ajv.addFormat(f2, fs8[f2]);
+        ajv.addFormat(f2, fs11[f2]);
     }
     module.exports = exports = formatsPlugin;
     Object.defineProperty(exports, "__esModule", { value: true });
@@ -22808,13 +22808,13 @@ var require_content_type = __commonJS({
 });
 
 // server/index.mjs
-import crypto6 from "node:crypto";
-import { execFile as execFile6 } from "node:child_process";
+import crypto8 from "node:crypto";
+import { execFile as execFile7 } from "node:child_process";
 import fsSync3 from "node:fs";
-import fs6 from "node:fs/promises";
-import os6 from "node:os";
-import path6 from "node:path";
-import { promisify as promisify6 } from "node:util";
+import fs9 from "node:fs/promises";
+import os7 from "node:os";
+import path8 from "node:path";
+import { promisify as promisify7 } from "node:util";
 import { fileURLToPath as fileURLToPath3 } from "node:url";
 
 // ../../node_modules/zod/v3/external.js
@@ -23295,8 +23295,8 @@ function getErrorMap() {
 
 // ../../node_modules/zod/v3/helpers/parseUtil.js
 var makeIssue = (params) => {
-  const { data, path: path8, errorMaps, issueData } = params;
-  const fullPath = [...path8, ...issueData.path || []];
+  const { data, path: path10, errorMaps, issueData } = params;
+  const fullPath = [...path10, ...issueData.path || []];
   const fullIssue = {
     ...issueData,
     path: fullPath
@@ -23412,11 +23412,11 @@ var errorUtil;
 
 // ../../node_modules/zod/v3/types.js
 var ParseInputLazyPath = class {
-  constructor(parent, value, path8, key) {
+  constructor(parent, value, path10, key) {
     this._cachedPath = [];
     this.parent = parent;
     this.data = value;
-    this._path = path8;
+    this._path = path10;
     this._key = key;
   }
   get path() {
@@ -27000,11 +27000,11 @@ function normalizeObjectSchema(schema) {
   }
   return void 0;
 }
-function getDotPath(path8) {
-  if (path8.length === 0) {
+function getDotPath(path10) {
+  if (path10.length === 0) {
     return "object root";
   }
-  return path8.reduce((acc, seg, index) => {
+  return path10.reduce((acc, seg, index) => {
     if (index === 0) {
       return String(seg);
     }
@@ -40020,18 +40020,2576 @@ ${leaksRes.stdout}
   }
 };
 
-// server/update_manager.mjs
-import crypto5 from "node:crypto";
-import { execFile as execFile5 } from "node:child_process";
-import fs5 from "node:fs/promises";
-import { existsSync, readFileSync } from "node:fs";
+// server/data_inspector.mjs
+import { execFile as execFile5, spawn as spawn5 } from "node:child_process";
+import crypto6 from "node:crypto";
+import fs7 from "node:fs/promises";
 import os5 from "node:os";
-import path5 from "node:path";
-import { fileURLToPath as fileURLToPath2 } from "node:url";
+import path6 from "node:path";
 import { promisify as promisify5 } from "node:util";
+
+// server/sqlite_engine.mjs
+import { createRequire } from "node:module";
+import fs5 from "node:fs/promises";
+var require2 = createRequire(import.meta.url);
+var HIDDEN_ROWID_COLUMN = "__sqlite-hidden-rowid__";
+var SQLITE_MAGIC_HEADER = Buffer.from("SQLite format 3\0", "utf8");
+var DEFAULT_MAX_QUERY_ROWS = 1e3;
+var MAX_PREVIEW_BLOB_BYTES = 64 * 1024;
+var _DatabaseSync = null;
+function getDatabaseSync() {
+  if (_DatabaseSync) return _DatabaseSync;
+  try {
+    const mod = require2("node:sqlite");
+    if (mod && typeof mod.DatabaseSync === "function") {
+      _DatabaseSync = mod.DatabaseSync;
+      return _DatabaseSync;
+    }
+  } catch (err) {
+    throw new Error(
+      `Built-in node:sqlite is unavailable in this Node.js runtime (${process.version}). Upgrade to Node.js 22.5+ (Node 24 recommended). Cause: ${err?.message || err}`
+    );
+  }
+  throw new Error(`node:sqlite DatabaseSync unavailable in Node ${process.version}`);
+}
+function isSqliteMagicBuffer(buf) {
+  if (!buf || buf.length < SQLITE_MAGIC_HEADER.length) return false;
+  return buf.subarray(0, SQLITE_MAGIC_HEADER.length).equals(SQLITE_MAGIC_HEADER);
+}
+async function isSqliteFile(filePath) {
+  let fh;
+  try {
+    fh = await fs5.open(filePath, "r");
+    const buf = Buffer.alloc(16);
+    const { bytesRead } = await fh.read(buf, 0, 16, 0);
+    return bytesRead === 16 && isSqliteMagicBuffer(buf);
+  } catch {
+    return false;
+  } finally {
+    if (fh) await fh.close().catch(() => {
+    });
+  }
+}
+function quoteSqlIdentifier(name) {
+  return `"${String(name ?? "").replace(/"/g, '""')}"`;
+}
+function qualifyEntityName(schema, entity) {
+  const s = String(schema || "main").trim() || "main";
+  return `${quoteSqlIdentifier(s)}.${quoteSqlIdentifier(entity)}`;
+}
+function stripLeadingCommentsAndWhitespace(sql) {
+  const src = String(sql || "");
+  let i = 0;
+  const n = src.length;
+  while (i < n) {
+    const ch = src[i];
+    if (/\s/.test(ch)) {
+      i++;
+      continue;
+    }
+    if (ch === "-" && src[i + 1] === "-") {
+      i += 2;
+      while (i < n && src[i] !== "\n") i++;
+      continue;
+    }
+    if (ch === "/" && src[i + 1] === "*") {
+      i += 2;
+      while (i < n && !(src[i] === "*" && src[i + 1] === "/")) i++;
+      i = Math.min(n, i + 2);
+      continue;
+    }
+    break;
+  }
+  return src.slice(i);
+}
+function classifyStatementType(sql) {
+  const clean = stripLeadingCommentsAndWhitespace(sql);
+  const m2 = clean.match(/^([a-zA-Z]+)/);
+  if (!m2) return "other";
+  const kw = m2[1].toLowerCase();
+  if (kw === "select" || kw === "values") return "select";
+  if (kw === "with") return "with";
+  if (kw === "insert" || kw === "replace") return "insert";
+  if (kw === "update") return "update";
+  if (kw === "delete") return "delete";
+  if (kw === "pragma") return "pragma";
+  if (kw === "create") return "create";
+  if (kw === "alter") return "alter";
+  if (kw === "drop") return "drop";
+  if (kw === "explain") return "explain";
+  if (kw === "begin" || kw === "commit" || kw === "end" || kw === "rollback" || kw === "savepoint" || kw === "release") {
+    return "transaction";
+  }
+  return "other";
+}
+function isReadOnlyStatement(sql) {
+  const clean = stripLeadingCommentsAndWhitespace(sql);
+  const type = classifyStatementType(clean);
+  if (type === "select" || type === "explain") return true;
+  if (type === "pragma") {
+    const body = clean.replace(/^pragma\s+/i, "");
+    if (/=/.test(body)) return false;
+    if (/^(wal_checkpoint|optimize|shrink_memory|incremental_vacuum|analysis_limit)/i.test(body)) return false;
+    return true;
+  }
+  if (type === "with") {
+    return !/\b(insert|update|delete|replace)\b/i.test(clean);
+  }
+  return false;
+}
+function countLineAt(src, offset) {
+  let line = 1;
+  for (let i = 0; i < offset && i < src.length; i++) {
+    if (src[i] === "\n") line++;
+  }
+  return line;
+}
+function splitSqlStatements(sql) {
+  const src = String(sql || "");
+  const n = src.length;
+  const statements = [];
+  let stmtStart = 0;
+  let i = 0;
+  let inTriggerBlock = false;
+  let caseDepth = 0;
+  let stmtTokens = [];
+  const pushStatement = (endOffset) => {
+    const raw = src.slice(stmtStart, endOffset);
+    const trimmed = raw.trim();
+    const meaningful = stripLeadingCommentsAndWhitespace(trimmed).trim();
+    if (meaningful.length > 0) {
+      let realStart = stmtStart;
+      while (realStart < endOffset && /\s/.test(src[realStart])) realStart++;
+      let realEnd = endOffset;
+      while (realEnd > realStart && /\s/.test(src[realEnd - 1])) realEnd--;
+      statements.push({
+        index: statements.length,
+        sql: trimmed,
+        startOffset: realStart,
+        endOffset: realEnd,
+        startLine: countLineAt(src, realStart),
+        endLine: countLineAt(src, Math.max(realStart, realEnd - 1)),
+        type: classifyStatementType(trimmed)
+      });
+    }
+    stmtStart = endOffset + 1;
+    inTriggerBlock = false;
+    caseDepth = 0;
+    stmtTokens = [];
+  };
+  while (i < n) {
+    const ch = src[i];
+    if (ch === "-" && src[i + 1] === "-") {
+      i += 2;
+      while (i < n && src[i] !== "\n") i++;
+      continue;
+    }
+    if (ch === "/" && src[i + 1] === "*") {
+      i += 2;
+      while (i < n && !(src[i] === "*" && src[i + 1] === "/")) i++;
+      i = Math.min(n, i + 2);
+      continue;
+    }
+    if (ch === "'") {
+      i++;
+      while (i < n) {
+        if (src[i] === "'" && src[i + 1] === "'") {
+          i += 2;
+          continue;
+        }
+        if (src[i] === "'") {
+          i++;
+          break;
+        }
+        i++;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      i++;
+      while (i < n) {
+        if (src[i] === '"' && src[i + 1] === '"') {
+          i += 2;
+          continue;
+        }
+        if (src[i] === '"') {
+          i++;
+          break;
+        }
+        i++;
+      }
+      continue;
+    }
+    if (ch === "`") {
+      i++;
+      while (i < n) {
+        if (src[i] === "`" && src[i + 1] === "`") {
+          i += 2;
+          continue;
+        }
+        if (src[i] === "`") {
+          i++;
+          break;
+        }
+        i++;
+      }
+      continue;
+    }
+    if (ch === "[") {
+      i++;
+      while (i < n && src[i] !== "]") i++;
+      if (i < n) i++;
+      continue;
+    }
+    if (/[a-zA-Z_]/.test(ch)) {
+      const start = i;
+      i++;
+      while (i < n && /[a-zA-Z0-9_]/.test(src[i])) i++;
+      const word = src.slice(start, i).toLowerCase();
+      if (stmtTokens.length < 6) stmtTokens.push(word);
+      const isCreateTrigger = stmtTokens[0] === "create" && (stmtTokens[1] === "trigger" || (stmtTokens[1] === "temp" || stmtTokens[1] === "temporary") && stmtTokens[2] === "trigger");
+      if (isCreateTrigger) {
+        if (word === "begin" && !inTriggerBlock) {
+          inTriggerBlock = true;
+          caseDepth = 0;
+        } else if (inTriggerBlock) {
+          if (word === "case") {
+            caseDepth++;
+          } else if (word === "end") {
+            if (caseDepth > 0) {
+              caseDepth--;
+            } else {
+              inTriggerBlock = false;
+            }
+          }
+        }
+      }
+      continue;
+    }
+    if (ch === ";" && !inTriggerBlock) {
+      pushStatement(i);
+      i++;
+      continue;
+    }
+    i++;
+  }
+  if (stmtStart < n) {
+    pushStatement(n);
+  }
+  return statements;
+}
+function serializeCellValue(value, { fullBlob = false } = {}) {
+  if (value === null || value === void 0) return null;
+  if (value instanceof Uint8Array || Buffer.isBuffer(value)) {
+    const buf = Buffer.isBuffer(value) ? value : Buffer.from(value.buffer, value.byteOffset, value.byteLength);
+    const previewBytes = buf.subarray(0, 16);
+    const previewHex = Array.from(previewBytes, (b) => b.toString(16).padStart(2, "0")).join(" ");
+    const truncated = !fullBlob && buf.length > MAX_PREVIEW_BLOB_BYTES;
+    const outBuf = truncated ? buf.subarray(0, MAX_PREVIEW_BLOB_BYTES) : buf;
+    return {
+      __sqliteType: "blob",
+      byteLength: buf.length,
+      preview: `BLOB (${buf.length} B)${buf.length > 0 ? ` \xB7 ${previewHex}${buf.length > 16 ? " \u2026" : ""}` : ""}`,
+      hex: Array.from(outBuf, (b) => b.toString(16).padStart(2, "0")).join(" "),
+      base64: outBuf.toString("base64"),
+      truncated
+    };
+  }
+  if (typeof value === "bigint") {
+    const asNum = Number(value);
+    return Number.isSafeInteger(asNum) ? asNum : value.toString();
+  }
+  return value;
+}
+function coerceCellInput(value, kind = "auto") {
+  if (kind === "null" || value === null || value === void 0) return null;
+  if (typeof value === "object" && value.__sqliteType === "blob") {
+    if (typeof value.base64 === "string") return Buffer.from(value.base64, "base64");
+    if (typeof value.hex === "string") return parseHexToBuffer(value.hex);
+  }
+  if (kind === "blob") {
+    if (value instanceof Uint8Array || Buffer.isBuffer(value)) return Buffer.from(value);
+    const s = String(value).trim();
+    if (s.startsWith("base64:")) return Buffer.from(s.slice(7), "base64");
+    return parseHexToBuffer(s);
+  }
+  if (kind === "number") {
+    const n = Number(value);
+    if (!Number.isFinite(n)) throw new Error(`Invalid numeric value: "${value}"`);
+    return n;
+  }
+  if (kind === "boolean") {
+    if (typeof value === "boolean") return value ? 1 : 0;
+    const s = String(value).trim().toLowerCase();
+    if (s === "true" || s === "1" || s === "yes") return 1;
+    if (s === "false" || s === "0" || s === "no") return 0;
+    throw new Error(`Invalid boolean value: "${value}"`);
+  }
+  if (kind === "json") {
+    const s = typeof value === "string" ? value : JSON.stringify(value);
+    JSON.parse(s);
+    return s;
+  }
+  if (kind === "text") {
+    return String(value);
+  }
+  if (typeof value === "boolean") return value ? 1 : 0;
+  if (typeof value === "number" || typeof value === "string") return value;
+  if (value instanceof Uint8Array || Buffer.isBuffer(value)) return Buffer.from(value);
+  return JSON.stringify(value);
+}
+function parseHexToBuffer(hexStr) {
+  const clean = String(hexStr || "").replace(/^0x/i, "").replace(/[\s,:-]+/g, "");
+  if (clean.length === 0) return Buffer.alloc(0);
+  if (clean.length % 2 !== 0 || !/^[0-9a-fA-F]+$/.test(clean)) {
+    throw new Error("Invalid hex byte sequence (must contain even number of 0-9 / A-F characters).");
+  }
+  return Buffer.from(clean, "hex");
+}
+function openDb(dbPath, { readOnly = true } = {}) {
+  const DatabaseSync = getDatabaseSync();
+  const db = new DatabaseSync(dbPath, { readOnly, timeout: 3e3 });
+  return db;
+}
+function withDb(dbPath, opts, fn) {
+  const db = openDb(dbPath, opts);
+  try {
+    return fn(db);
+  } finally {
+    try {
+      db.close();
+    } catch {
+    }
+  }
+}
+function getSchemaTableName(schema) {
+  return schema === "temp" ? "sqlite_temp_master" : `${quoteSqlIdentifier(schema)}.sqlite_master`;
+}
+function readSinglePragma(db, pragmaSql, fallback = null) {
+  try {
+    const row = db.prepare(pragmaSql).get();
+    if (!row) return fallback;
+    const vals = Object.values(row);
+    return vals.length > 0 ? vals[0] : fallback;
+  } catch {
+    return fallback;
+  }
+}
+function extractColumnNames(stmt, rows) {
+  try {
+    if (typeof stmt.columns === "function") {
+      const cols = stmt.columns();
+      if (Array.isArray(cols) && cols.length > 0) {
+        return cols.map((c) => c.name);
+      }
+    }
+  } catch {
+  }
+  if (Array.isArray(rows) && rows.length > 0 && rows[0] && typeof rows[0] === "object") {
+    return Object.keys(rows[0]);
+  }
+  return [];
+}
+function inspectDatabase(dbPath, { includeRowCounts = true } = {}) {
+  return withDb(dbPath, { readOnly: true }, (db) => {
+    const dbList = db.prepare("PRAGMA database_list").all();
+    const pageSize = Number(readSinglePragma(db, "PRAGMA page_size", 4096)) || 4096;
+    const pageCount = Number(readSinglePragma(db, "PRAGMA page_count", 0)) || 0;
+    const journalMode = String(readSinglePragma(db, "PRAGMA journal_mode", "delete") || "delete");
+    const foreignKeys = Boolean(Number(readSinglePragma(db, "PRAGMA foreign_keys", 0)));
+    const userVersion = Number(readSinglePragma(db, "PRAGMA user_version", 0)) || 0;
+    const encoding = String(readSinglePragma(db, "PRAGMA encoding", "UTF-8") || "UTF-8");
+    const schemas = [];
+    for (const d2 of dbList) {
+      const schemaName = String(d2.name || "main");
+      const master = getSchemaTableName(schemaName);
+      let items = [];
+      try {
+        items = db.prepare(
+          `SELECT type, name, tbl_name, sql FROM ${master}
+             WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%'
+             ORDER BY CASE type WHEN 'table' THEN 0 ELSE 1 END, name COLLATE NOCASE ASC`
+        ).all();
+      } catch {
+        items = [];
+      }
+      const tables = [];
+      const views = [];
+      for (const item of items) {
+        const entityName = String(item.name);
+        const type = item.type === "view" ? "view" : "table";
+        const ddl = String(item.sql || "");
+        const isWithoutRowid = /\bWITHOUT\s+ROWID\b/i.test(ddl);
+        let rowCount = null;
+        if (includeRowCounts) {
+          try {
+            const cntRow = db.prepare(`SELECT COUNT(*) AS cnt FROM ${qualifyEntityName(schemaName, entityName)}`).get();
+            rowCount = Number(cntRow?.cnt ?? 0);
+          } catch {
+            rowCount = null;
+          }
+        }
+        const entry = {
+          schema: schemaName,
+          name: entityName,
+          type,
+          rowCount,
+          isWithoutRowid,
+          sql: ddl
+        };
+        if (type === "table") tables.push(entry);
+        else views.push(entry);
+      }
+      schemas.push({
+        name: schemaName,
+        file: d2.file || "",
+        tables,
+        views
+      });
+    }
+    return {
+      schemas,
+      meta: {
+        pageSize,
+        pageCount,
+        estimatedSizeBytes: pageSize * pageCount,
+        journalMode,
+        foreignKeys,
+        userVersion,
+        encoding
+      }
+    };
+  });
+}
+function getEntityStructureFromDb(db, schema, entity) {
+  const schemaName = String(schema || "main").trim() || "main";
+  const master = getSchemaTableName(schemaName);
+  const metaRow = db.prepare(`SELECT type, name, sql FROM ${master} WHERE name = ? AND type IN ('table', 'view')`).get(entity);
+  if (!metaRow) {
+    throw new Error(`Entity "${schemaName}.${entity}" not found.`);
+  }
+  const entityType = metaRow.type === "view" ? "view" : "table";
+  const ddl = String(metaRow.sql || "");
+  const isWithoutRowid = /\bWITHOUT\s+ROWID\b/i.test(ddl);
+  let rawCols = [];
+  try {
+    rawCols = db.prepare(`PRAGMA ${quoteSqlIdentifier(schemaName)}.table_xinfo(${quoteSqlIdentifier(entity)})`).all();
+  } catch {
+    rawCols = db.prepare(`PRAGMA ${quoteSqlIdentifier(schemaName)}.table_info(${quoteSqlIdentifier(entity)})`).all();
+  }
+  const columns = rawCols.map((c) => {
+    const hidden = Number(c.hidden || 0);
+    const pk = Number(c.pk || 0);
+    return {
+      cid: Number(c.cid),
+      name: String(c.name),
+      type: String(c.type || ""),
+      notnull: Boolean(c.notnull),
+      defaultValue: c.dflt_value ?? null,
+      pk,
+      hidden,
+      generated: hidden === 2 || hidden === 3,
+      editable: entityType === "table" && hidden === 0
+    };
+  });
+  const pkColumns = columns.filter((c) => c.pk > 0).sort((a, b) => a.pk - b.pk).map((c) => c.name);
+  let foreignKeys = [];
+  if (entityType === "table") {
+    try {
+      const fks = db.prepare(`PRAGMA ${quoteSqlIdentifier(schemaName)}.foreign_key_list(${quoteSqlIdentifier(entity)})`).all();
+      foreignKeys = fks.map((fk) => ({
+        id: Number(fk.id),
+        seq: Number(fk.seq),
+        table: String(fk.table),
+        from: String(fk.from),
+        to: fk.to ? String(fk.to) : null,
+        onUpdate: String(fk.on_update || "NO ACTION"),
+        onDelete: String(fk.on_delete || "NO ACTION"),
+        match: String(fk.match || "NONE")
+      }));
+    } catch {
+      foreignKeys = [];
+    }
+  }
+  let indexes = [];
+  if (entityType === "table") {
+    try {
+      const idxList = db.prepare(`PRAGMA ${quoteSqlIdentifier(schemaName)}.index_list(${quoteSqlIdentifier(entity)})`).all();
+      indexes = idxList.map((idx) => {
+        const idxName = String(idx.name);
+        let idxCols = [];
+        try {
+          idxCols = db.prepare(`PRAGMA ${quoteSqlIdentifier(schemaName)}.index_info(${quoteSqlIdentifier(idxName)})`).all().sort((a, b) => Number(a.seqno) - Number(b.seqno)).map((ic) => ic.name != null ? String(ic.name) : "<expr>");
+        } catch {
+          idxCols = [];
+        }
+        return {
+          name: idxName,
+          unique: Boolean(idx.unique),
+          origin: String(idx.origin || "c"),
+          partial: Boolean(idx.partial),
+          columns: idxCols
+        };
+      });
+    } catch {
+      indexes = [];
+    }
+  }
+  let triggers = [];
+  try {
+    triggers = db.prepare(`SELECT name, sql FROM ${master} WHERE type = 'trigger' AND tbl_name = ? ORDER BY name ASC`).all(entity).map((t) => ({ name: String(t.name), sql: String(t.sql || "") }));
+  } catch {
+    triggers = [];
+  }
+  let rowIdentity;
+  if (entityType === "view") {
+    rowIdentity = { mode: "readonly", reason: "Views are read-only" };
+  } else if (pkColumns.length > 0) {
+    rowIdentity = { mode: "primary_key", columns: pkColumns };
+  } else if (!isWithoutRowid) {
+    const colSet = new Set(columns.map((c) => c.name.toLowerCase()));
+    const rowidAlias = !colSet.has("rowid") ? "rowid" : !colSet.has("_rowid_") ? "_rowid_" : !colSet.has("oid") ? "oid" : null;
+    if (rowidAlias) {
+      rowIdentity = { mode: "rowid", rowidColumn: rowidAlias, hiddenAlias: HIDDEN_ROWID_COLUMN };
+    } else {
+      rowIdentity = { mode: "readonly", reason: "Table shadows rowid, _rowid_, and oid without a primary key" };
+    }
+  } else {
+    rowIdentity = { mode: "readonly", reason: "WITHOUT ROWID table without a primary key" };
+  }
+  return {
+    schema: schemaName,
+    name: entity,
+    type: entityType,
+    sql: ddl,
+    isWithoutRowid,
+    columns,
+    primaryKeyColumns: pkColumns,
+    foreignKeys,
+    indexes,
+    triggers,
+    rowIdentity
+  };
+}
+function inspectEntityStructure(dbPath, schema = "main", entity) {
+  return withDb(dbPath, { readOnly: true }, (db) => getEntityStructureFromDb(db, schema, entity));
+}
+function browseEntity(dbPath, {
+  schema = "main",
+  entity,
+  limit = 100,
+  offset = 0,
+  sortColumn = null,
+  sortDirection = "asc",
+  whereClause = "",
+  search = ""
+} = {}) {
+  const t0 = performance.now();
+  const safeLimit = Math.min(1e3, Math.max(1, Number(limit) || 100));
+  const safeOffset = Math.max(0, Number(offset) || 0);
+  return withDb(dbPath, { readOnly: true }, (db) => {
+    const structure = getEntityStructureFromDb(db, schema, entity);
+    const qualified = qualifyEntityName(structure.schema, structure.name);
+    const visibleCols = structure.columns.filter((c) => c.hidden === 0 || c.hidden === 2 || c.hidden === 3);
+    const colNameSet = new Set(visibleCols.map((c) => c.name));
+    const selectParts = [];
+    if (structure.rowIdentity.mode === "rowid") {
+      selectParts.push(`${structure.rowIdentity.rowidColumn} AS ${quoteSqlIdentifier(HIDDEN_ROWID_COLUMN)}`);
+    }
+    if (visibleCols.length > 0) {
+      for (const c of visibleCols) selectParts.push(quoteSqlIdentifier(c.name));
+    } else {
+      selectParts.push("*");
+    }
+    const whereParts = [];
+    const params = [];
+    const trimmedWhere = String(whereClause || "").trim();
+    if (trimmedWhere) {
+      whereParts.push(`(${trimmedWhere})`);
+    }
+    const trimmedSearch = String(search || "").trim();
+    if (trimmedSearch && visibleCols.length > 0) {
+      const pattern = `%${trimmedSearch}%`;
+      const orParts = visibleCols.map((c) => `CAST(${quoteSqlIdentifier(c.name)} AS TEXT) LIKE ?`);
+      for (let k2 = 0; k2 < visibleCols.length; k2++) params.push(pattern);
+      whereParts.push(`(${orParts.join(" OR ")})`);
+    }
+    const whereSql = whereParts.length > 0 ? ` WHERE ${whereParts.join(" AND ")}` : "";
+    let orderSql = "";
+    if (sortColumn && colNameSet.has(sortColumn)) {
+      const dir = String(sortDirection || "asc").toLowerCase() === "desc" ? "DESC" : "ASC";
+      orderSql = ` ORDER BY ${quoteSqlIdentifier(sortColumn)} ${dir}`;
+    }
+    const countStmt = db.prepare(`SELECT COUNT(*) AS cnt FROM ${qualified}${whereSql}`);
+    const totalCount = Number(countStmt.get(...params)?.cnt ?? 0);
+    const dataSql = `SELECT ${selectParts.join(", ")} FROM ${qualified}${whereSql}${orderSql} LIMIT ? OFFSET ?`;
+    const dataStmt = db.prepare(dataSql);
+    const rawRows = dataStmt.all(...params, safeLimit, safeOffset);
+    const rows = rawRows.map((row) => {
+      const out = {};
+      for (const [k2, v2] of Object.entries(row)) {
+        out[k2] = serializeCellValue(v2);
+      }
+      return out;
+    });
+    const durationMs = Math.round((performance.now() - t0) * 100) / 100;
+    return {
+      schema: structure.schema,
+      entity: structure.name,
+      entityType: structure.type,
+      columns: visibleCols,
+      rows,
+      totalCount,
+      limit: safeLimit,
+      offset: safeOffset,
+      hasMore: safeOffset + rows.length < totalCount,
+      rowIdentity: structure.rowIdentity,
+      structure,
+      durationMs
+    };
+  });
+}
+function buildRowIdentityWhere(structure, rowKey) {
+  const id = structure.rowIdentity;
+  if (!id || id.mode === "readonly") {
+    throw new Error(id?.reason || `Entity "${structure.name}" does not support row mutations.`);
+  }
+  if (!rowKey || typeof rowKey !== "object") {
+    throw new Error("Missing rowKey identifying the target row.");
+  }
+  if (id.mode === "rowid") {
+    const rawVal = rowKey[HIDDEN_ROWID_COLUMN] ?? rowKey[id.rowidColumn] ?? rowKey.rowid;
+    if (rawVal === void 0 || rawVal === null) {
+      throw new Error(`Missing rowid in rowKey (${HIDDEN_ROWID_COLUMN}).`);
+    }
+    return { sql: `${id.rowidColumn} = ?`, params: [coerceCellInput(rawVal, "number")] };
+  }
+  const clauses = [];
+  const params = [];
+  for (const pkCol of id.columns) {
+    if (!(pkCol in rowKey)) {
+      throw new Error(`Missing primary key column "${pkCol}" in rowKey.`);
+    }
+    const v2 = rowKey[pkCol];
+    if (v2 === null || v2 === void 0) {
+      clauses.push(`${quoteSqlIdentifier(pkCol)} IS NULL`);
+    } else {
+      clauses.push(`${quoteSqlIdentifier(pkCol)} = ?`);
+      params.push(coerceCellInput(v2, "auto"));
+    }
+  }
+  return { sql: clauses.join(" AND "), params };
+}
+function updateRow(dbPath, { schema = "main", entity, rowKey, changes } = {}) {
+  return withDb(dbPath, { readOnly: false }, (db) => {
+    const structure = getEntityStructureFromDb(db, schema, entity);
+    const colMap = new Map(structure.columns.map((c) => [c.name, c]));
+    const { sql: whereSql, params: whereParams } = buildRowIdentityWhere(structure, rowKey);
+    const changeList = Array.isArray(changes) ? changes : Object.entries(changes || {}).map(
+      ([column, spec]) => spec && typeof spec === "object" && ("value" in spec || "kind" in spec) ? { column, value: spec.value, kind: spec.kind } : { column, value: spec, kind: "auto" }
+    );
+    if (changeList.length === 0) {
+      throw new Error("No column changes provided.");
+    }
+    const setParts = [];
+    const setParams = [];
+    for (const ch of changeList) {
+      const col = colMap.get(ch.column);
+      if (!col) throw new Error(`Unknown column "${ch.column}" on "${structure.name}".`);
+      if (!col.editable) throw new Error(`Column "${ch.column}" is generated or read-only.`);
+      setParts.push(`${quoteSqlIdentifier(ch.column)} = ?`);
+      setParams.push(coerceCellInput(ch.value, ch.kind || "auto"));
+    }
+    const qualified = qualifyEntityName(structure.schema, structure.name);
+    const sql = `UPDATE ${qualified} SET ${setParts.join(", ")} WHERE ${whereSql}`;
+    const info = db.prepare(sql).run(...setParams, ...whereParams);
+    return {
+      ok: true,
+      changes: Number(info?.changes ?? 0),
+      mutated: Number(info?.changes ?? 0) > 0
+    };
+  });
+}
+function insertRow(dbPath, { schema = "main", entity, values = {} } = {}) {
+  return withDb(dbPath, { readOnly: false }, (db) => {
+    const structure = getEntityStructureFromDb(db, schema, entity);
+    if (structure.type !== "table") {
+      throw new Error(`Cannot insert into view "${structure.name}".`);
+    }
+    const colMap = new Map(structure.columns.map((c) => [c.name, c]));
+    const entries = Array.isArray(values) ? values : Object.entries(values || {}).map(
+      ([column, spec]) => spec && typeof spec === "object" && ("value" in spec || "kind" in spec) ? { column, value: spec.value, kind: spec.kind } : { column, value: spec, kind: "auto" }
+    );
+    const qualified = qualifyEntityName(structure.schema, structure.name);
+    if (entries.length === 0) {
+      const info2 = db.prepare(`INSERT INTO ${qualified} DEFAULT VALUES`).run();
+      return {
+        ok: true,
+        changes: Number(info2?.changes ?? 1),
+        lastInsertRowid: serializeCellValue(info2?.lastInsertRowid ?? null),
+        mutated: true
+      };
+    }
+    const cols = [];
+    const placeholders = [];
+    const params = [];
+    for (const item of entries) {
+      const col = colMap.get(item.column);
+      if (!col) throw new Error(`Unknown column "${item.column}" on "${structure.name}".`);
+      if (!col.editable) throw new Error(`Column "${item.column}" is generated or read-only.`);
+      cols.push(quoteSqlIdentifier(item.column));
+      placeholders.push("?");
+      params.push(coerceCellInput(item.value, item.kind || "auto"));
+    }
+    const sql = `INSERT INTO ${qualified} (${cols.join(", ")}) VALUES (${placeholders.join(", ")})`;
+    const info = db.prepare(sql).run(...params);
+    return {
+      ok: true,
+      changes: Number(info?.changes ?? 1),
+      lastInsertRowid: serializeCellValue(info?.lastInsertRowid ?? null),
+      mutated: true
+    };
+  });
+}
+function deleteRow(dbPath, { schema = "main", entity, rowKey } = {}) {
+  return withDb(dbPath, { readOnly: false }, (db) => {
+    const structure = getEntityStructureFromDb(db, schema, entity);
+    const { sql: whereSql, params: whereParams } = buildRowIdentityWhere(structure, rowKey);
+    const qualified = qualifyEntityName(structure.schema, structure.name);
+    const info = db.prepare(`DELETE FROM ${qualified} WHERE ${whereSql}`).run(...whereParams);
+    return {
+      ok: true,
+      changes: Number(info?.changes ?? 0),
+      mutated: Number(info?.changes ?? 0) > 0
+    };
+  });
+}
+function dropEntity(dbPath, { schema = "main", entity, disableForeignKeys = false } = {}) {
+  return withDb(dbPath, { readOnly: false }, (db) => {
+    const structure = getEntityStructureFromDb(db, schema, entity);
+    const prevFk = Number(readSinglePragma(db, "PRAGMA foreign_keys", 0));
+    try {
+      if (disableForeignKeys) db.exec("PRAGMA foreign_keys = OFF");
+      const keyword = structure.type === "view" ? "VIEW" : "TABLE";
+      db.exec(`DROP ${keyword} ${qualifyEntityName(structure.schema, structure.name)}`);
+      return { ok: true, dropped: { schema: structure.schema, name: structure.name, type: structure.type }, mutated: true };
+    } finally {
+      if (disableForeignKeys) {
+        try {
+          db.exec(`PRAGMA foreign_keys = ${prevFk ? "ON" : "OFF"}`);
+        } catch {
+        }
+      }
+    }
+  });
+}
+function dropAllEntities(dbPath, { schema = "main", disableForeignKeys = true } = {}) {
+  return withDb(dbPath, { readOnly: false }, (db) => {
+    const schemaName = String(schema || "main").trim() || "main";
+    const master = getSchemaTableName(schemaName);
+    const items = db.prepare(`SELECT type, name FROM ${master} WHERE type IN ('view', 'table') AND name NOT LIKE 'sqlite_%'`).all();
+    const views = items.filter((i) => i.type === "view").map((i) => String(i.name));
+    const tables = items.filter((i) => i.type === "table").map((i) => String(i.name));
+    const prevFk = Number(readSinglePragma(db, "PRAGMA foreign_keys", 0));
+    try {
+      if (disableForeignKeys) db.exec("PRAGMA foreign_keys = OFF");
+      for (const v2 of views) {
+        db.exec(`DROP VIEW IF EXISTS ${qualifyEntityName(schemaName, v2)}`);
+      }
+      for (const t of tables) {
+        db.exec(`DROP TABLE IF EXISTS ${qualifyEntityName(schemaName, t)}`);
+      }
+      return {
+        ok: true,
+        schema: schemaName,
+        droppedViews: views,
+        droppedTables: tables,
+        mutated: views.length > 0 || tables.length > 0
+      };
+    } finally {
+      if (disableForeignKeys) {
+        try {
+          db.exec(`PRAGMA foreign_keys = ${prevFk ? "ON" : "OFF"}`);
+        } catch {
+        }
+      }
+    }
+  });
+}
+function executeScript(dbPath, sql, { readOnly = false, params = [], maxRowsPerResult = DEFAULT_MAX_QUERY_ROWS } = {}) {
+  const statements = splitSqlStatements(sql);
+  if (statements.length === 0) {
+    throw new Error("No executable SQL statements found.");
+  }
+  const allReadOnly = statements.every((s) => isReadOnlyStatement(s.sql));
+  const openReadOnly = readOnly || allReadOnly;
+  const maxRows = Math.min(5e3, Math.max(1, Number(maxRowsPerResult) || DEFAULT_MAX_QUERY_ROWS));
+  return withDb(dbPath, { readOnly: openReadOnly }, (db) => {
+    const completedResults = [];
+    let mutated = false;
+    let failedStatementIndex = null;
+    let errorInfo = null;
+    const scriptStart = performance.now();
+    for (const stmtMeta of statements) {
+      const t0 = performance.now();
+      const bindParams = statements.length === 1 && Array.isArray(params) ? params : [];
+      try {
+        const stmt = db.prepare(stmtMeta.sql);
+        const returnsRows = stmtMeta.type === "select" || stmtMeta.type === "explain" || stmtMeta.type === "pragma" || stmtMeta.type === "with" && isReadOnlyStatement(stmtMeta.sql) || /\bRETURNING\b/i.test(stmtMeta.sql);
+        if (returnsRows) {
+          let rows = [];
+          let truncated = false;
+          let columns = [];
+          try {
+            const allRows = stmt.all(...bindParams);
+            columns = extractColumnNames(stmt, allRows);
+            if (allRows.length > maxRows) {
+              truncated = true;
+              rows = allRows.slice(0, maxRows);
+            } else {
+              rows = allRows;
+            }
+            rows = rows.map((r2) => {
+              const out = {};
+              for (const [k2, v2] of Object.entries(r2)) out[k2] = serializeCellValue(v2);
+              return out;
+            });
+          } catch (innerErr) {
+            if (stmtMeta.type === "pragma") {
+              const info = stmt.run(...bindParams);
+              if (!isReadOnlyStatement(stmtMeta.sql)) mutated = true;
+              completedResults.push({
+                index: stmtMeta.index,
+                sql: stmtMeta.sql,
+                type: stmtMeta.type,
+                startLine: stmtMeta.startLine,
+                endLine: stmtMeta.endLine,
+                durationMs: Math.round((performance.now() - t0) * 100) / 100,
+                columns: [],
+                rows: [],
+                rowCount: 0,
+                truncated: false,
+                changes: Number(info?.changes ?? 0),
+                lastInsertRowid: null
+              });
+              continue;
+            }
+            throw innerErr;
+          }
+          if (!isReadOnlyStatement(stmtMeta.sql)) mutated = true;
+          completedResults.push({
+            index: stmtMeta.index,
+            sql: stmtMeta.sql,
+            type: stmtMeta.type,
+            startLine: stmtMeta.startLine,
+            endLine: stmtMeta.endLine,
+            durationMs: Math.round((performance.now() - t0) * 100) / 100,
+            columns,
+            rows,
+            rowCount: rows.length,
+            truncated,
+            changes: 0,
+            lastInsertRowid: null
+          });
+        } else {
+          if (readOnly) {
+            throw new Error(`Write statement (${stmtMeta.type.toUpperCase()}) is blocked in read-only mode.`);
+          }
+          const info = stmt.run(...bindParams);
+          if (stmtMeta.type !== "transaction") mutated = true;
+          completedResults.push({
+            index: stmtMeta.index,
+            sql: stmtMeta.sql,
+            type: stmtMeta.type,
+            startLine: stmtMeta.startLine,
+            endLine: stmtMeta.endLine,
+            durationMs: Math.round((performance.now() - t0) * 100) / 100,
+            columns: [],
+            rows: [],
+            rowCount: 0,
+            truncated: false,
+            changes: Number(info?.changes ?? 0),
+            lastInsertRowid: serializeCellValue(info?.lastInsertRowid ?? null)
+          });
+        }
+      } catch (err) {
+        failedStatementIndex = stmtMeta.index;
+        errorInfo = {
+          message: err?.message || String(err),
+          line: stmtMeta.startLine,
+          endLine: stmtMeta.endLine,
+          statementIndex: stmtMeta.index,
+          sql: stmtMeta.sql
+        };
+        break;
+      }
+    }
+    return {
+      ok: errorInfo === null,
+      statementsCount: statements.length,
+      completedResults,
+      failedStatementIndex,
+      error: errorInfo,
+      mutated,
+      totalDurationMs: Math.round((performance.now() - scriptStart) * 100) / 100
+    };
+  });
+}
+function escapeCsvCell(val) {
+  if (val === null || val === void 0) return "";
+  if (typeof val === "object" && val.__sqliteType === "blob") {
+    return `"${val.hex || ""}"`;
+  }
+  const s = typeof val === "object" ? JSON.stringify(val) : String(val);
+  if (/[",\r\n]/.test(s)) {
+    return `"${s.replace(/"/g, '""')}"`;
+  }
+  return s;
+}
+function exportEntity(dbPath, { schema = "main", entity, format = "json", whereClause = "", sortColumn = null, sortDirection = "asc", limit = 5e3 } = {}) {
+  const safeLimit = Math.min(2e4, Math.max(1, Number(limit) || 5e3));
+  const res = browseEntity(dbPath, {
+    schema,
+    entity,
+    limit: safeLimit,
+    offset: 0,
+    sortColumn,
+    sortDirection,
+    whereClause
+  });
+  const colNames = res.columns.map((c) => c.name);
+  const cleanRows = res.rows.map((r2) => {
+    const out = {};
+    for (const c of colNames) out[c] = r2[c];
+    return out;
+  });
+  if (format === "csv") {
+    const header = colNames.map(escapeCsvCell).join(",");
+    const body = cleanRows.map((r2) => colNames.map((c) => escapeCsvCell(r2[c])).join(",")).join("\n");
+    return {
+      format: "csv",
+      mimeType: "text/csv",
+      filename: `${entity}.csv`,
+      rowCount: cleanRows.length,
+      totalCount: res.totalCount,
+      truncated: cleanRows.length < res.totalCount,
+      content: `${header}
+${body}`
+    };
+  }
+  return {
+    format: "json",
+    mimeType: "application/json",
+    filename: `${entity}.json`,
+    rowCount: cleanRows.length,
+    totalCount: res.totalCount,
+    truncated: cleanRows.length < res.totalCount,
+    content: JSON.stringify(cleanRows, null, 2)
+  };
+}
+
+// server/storage_parsers.mjs
+import crypto5 from "node:crypto";
+import fs6 from "node:fs/promises";
+import path5 from "node:path";
+var MAX_STRING_PREVIEW_CODE_POINTS = 256;
+var MAX_BUFFER_PREVIEW_BYTES = 16;
+var STORAGE_SNAPSHOT_VERSION = 1;
+var STORAGE_SNAPSHOT_PLUGIN = "@rozenite/storage-plugin";
+function md5Hex(input) {
+  return crypto5.createHash("md5").update(String(input), "utf8").digest("hex");
+}
+function getUtf8ByteLength(str) {
+  return Buffer.byteLength(String(str ?? ""), "utf8");
+}
+function sliceCodePoints(str, maxPoints) {
+  const s = String(str ?? "");
+  let count = 0;
+  let end = 0;
+  for (const ch of s) {
+    if (count >= maxPoints) {
+      return { text: s.slice(0, end), truncated: true };
+    }
+    count++;
+    end += ch.length;
+  }
+  return { text: s, truncated: false };
+}
+function normalizeBufferValue(val) {
+  if (Array.isArray(val)) return val.map((b) => Number(b) & 255);
+  if (val instanceof Uint8Array || Buffer.isBuffer(val)) return Array.from(val);
+  if (typeof val === "string") {
+    const clean = val.replace(/^0x/i, "").replace(/[\s,:-]+/g, "");
+    if (!clean) return [];
+    if (clean.length % 2 === 0 && /^[0-9a-fA-F]+$/.test(clean)) {
+      return Array.from(Buffer.from(clean, "hex"));
+    }
+    return Array.from(Buffer.from(val, "base64"));
+  }
+  return [];
+}
+function toStorageEntryPreview(entry) {
+  const key = String(entry.key ?? "");
+  const type = entry.type || "string";
+  const meta = entry.meta || void 0;
+  if (type === "string") {
+    const str = String(entry.value ?? "");
+    const { text, truncated } = sliceCodePoints(str, MAX_STRING_PREVIEW_CODE_POINTS);
+    return {
+      key,
+      type: "string",
+      preview: truncated ? `${text}\u2026` : text,
+      valueSize: getUtf8ByteLength(str),
+      isTruncated: truncated,
+      ...meta ? { meta } : {}
+    };
+  }
+  if (type === "number") {
+    const n = Number(entry.value);
+    const s = Number.isFinite(n) ? String(n) : String(entry.value ?? "0");
+    return {
+      key,
+      type: "number",
+      preview: s,
+      valueSize: 8,
+      isTruncated: false,
+      ...meta ? { meta } : {}
+    };
+  }
+  if (type === "boolean") {
+    const b = Boolean(entry.value);
+    return {
+      key,
+      type: "boolean",
+      preview: b ? "true" : "false",
+      valueSize: 1,
+      isTruncated: false,
+      ...meta ? { meta } : {}
+    };
+  }
+  if (type === "buffer") {
+    const bytes = normalizeBufferValue(entry.value);
+    const head = bytes.slice(0, MAX_BUFFER_PREVIEW_BYTES);
+    const hex = head.map((b) => b.toString(16).padStart(2, "0")).join(" ");
+    const truncated = bytes.length > MAX_BUFFER_PREVIEW_BYTES;
+    return {
+      key,
+      type: "buffer",
+      preview: bytes.length === 0 ? "(empty buffer)" : `${hex}${truncated ? " \u2026" : ""}`,
+      valueSize: bytes.length,
+      isTruncated: truncated,
+      ...meta ? { meta } : {}
+    };
+  }
+  const preview = String(entry.preview ?? entry.value ?? "Encrypted");
+  return {
+    key,
+    type,
+    preview,
+    valueSize: Number(entry.valueSize || 0),
+    isTruncated: false,
+    ...meta ? { meta } : {}
+  };
+}
+function paginateStorageEntries(entries = [], { offset = 0, limit = 100, query = "", typeFilter = "all", sortBy = "key-asc" } = {}) {
+  const q = String(query || "").trim().toLowerCase();
+  const tf = String(typeFilter || "all").toLowerCase();
+  let filtered = entries.filter((e) => {
+    if (tf && tf !== "all" && String(e.type).toLowerCase() !== tf) return false;
+    if (!q) return true;
+    if (String(e.key || "").toLowerCase().includes(q)) return true;
+    if (e.type === "string" && String(e.value ?? "").toLowerCase().includes(q)) return true;
+    if (e.type === "number" && String(e.value ?? "").includes(q)) return true;
+    if (e.type === "boolean" && String(e.value ?? "").includes(q)) return true;
+    if (e.preview && String(e.preview).toLowerCase().includes(q)) return true;
+    return false;
+  });
+  const sorted = [...filtered];
+  if (sortBy === "key-desc") {
+    sorted.sort((a, b) => String(b.key).localeCompare(String(a.key)));
+  } else if (sortBy === "size-desc") {
+    sorted.sort((a, b) => toStorageEntryPreview(b).valueSize - toStorageEntryPreview(a).valueSize);
+  } else if (sortBy === "type-asc") {
+    sorted.sort((a, b) => String(a.type).localeCompare(String(b.type)) || String(a.key).localeCompare(String(b.key)));
+  } else {
+    sorted.sort((a, b) => String(a.key).localeCompare(String(b.key)));
+  }
+  const safeOffset = Math.max(0, Number(offset) || 0);
+  const safeLimit = Math.min(1e3, Math.max(1, Number(limit) || 100));
+  const slice = sorted.slice(safeOffset, safeOffset + safeLimit).map(toStorageEntryPreview);
+  return {
+    entries: slice,
+    totalCount: entries.length,
+    filteredCount: sorted.length,
+    offset: safeOffset,
+    limit: safeLimit,
+    hasMore: safeOffset + slice.length < sorted.length
+  };
+}
+function buildStorageSnapshotV1({ storage, entries }) {
+  const exportable = (entries || []).filter((e) => ["string", "number", "boolean", "buffer"].includes(e.type)).map((e) => ({
+    key: String(e.key),
+    type: e.type,
+    value: e.type === "buffer" ? normalizeBufferValue(e.value) : e.value
+  }));
+  return {
+    version: STORAGE_SNAPSHOT_VERSION,
+    plugin: STORAGE_SNAPSHOT_PLUGIN,
+    createdAt: (/* @__PURE__ */ new Date()).toISOString(),
+    storage: {
+      adapterId: storage?.adapterId || "unknown",
+      storageId: storage?.storageId || storage?.id || "default",
+      adapterName: storage?.adapterName || "Storage",
+      storageName: storage?.storageName || storage?.name || "Default",
+      capabilities: storage?.capabilities || {
+        supportedTypes: ["string", "number", "boolean", "buffer"],
+        supportsClear: true,
+        supportsDelete: true
+      }
+    },
+    entries: exportable
+  };
+}
+function parseStorageSnapshotV1(raw) {
+  const errors = [];
+  let obj = raw;
+  if (typeof raw === "string") {
+    try {
+      obj = JSON.parse(raw);
+    } catch (err) {
+      return { ok: false, errors: [`Invalid JSON: ${err.message}`], snapshot: null };
+    }
+  }
+  if (!obj || typeof obj !== "object" || Array.isArray(obj)) {
+    return { ok: false, errors: ["Snapshot root must be a JSON object."], snapshot: null };
+  }
+  if (obj.version !== 1) {
+    errors.push(`Unsupported snapshot version: ${obj.version} (expected 1).`);
+  }
+  if (obj.plugin && obj.plugin !== STORAGE_SNAPSHOT_PLUGIN) {
+    errors.push(`Unexpected snapshot plugin: ${obj.plugin}.`);
+  }
+  if (!Array.isArray(obj.entries)) {
+    errors.push("Snapshot 'entries' must be an array.");
+  }
+  const validEntries = [];
+  if (Array.isArray(obj.entries)) {
+    const seen = /* @__PURE__ */ new Set();
+    for (let i = 0; i < obj.entries.length; i++) {
+      const e = obj.entries[i];
+      if (!e || typeof e !== "object") {
+        errors.push(`Entry #${i} is not an object.`);
+        continue;
+      }
+      if (typeof e.key !== "string" || e.key.length === 0) {
+        errors.push(`Entry #${i} has an invalid key.`);
+        continue;
+      }
+      if (seen.has(e.key)) {
+        errors.push(`Duplicate key in snapshot: "${e.key}".`);
+        continue;
+      }
+      seen.add(e.key);
+      if (e.type === "string" && typeof e.value === "string") {
+        validEntries.push({ key: e.key, type: "string", value: e.value });
+      } else if (e.type === "number" && typeof e.value === "number" && Number.isFinite(e.value)) {
+        validEntries.push({ key: e.key, type: "number", value: e.value });
+      } else if (e.type === "boolean" && typeof e.value === "boolean") {
+        validEntries.push({ key: e.key, type: "boolean", value: e.value });
+      } else if (e.type === "buffer" && Array.isArray(e.value)) {
+        validEntries.push({ key: e.key, type: "buffer", value: normalizeBufferValue(e.value) });
+      } else {
+        errors.push(`Entry "${e.key}" has invalid type/value (${e.type}).`);
+      }
+    }
+  }
+  return {
+    ok: errors.length === 0,
+    errors,
+    snapshot: errors.length === 0 ? { ...obj, entries: validEntries } : null
+  };
+}
+var CRC32_TABLE = new Uint32Array(256);
+for (let i = 0; i < 256; i++) {
+  let c = i;
+  for (let k2 = 0; k2 < 8; k2++) {
+    c = (c & 1) !== 0 ? 3988292384 ^ c >>> 1 : c >>> 1;
+  }
+  CRC32_TABLE[i] = c >>> 0;
+}
+function crc32(buf) {
+  let c = 4294967295;
+  for (let i = 0; i < buf.length; i++) {
+    c = CRC32_TABLE[(c ^ buf[i]) & 255] ^ c >>> 8;
+  }
+  return (c ^ 4294967295) >>> 0;
+}
+function readVarint(buf, offset) {
+  let result = 0n;
+  let shift = 0n;
+  let pos = offset;
+  const maxPos = Math.min(buf.length, offset + 10);
+  while (pos < maxPos) {
+    const byte = buf[pos++];
+    result |= BigInt(byte & 127) << shift;
+    if ((byte & 128) === 0) {
+      return { value: result, nextOffset: pos };
+    }
+    shift += 7n;
+  }
+  return null;
+}
+function writeVarint(num) {
+  let v2 = typeof num === "bigint" ? num : BigInt(num);
+  if (v2 < 0n) {
+    v2 = BigInt.asUintN(64, v2);
+  }
+  const out = [];
+  while (v2 >= 0x80n) {
+    out.push(Number(v2 & 0x7fn | 0x80n));
+    v2 >>= 7n;
+  }
+  out.push(Number(v2));
+  return Buffer.from(out);
+}
+function isValidUtf8Text(buf, { allowEmpty = false } = {}) {
+  if (buf.length === 0) return allowEmpty;
+  let i = 0;
+  while (i < buf.length) {
+    const b = buf[i];
+    if (b === 0) return false;
+    if (b < 128) {
+      if (b < 32 && b !== 9 && b !== 10 && b !== 13) return false;
+      if (b === 127) return false;
+      i++;
+    } else if ((b & 224) === 192) {
+      if (i + 1 >= buf.length || (buf[i + 1] & 192) !== 128) return false;
+      const cp = (b & 31) << 6 | buf[i + 1] & 63;
+      if (cp < 128) return false;
+      i += 2;
+    } else if ((b & 240) === 224) {
+      if (i + 2 >= buf.length || (buf[i + 1] & 192) !== 128 || (buf[i + 2] & 192) !== 128) return false;
+      const cp = (b & 15) << 12 | (buf[i + 1] & 63) << 6 | buf[i + 2] & 63;
+      if (cp < 2048 || cp >= 55296 && cp <= 57343) return false;
+      i += 3;
+    } else if ((b & 248) === 240) {
+      if (i + 3 >= buf.length || (buf[i + 1] & 192) !== 128 || (buf[i + 2] & 192) !== 128 || (buf[i + 3] & 192) !== 128) {
+        return false;
+      }
+      const cp = (b & 7) << 18 | (buf[i + 1] & 63) << 12 | (buf[i + 2] & 63) << 6 | buf[i + 3] & 63;
+      if (cp < 65536 || cp > 1114111) return false;
+      i += 4;
+    } else {
+      return false;
+    }
+  }
+  return true;
+}
+function parseMmkvMeta(crcBuf) {
+  if (!crcBuf || crcBuf.length < 28) {
+    return {
+      crcDigest: 0,
+      version: 0,
+      sequence: 0,
+      iv: Buffer.alloc(16),
+      hasIv: false,
+      actualSize: 0,
+      hasActualSize: false,
+      lastActualSize: 0,
+      lastCRCDigest: 0,
+      flags: 0n,
+      enableKeyExpire: false,
+      rawLength: crcBuf?.length || 0
+    };
+  }
+  const crcDigest = crcBuf.readUInt32LE(0);
+  const version2 = crcBuf.readUInt32LE(4);
+  const sequence = crcBuf.readUInt32LE(8);
+  const iv = Buffer.from(crcBuf.subarray(12, 28));
+  const hasIv = iv.some((b) => b !== 0);
+  const hasActualSize = version2 >= 3 && crcBuf.length >= 32;
+  const actualSize = hasActualSize ? crcBuf.readUInt32LE(28) : 0;
+  const lastActualSize = crcBuf.length >= 36 ? crcBuf.readUInt32LE(32) : 0;
+  const lastCRCDigest = crcBuf.length >= 40 ? crcBuf.readUInt32LE(36) : 0;
+  const flags = version2 >= 4 && crcBuf.length >= 112 ? crcBuf.readBigUInt64LE(104) : 0n;
+  const enableKeyExpire = Boolean(flags & 1n);
+  return {
+    crcDigest,
+    version: version2,
+    sequence,
+    iv,
+    hasIv,
+    actualSize,
+    hasActualSize,
+    lastActualSize,
+    lastCRCDigest,
+    flags,
+    enableKeyExpire,
+    rawLength: crcBuf.length
+  };
+}
+function makeMmkvAesKey(keyStr) {
+  const raw = Buffer.from(String(keyStr || ""), "utf8");
+  if (raw.length > 16) {
+    const k162 = Buffer.alloc(16);
+    raw.copy(k162, 0, 0, 16);
+    return { algo: "aes-128-cfb", key: k162 };
+  }
+  const k16 = Buffer.alloc(16);
+  raw.copy(k16, 0, 0, Math.min(raw.length, 16));
+  return { algo: "aes-128-cfb", key: k16 };
+}
+function decryptMmkvBytes(payloadBuf, keyStr, ivBuf) {
+  const { algo, key } = makeMmkvAesKey(keyStr);
+  const iv = Buffer.alloc(16);
+  if (ivBuf) ivBuf.copy(iv, 0, 0, Math.min(ivBuf.length, 16));
+  const decipher = crypto5.createDecipheriv(algo, key, iv);
+  return Buffer.concat([decipher.update(payloadBuf), decipher.final()]);
+}
+function encryptMmkvBytes(payloadBuf, keyStr, ivBuf) {
+  const { algo, key } = makeMmkvAesKey(keyStr);
+  const iv = Buffer.alloc(16);
+  if (ivBuf) ivBuf.copy(iv, 0, 0, Math.min(ivBuf.length, 16));
+  const cipher = crypto5.createCipheriv(algo, key, iv);
+  return Buffer.concat([cipher.update(payloadBuf), cipher.final()]);
+}
+function decodeMmkvRawValue(rawVal) {
+  if (!rawVal || rawVal.length === 0) {
+    return { type: "string", value: "", meta: { mmkvEncoding: "empty" } };
+  }
+  if (rawVal.length === 1 && (rawVal[0] === 0 || rawVal[0] === 1)) {
+    return {
+      type: "boolean",
+      value: rawVal[0] === 1,
+      meta: { mmkvEncoding: "bool", rawHex: rawVal.toString("hex") }
+    };
+  }
+  const lv = readVarint(rawVal, 0);
+  if (lv && lv.value >= 0n && lv.value <= BigInt(rawVal.length)) {
+    const innerLen = Number(lv.value);
+    if (lv.nextOffset + innerLen === rawVal.length) {
+      const inner = rawVal.subarray(lv.nextOffset);
+      if (isValidUtf8Text(inner, { allowEmpty: true })) {
+        return {
+          type: "string",
+          value: inner.toString("utf8"),
+          meta: { mmkvEncoding: "string" }
+        };
+      }
+      return {
+        type: "buffer",
+        value: Array.from(inner),
+        meta: { mmkvEncoding: "bytes" }
+      };
+    }
+  }
+  if (rawVal.length === 8) {
+    const d2 = rawVal.readDoubleLE(0);
+    if (Number.isFinite(d2) && (d2 === 0 || Math.abs(d2) >= 1e-12 && Math.abs(d2) <= 1e18)) {
+      return {
+        type: "number",
+        value: d2,
+        meta: { mmkvEncoding: "double" }
+      };
+    }
+  }
+  if (lv && lv.nextOffset === rawVal.length) {
+    const signed = BigInt.asIntN(64, lv.value);
+    const asNum = Number(signed);
+    if (Number.isSafeInteger(asNum)) {
+      return {
+        type: "number",
+        value: asNum,
+        meta: { mmkvEncoding: "varint" }
+      };
+    }
+    return {
+      type: "string",
+      value: signed.toString(),
+      meta: { mmkvEncoding: "int64" }
+    };
+  }
+  if (rawVal.length === 4) {
+    const f2 = rawVal.readFloatLE(0);
+    if (Number.isFinite(f2) && (f2 === 0 || Math.abs(f2) >= 1e-7 && Math.abs(f2) <= 1e12)) {
+      return {
+        type: "number",
+        value: Math.round(f2 * 1e6) / 1e6,
+        meta: { mmkvEncoding: "float" }
+      };
+    }
+  }
+  return {
+    type: "buffer",
+    value: Array.from(rawVal),
+    meta: { mmkvEncoding: "raw" }
+  };
+}
+function encodeMmkvRawValue(type, value, encodingHint) {
+  if (type === "boolean") {
+    return Buffer.from([value ? 1 : 0]);
+  }
+  if (type === "number") {
+    const n = Number(value);
+    if (!Number.isFinite(n)) throw new Error(`Invalid MMKV number: ${value}`);
+    if (encodingHint === "varint" && Number.isInteger(n)) {
+      return writeVarint(BigInt(n));
+    }
+    if (encodingHint === "float") {
+      const b2 = Buffer.alloc(4);
+      b2.writeFloatLE(n, 0);
+      return b2;
+    }
+    const b = Buffer.alloc(8);
+    b.writeDoubleLE(n, 0);
+    return b;
+  }
+  if (type === "buffer") {
+    const bytes = Buffer.from(normalizeBufferValue(value));
+    return Buffer.concat([writeVarint(bytes.length), bytes]);
+  }
+  const utf8 = Buffer.from(String(value ?? ""), "utf8");
+  return Buffer.concat([writeVarint(utf8.length), utf8]);
+}
+function walkMmkvPairsFrom(payload, startPos = 0) {
+  const map2 = /* @__PURE__ */ new Map();
+  let pos = startPos;
+  let parsedPairs = 0;
+  while (pos < payload.length) {
+    const kLenVar = readVarint(payload, pos);
+    if (!kLenVar || kLenVar.value < 0n || kLenVar.value > 65536n) {
+      return { ok: false, reason: "Invalid key length varint" };
+    }
+    const kLen = Number(kLenVar.value);
+    pos = kLenVar.nextOffset;
+    if (kLen === 0) {
+      return { ok: false, reason: "Zero-length key encountered" };
+    }
+    if (pos + kLen > payload.length) {
+      return { ok: false, reason: "Key extends beyond payload" };
+    }
+    const keyBuf = payload.subarray(pos, pos + kLen);
+    if (!isValidUtf8Text(keyBuf)) {
+      return { ok: false, reason: "Non-UTF8 key bytes (likely encrypted)" };
+    }
+    const key = keyBuf.toString("utf8");
+    pos += kLen;
+    const vLenVar = readVarint(payload, pos);
+    if (!vLenVar || vLenVar.value < 0n || vLenVar.value > BigInt(payload.length - pos)) {
+      return { ok: false, reason: "Invalid value length varint" };
+    }
+    const vLen = Number(vLenVar.value);
+    pos = vLenVar.nextOffset;
+    if (pos + vLen > payload.length) {
+      return { ok: false, reason: "Value extends beyond payload" };
+    }
+    const valBuf = Buffer.from(payload.subarray(pos, pos + vLen));
+    pos += vLen;
+    parsedPairs++;
+    if (vLen === 0) {
+      map2.delete(key);
+    } else {
+      map2.set(key, valBuf);
+    }
+  }
+  return { ok: true, map: map2, parsedPairs };
+}
+function tryWalkMmkvPayload(payload) {
+  if (!payload || payload.length === 0) {
+    return { ok: true, map: /* @__PURE__ */ new Map(), parsedPairs: 0, hasLeadingVarint: false };
+  }
+  const lead = readVarint(payload, 0);
+  if (lead && lead.nextOffset <= payload.length) {
+    const withLead = walkMmkvPairsFrom(payload, lead.nextOffset);
+    if (withLead.ok) {
+      return { ...withLead, hasLeadingVarint: true };
+    }
+  }
+  const direct = walkMmkvPairsFrom(payload, 0);
+  if (direct.ok) {
+    return { ...direct, hasLeadingVarint: false };
+  }
+  return direct;
+}
+function parseMmkvFile(dataBuf, crcBuf = null, { encryptionKey = null } = {}) {
+  const meta = parseMmkvMeta(crcBuf);
+  if (!dataBuf || dataBuf.length < 4) {
+    return {
+      ok: true,
+      encrypted: meta.hasIv,
+      locked: false,
+      entries: [],
+      rawMap: /* @__PURE__ */ new Map(),
+      meta,
+      actualSize: 0
+    };
+  }
+  const headerActualSize = dataBuf.readUInt32LE(0);
+  const actualSize = meta.version >= 3 && meta.hasActualSize ? meta.actualSize : headerActualSize;
+  if (actualSize === 0) {
+    return {
+      ok: true,
+      encrypted: meta.hasIv,
+      locked: false,
+      entries: [],
+      rawMap: /* @__PURE__ */ new Map(),
+      meta,
+      actualSize: 0
+    };
+  }
+  if (4 + actualSize > dataBuf.length) {
+    return {
+      ok: false,
+      encrypted: meta.hasIv,
+      locked: meta.hasIv,
+      error: `MMKV actualSize (${actualSize}) exceeds file length (${dataBuf.length - 4}).`,
+      entries: [],
+      rawMap: /* @__PURE__ */ new Map(),
+      meta,
+      actualSize
+    };
+  }
+  const rawPayload = dataBuf.subarray(4, 4 + actualSize);
+  const decodeEntries = (map2) => {
+    const out = [];
+    for (const [k2, rawV] of map2.entries()) {
+      const effectiveVal = meta.enableKeyExpire && rawV.length >= 4 ? rawV.subarray(0, rawV.length - 4) : rawV;
+      const dec = decodeMmkvRawValue(effectiveVal);
+      out.push({ key: k2, type: dec.type, value: dec.value, meta: dec.meta });
+    }
+    return out;
+  };
+  if (meta.hasIv) {
+    if (!encryptionKey) {
+      return {
+        ok: true,
+        encrypted: true,
+        locked: true,
+        entries: [],
+        rawMap: /* @__PURE__ */ new Map(),
+        meta,
+        actualSize
+      };
+    }
+    const decrypted = decryptMmkvBytes(rawPayload, encryptionKey, meta.iv);
+    const walked2 = tryWalkMmkvPayload(decrypted);
+    if (!walked2.ok) {
+      return {
+        ok: false,
+        encrypted: true,
+        locked: true,
+        error: "Decryption failed \u2014 check encryption key.",
+        entries: [],
+        rawMap: /* @__PURE__ */ new Map(),
+        meta,
+        actualSize
+      };
+    }
+    return {
+      ok: true,
+      encrypted: true,
+      locked: false,
+      entries: decodeEntries(walked2.map),
+      rawMap: walked2.map,
+      meta,
+      actualSize
+    };
+  }
+  const walked = tryWalkMmkvPayload(rawPayload);
+  if (!walked.ok) {
+    if (encryptionKey) {
+      const decrypted = decryptMmkvBytes(rawPayload, encryptionKey, meta.iv);
+      const retry = tryWalkMmkvPayload(decrypted);
+      if (retry.ok) {
+        return {
+          ok: true,
+          encrypted: true,
+          locked: false,
+          entries: decodeEntries(retry.map),
+          rawMap: retry.map,
+          meta,
+          actualSize
+        };
+      }
+    }
+    return {
+      ok: false,
+      encrypted: true,
+      locked: true,
+      error: walked.reason,
+      entries: [],
+      rawMap: /* @__PURE__ */ new Map(),
+      meta,
+      actualSize
+    };
+  }
+  return {
+    ok: true,
+    encrypted: false,
+    locked: false,
+    entries: decodeEntries(walked.map),
+    rawMap: walked.map,
+    meta,
+    actualSize
+  };
+}
+function serializeMmkvFile(rawMap, prevCrcBuf = null, { encryptionKey = null } = {}) {
+  const prevMeta = parseMmkvMeta(prevCrcBuf);
+  const bodyChunks = [];
+  for (const [key, rawVal] of rawMap.entries()) {
+    const kBuf = Buffer.from(String(key), "utf8");
+    const vBuf = Buffer.isBuffer(rawVal) ? rawVal : Buffer.from(rawVal);
+    bodyChunks.push(writeVarint(kBuf.length), kBuf, writeVarint(vBuf.length), vBuf);
+  }
+  const bodyBuf = Buffer.concat(bodyChunks);
+  const plainPayload = bodyBuf.length > 0 ? Buffer.concat([writeVarint(bodyBuf.length), bodyBuf]) : Buffer.alloc(0);
+  let payload = plainPayload;
+  let iv = Buffer.alloc(16);
+  if (encryptionKey && (prevMeta.hasIv || encryptionKey.length > 0)) {
+    iv = prevMeta.hasIv ? Buffer.from(prevMeta.iv) : crypto5.randomBytes(16);
+    payload = encryptMmkvBytes(plainPayload, encryptionKey, iv);
+  }
+  const actualSize = payload.length;
+  const targetVersion = prevMeta.version > 0 ? Math.max(prevMeta.version, 3) : 4;
+  const totalNeeded = 4 + actualSize;
+  const pageSize = 4096;
+  const allocSize = Math.max(pageSize, Math.ceil(totalNeeded / pageSize) * pageSize);
+  const dataBuf = Buffer.alloc(allocSize);
+  dataBuf.writeUInt32LE(targetVersion < 3 ? actualSize : 0, 0);
+  payload.copy(dataBuf, 4);
+  const digest = actualSize > 0 ? crc32(payload) : 0;
+  const crcSize = Math.max(4096, prevCrcBuf?.length || 4096);
+  const crcBuf = prevCrcBuf && prevCrcBuf.length >= 112 ? Buffer.from(prevCrcBuf) : Buffer.alloc(crcSize);
+  crcBuf.writeUInt32LE(digest >>> 0, 0);
+  crcBuf.writeUInt32LE(targetVersion >>> 0, 4);
+  crcBuf.writeUInt32LE((prevMeta.sequence || 0) + 1 >>> 0, 8);
+  iv.copy(crcBuf, 12, 0, 16);
+  crcBuf.writeUInt32LE(actualSize >>> 0, 28);
+  crcBuf.writeUInt32LE(actualSize >>> 0, 32);
+  crcBuf.writeUInt32LE(digest >>> 0, 36);
+  if (targetVersion >= 4 && (!prevCrcBuf || prevCrcBuf.length < 112)) {
+    crcBuf.writeBigUInt64LE(prevMeta.flags || 0n, 104);
+  }
+  return { dataBuf, crcBuf, actualSize, crcDigest: digest };
+}
+var IOS_ASYNC_STORAGE_INLINE_LIMIT = 1024;
+async function readIosAsyncStorageDir(dirPath) {
+  const manifestPath = path5.join(dirPath, "manifest.json");
+  let manifest = {};
+  try {
+    const raw = await fs6.readFile(manifestPath, "utf8");
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      manifest = parsed;
+    }
+  } catch (err) {
+    if (err?.code === "ENOENT") return [];
+    throw err;
+  }
+  const entries = [];
+  for (const [key, val] of Object.entries(manifest)) {
+    if (val === null) {
+      const extFile = path5.join(dirPath, md5Hex(key));
+      try {
+        const extVal = await fs6.readFile(extFile, "utf8");
+        entries.push({ key, type: "string", value: extVal, meta: { externalFile: true } });
+      } catch {
+        entries.push({ key, type: "string", value: "", meta: { externalFile: true, missing: true } });
+      }
+    } else {
+      entries.push({ key, type: "string", value: String(val), meta: { externalFile: false } });
+    }
+  }
+  return entries;
+}
+async function writeIosAsyncStorageEntry(dirPath, key, value) {
+  await fs6.mkdir(dirPath, { recursive: true });
+  const manifestPath = path5.join(dirPath, "manifest.json");
+  let manifest = {};
+  try {
+    manifest = JSON.parse(await fs6.readFile(manifestPath, "utf8")) || {};
+  } catch {
+    manifest = {};
+  }
+  const strVal = String(value ?? "");
+  const extFile = path5.join(dirPath, md5Hex(key));
+  if (strVal.length > IOS_ASYNC_STORAGE_INLINE_LIMIT) {
+    await fs6.writeFile(extFile, strVal, "utf8");
+    manifest[key] = null;
+  } else {
+    manifest[key] = strVal;
+    await fs6.unlink(extFile).catch(() => {
+    });
+  }
+  await fs6.writeFile(manifestPath, JSON.stringify(manifest), "utf8");
+  return { ok: true };
+}
+async function deleteIosAsyncStorageEntry(dirPath, key) {
+  const manifestPath = path5.join(dirPath, "manifest.json");
+  let manifest = {};
+  try {
+    manifest = JSON.parse(await fs6.readFile(manifestPath, "utf8")) || {};
+  } catch {
+    return { ok: true };
+  }
+  delete manifest[key];
+  await fs6.unlink(path5.join(dirPath, md5Hex(key))).catch(() => {
+  });
+  await fs6.writeFile(manifestPath, JSON.stringify(manifest), "utf8");
+  return { ok: true };
+}
+async function clearIosAsyncStorageDir(dirPath) {
+  const manifestPath = path5.join(dirPath, "manifest.json");
+  let manifest = {};
+  try {
+    manifest = JSON.parse(await fs6.readFile(manifestPath, "utf8")) || {};
+  } catch {
+    return { ok: true };
+  }
+  for (const [key, val] of Object.entries(manifest)) {
+    if (val === null) {
+      await fs6.unlink(path5.join(dirPath, md5Hex(key))).catch(() => {
+      });
+    }
+  }
+  await fs6.writeFile(manifestPath, "{}", "utf8");
+  return { ok: true };
+}
+function normalizeUserDefaultsObject(obj = {}) {
+  const entries = [];
+  if (!obj || typeof obj !== "object" || Array.isArray(obj)) return entries;
+  for (const [key, val] of Object.entries(obj)) {
+    if (typeof val === "boolean") {
+      entries.push({ key, type: "boolean", value: val, meta: { plistKind: "bool" } });
+    } else if (typeof val === "number") {
+      entries.push({
+        key,
+        type: "number",
+        value: val,
+        meta: { plistKind: Number.isInteger(val) ? "int" : "float" }
+      });
+    } else if (typeof val === "string") {
+      entries.push({ key, type: "string", value: val, meta: { plistKind: "string" } });
+    } else if (val === null || val === void 0) {
+      entries.push({ key, type: "string", value: "", meta: { plistKind: "string" } });
+    } else {
+      entries.push({
+        key,
+        type: "string",
+        value: JSON.stringify(val, null, 2),
+        meta: { plistKind: Array.isArray(val) ? "array" : "dict" }
+      });
+    }
+  }
+  return entries;
+}
+
+// server/data_inspector.mjs
 var execFileAsync5 = promisify5(execFile5);
+var SKIP_DIRS = /* @__PURE__ */ new Set([
+  "SplashBoard",
+  "Saved Application State",
+  "Cookies",
+  "HTTPStorages",
+  "Snapshots",
+  "SystemData",
+  "com.apple.nsurlsessiond",
+  "com.apple.dyld"
+]);
+function isAuxiliarySqliteFile(name) {
+  return /(-wal|-shm|-journal|-mj[0-9a-f]+)$/i.test(name);
+}
+function isLikelySqliteExtension(name) {
+  return /\.(db|sqlite|sqlite3|db3|s3db)$/i.test(name);
+}
+function classifyIosSqliteSource(relPath, containerLabel) {
+  const lower = relPath.toLowerCase();
+  if (containerLabel && containerLabel !== "data") return `App Group (${containerLabel})`;
+  if (lower.includes("exponentexperiencedata") || lower.includes("/sqlite/")) return "Expo SQLite";
+  if (lower.includes("localdatabase") || lower.includes("webkit") || lower.includes("websitedata")) return "WebKit / WebView";
+  if (lower.includes("watermelon")) return "WatermelonDB";
+  if (lower.includes("coredata") || lower.endsWith(".sqlite")) return "CoreData / SQLite";
+  return "SQLite";
+}
+async function runCmd2(bin, args, { timeout = 15e3, stdin = null } = {}) {
+  if (stdin !== null && stdin !== void 0) {
+    return new Promise((resolve, reject) => {
+      const child = spawn5(bin, args, { stdio: ["pipe", "pipe", "pipe"] });
+      const out = [];
+      const err = [];
+      const timer = setTimeout(() => {
+        try {
+          child.kill("SIGKILL");
+        } catch {
+        }
+        reject(new Error(`Timed out: ${bin} ${args.join(" ")}`));
+      }, timeout);
+      child.stdout.on("data", (c) => out.push(c));
+      child.stderr.on("data", (c) => err.push(c));
+      child.on("error", (e) => {
+        clearTimeout(timer);
+        reject(e);
+      });
+      child.on("close", (code) => {
+        clearTimeout(timer);
+        if (code === 0) {
+          resolve({ stdout: Buffer.concat(out).toString("utf8"), stderr: Buffer.concat(err).toString("utf8") });
+        } else {
+          reject(new Error(Buffer.concat(err).toString("utf8").trim() || `${bin} exited with code ${code}`));
+        }
+      });
+      child.stdin.write(Buffer.isBuffer(stdin) ? stdin : Buffer.from(String(stdin), "utf8"));
+      child.stdin.end();
+    });
+  }
+  return execFileAsync5(bin, args, { timeout, maxBuffer: 32 * 1024 * 1024 });
+}
+async function readPlistAsJson(plistPath) {
+  try {
+    const { stdout } = await runCmd2("/usr/bin/plutil", ["-convert", "json", "-o", "-", plistPath], { timeout: 8e3 });
+    return JSON.parse(stdout);
+  } catch {
+    return {};
+  }
+}
+async function writePlistFromJson(plistPath, obj) {
+  const jsonStr = JSON.stringify(obj);
+  await runCmd2("/usr/bin/plutil", ["-convert", "binary1", "-o", plistPath, "-"], {
+    timeout: 8e3,
+    stdin: jsonStr
+  });
+}
+async function walkDirectory(rootDir, maxDepth = 5) {
+  const results = [];
+  const walk = async (curDir, relPrefix, depth) => {
+    if (depth > maxDepth) return;
+    let entries;
+    try {
+      entries = await fs7.readdir(curDir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const ent of entries) {
+      if (ent.name.startsWith(".DS_Store") || SKIP_DIRS.has(ent.name)) continue;
+      const fullPath = path6.join(curDir, ent.name);
+      const relPath = relPrefix ? `${relPrefix}/${ent.name}` : ent.name;
+      if (ent.isDirectory()) {
+        if (ent.name === "RCTAsyncLocalStorage_V1") {
+          results.push({ type: "async-storage-dir", fullPath, relPath, name: ent.name });
+          continue;
+        }
+        await walk(fullPath, relPath, depth + 1);
+      } else if (ent.isFile()) {
+        try {
+          const st = await fs7.stat(fullPath);
+          results.push({ type: "file", fullPath, relPath, name: ent.name, sizeBytes: st.size, mtimeMs: st.mtimeMs });
+        } catch {
+        }
+      }
+    }
+  };
+  await walk(rootDir, "", 0);
+  return results;
+}
+function readIosKeychainMetadata(udid, bundleId) {
+  const kcPath = path6.join(
+    os5.homedir(),
+    "Library/Developer/CoreSimulator/Devices",
+    udid,
+    "data/Library/Keychains/keychain-2-debug.db"
+  );
+  try {
+    const res = executeScript(
+      kcPath,
+      `SELECT 'genp' AS cls, svce, acct, agrp, labl, cdat, mdat, length(data) AS dataLen FROM genp
+       UNION ALL
+       SELECT 'inet' AS cls, srvr AS svce, acct, agrp, labl, cdat, mdat, length(data) AS dataLen FROM inet`,
+      { readOnly: true, maxRowsPerResult: 2e3 }
+    );
+    const rows = res.completedResults?.[0]?.rows || [];
+    const bidLower = String(bundleId || "").toLowerCase();
+    const matched = rows.filter((r2) => {
+      const agrp = String(r2.agrp || "").toLowerCase();
+      const svce = String(r2.svce || "").toLowerCase();
+      return bidLower && (agrp.includes(bidLower) || svce.includes(bidLower)) || !bidLower && agrp;
+    });
+    return matched.map((r2, i) => {
+      const service = String(r2.svce || r2.cls || "item");
+      const account = String(r2.acct || `#${i}`);
+      const key = service && account ? `${service} :: ${account}` : service || account;
+      const metaParts = [];
+      if (r2.agrp) metaParts.push(`agrp=${r2.agrp}`);
+      if (r2.labl) metaParts.push(`label=${r2.labl}`);
+      return {
+        key,
+        type: "encrypted",
+        value: `Encrypted (iOS Keychain \xB7 ${r2.cls || "genp"}${metaParts.length ? ` \xB7 ${metaParts.join(", ")}` : ""})`,
+        preview: `Encrypted (iOS Keychain \xB7 ${r2.cls || "genp"}${r2.dataLen ? ` \xB7 ${r2.dataLen} B` : ""})`,
+        valueSize: Number(r2.dataLen || 0),
+        meta: {
+          readOnly: true,
+          keychainClass: r2.cls,
+          service: r2.svce || "",
+          account: r2.acct || "",
+          accessGroup: r2.agrp || "",
+          label: r2.labl || ""
+        }
+      };
+    });
+  } catch {
+    return [];
+  }
+}
+var IosDataInspector = class {
+  constructor(simManager) {
+    this.sim = simManager;
+    this.encryptionKeys = /* @__PURE__ */ new Map();
+    this.pathIndex = /* @__PURE__ */ new Map();
+  }
+  async _resolveTargetApp(udid, requestedBundleId) {
+    const [apps, running] = await Promise.all([
+      this.sim.listApps(udid, { includeSystem: false }).catch(() => []),
+      this.sim.getRunningAppPids(udid).catch(() => ({ byBundleId: /* @__PURE__ */ new Map(), byProcess: /* @__PURE__ */ new Map() }))
+    ]);
+    const appList = apps.map((a) => {
+      const id = a.bundleId || a.CFBundleIdentifier || a.id;
+      const name = a.name || a.displayName || a.CFBundleDisplayName || a.CFBundleName || id?.split(".").pop();
+      const isRunning = Boolean(running.byBundleId?.has?.(id));
+      return {
+        id,
+        name,
+        running: isRunning,
+        foreground: isRunning
+      };
+    }).filter((a) => Boolean(a.id)).sort((a, b) => Number(b.running) - Number(a.running) || a.name.localeCompare(b.name));
+    const firstRunning = appList.find((a) => a.running)?.id || null;
+    const req = String(requestedBundleId || "").trim();
+    let chosen = null;
+    if (req && req !== "auto" && req !== "__foreground__") {
+      chosen = req;
+    } else if (firstRunning) {
+      chosen = firstRunning;
+    } else if (appList.length > 0) {
+      chosen = appList[0].id;
+    }
+    return {
+      packageName: chosen,
+      appName: appList.find((a) => a.id === chosen)?.name || chosen?.split(".").pop() || null,
+      foregroundApp: firstRunning,
+      apps: appList
+    };
+  }
+  async _getContainers(udid, bundleId) {
+    const containers = [];
+    try {
+      const { stdout } = await runCmd2("xcrun", ["simctl", "get_app_container", udid, bundleId, "data"], {
+        timeout: 8e3
+      });
+      const dataPath = stdout.trim();
+      if (dataPath) containers.push({ label: "data", path: dataPath });
+    } catch (err) {
+      throw new Error(`Could not resolve iOS data container for "${bundleId}": ${err?.message || err}`);
+    }
+    try {
+      const { stdout } = await runCmd2("xcrun", ["simctl", "get_app_container", udid, bundleId, "groups"], {
+        timeout: 8e3
+      });
+      for (const line of stdout.split(/\r?\n/)) {
+        const m2 = /^(\S+)\s+(.+)$/.exec(line.trim());
+        if (m2) {
+          containers.push({ label: m2[1], path: m2[2].trim() });
+        }
+      }
+    } catch {
+    }
+    return containers;
+  }
+  async discover(udid, { packageName } = {}) {
+    const target = await this._resolveTargetApp(udid, packageName);
+    if (!target.packageName) {
+      return {
+        ok: true,
+        platform: "ios",
+        packageName: null,
+        appName: null,
+        accessMode: "apfs",
+        accessError: "No user app installed on this iOS Simulator. Install or launch an app to inspect its SQLite & Storage data.",
+        apps: target.apps,
+        foregroundApp: target.foregroundApp,
+        databases: [],
+        storages: [],
+        revision: String(Date.now())
+      };
+    }
+    const bundleId = target.packageName;
+    let containers;
+    try {
+      containers = await this._getContainers(udid, bundleId);
+    } catch (err) {
+      return {
+        ok: false,
+        platform: "ios",
+        packageName: bundleId,
+        appName: target.appName,
+        accessMode: "apfs",
+        accessError: err.message,
+        apps: target.apps,
+        foregroundApp: target.foregroundApp,
+        databases: [],
+        storages: [],
+        revision: String(Date.now())
+      };
+    }
+    const databases = [];
+    const storages = [];
+    const dbMap = /* @__PURE__ */ new Map();
+    const storageMap = /* @__PURE__ */ new Map();
+    const revParts = [];
+    for (const c of containers) {
+      const items = await walkDirectory(c.path, 6);
+      const fileFullSet = new Set(items.filter((x) => x.type === "file").map((x) => x.fullPath));
+      for (const item of items) {
+        const idPrefix = c.label === "data" ? "" : `group:${c.label}/`;
+        if (item.type === "async-storage-dir") {
+          const storageId = `async-storage:${idPrefix}${item.relPath}`;
+          let entryCount = 0;
+          try {
+            const entries = await readIosAsyncStorageDir(item.fullPath);
+            entryCount = entries.length;
+          } catch {
+            entryCount = 0;
+          }
+          const desc = {
+            id: storageId,
+            kind: "async-storage",
+            fullPath: item.fullPath,
+            adapterId: "async-storage",
+            adapterName: "AsyncStorage",
+            name: c.label === "data" ? "RCTAsyncLocalStorage_V1" : `${c.label} AsyncStorage`,
+            path: `${idPrefix}${item.relPath}`,
+            entryCount,
+            readOnly: false,
+            encrypted: false,
+            locked: false,
+            requiresRestartOnWrite: false,
+            capabilities: {
+              supportedTypes: ["string"],
+              supportsClear: true,
+              supportsDelete: true,
+              supportsUnlock: false
+            }
+          };
+          storages.push(desc);
+          storageMap.set(storageId, desc);
+          revParts.push(`${storageId}:${entryCount}`);
+          continue;
+        }
+        if (item.type !== "file") continue;
+        revParts.push(`${idPrefix}${item.relPath}:${item.sizeBytes}:${Math.trunc(item.mtimeMs)}`);
+        if (isAuxiliarySqliteFile(item.name)) continue;
+        if (item.relPath.startsWith("Library/Preferences/") && item.name.endsWith(".plist")) {
+          const domain2 = item.name.replace(/\.plist$/i, "");
+          const isMainDomain = c.label === "data" && domain2 === bundleId;
+          const storageId = `user-defaults:${idPrefix}${item.relPath}`;
+          const obj = await readPlistAsJson(item.fullPath);
+          const entries = normalizeUserDefaultsObject(obj);
+          const desc = {
+            id: storageId,
+            kind: "user-defaults",
+            fullPath: item.fullPath,
+            domain: domain2,
+            isMainDomain,
+            adapterId: "user-defaults",
+            adapterName: "UserDefaults",
+            name: isMainDomain ? "Standard UserDefaults" : domain2,
+            path: `${idPrefix}${item.relPath}`,
+            entryCount: entries.length,
+            readOnly: false,
+            encrypted: false,
+            locked: false,
+            requiresRestartOnWrite: !isMainDomain,
+            capabilities: {
+              supportedTypes: ["string", "number", "boolean"],
+              supportsClear: true,
+              supportsDelete: true,
+              supportsUnlock: false
+            }
+          };
+          storages.push(desc);
+          storageMap.set(storageId, desc);
+          continue;
+        }
+        if (/(?:^|\/)mmkv\/[^/]+$/i.test(item.relPath) && !item.name.endsWith(".crc")) {
+          const crcPath = `${item.fullPath}.crc`;
+          const storageId = `mmkv:${idPrefix}${item.relPath}`;
+          const encKey = this.encryptionKeys.get(`${udid}:${bundleId}:${storageId}`) || null;
+          let entryCount = null;
+          let encrypted = false;
+          let locked = false;
+          try {
+            const dataBuf = await fs7.readFile(item.fullPath);
+            const crcBuf = fileFullSet.has(crcPath) ? await fs7.readFile(crcPath).catch(() => null) : null;
+            const parsed = parseMmkvFile(dataBuf, crcBuf, { encryptionKey: encKey });
+            encrypted = parsed.encrypted;
+            locked = parsed.locked;
+            entryCount = locked ? null : parsed.entries.length;
+          } catch {
+            entryCount = null;
+          }
+          const desc = {
+            id: storageId,
+            kind: "mmkv",
+            fullPath: item.fullPath,
+            crcPath,
+            adapterId: "mmkv",
+            adapterName: "MMKV",
+            name: item.name,
+            path: `${idPrefix}${item.relPath}`,
+            entryCount,
+            readOnly: locked,
+            encrypted,
+            locked,
+            requiresRestartOnWrite: true,
+            capabilities: {
+              supportedTypes: ["string", "number", "boolean", "buffer"],
+              supportsClear: !locked,
+              supportsDelete: !locked,
+              supportsUnlock: encrypted
+            },
+            ...locked ? { note: "MMKV file is AES-encrypted. Enter your dev encryptionKey to unlock in-memory." } : {}
+          };
+          storages.push(desc);
+          storageMap.set(storageId, desc);
+          continue;
+        }
+        if (item.sizeBytes >= 100 && !item.name.endsWith(".plist") && !item.name.endsWith(".png") && !item.name.endsWith(".jpg") && !item.name.endsWith(".json")) {
+          const isDb = isLikelySqliteExtension(item.name) ? await isSqliteFile(item.fullPath) : !/\.(txt|log|xml|css|js|html|ttf|otf|woff2?|mp4|mp3|wav|pdf|zip|gz)$/i.test(item.name) && await isSqliteFile(item.fullPath);
+          if (isDb) {
+            const dbId = `${idPrefix}${item.relPath}`;
+            databases.push({
+              id: dbId,
+              name: item.name,
+              path: dbId,
+              sourceLabel: classifyIosSqliteSource(item.relPath, c.label),
+              sizeBytes: item.sizeBytes,
+              mtimeMs: item.mtimeMs,
+              hasWal: fileFullSet.has(`${item.fullPath}-wal`),
+              hasShm: fileFullSet.has(`${item.fullPath}-shm`),
+              readOnly: false
+            });
+            dbMap.set(dbId, item.fullPath);
+          }
+        }
+      }
+    }
+    const kcEntries = readIosKeychainMetadata(udid, bundleId);
+    if (kcEntries.length > 0) {
+      const kcId = `keychain:${bundleId}`;
+      const kcDesc = {
+        id: kcId,
+        kind: "keychain",
+        adapterId: "keychain",
+        adapterName: "iOS Keychain",
+        name: "App Keychain",
+        path: "Library/Keychains/keychain-2-debug.db",
+        entryCount: kcEntries.length,
+        readOnly: true,
+        encrypted: true,
+        locked: false,
+        requiresRestartOnWrite: false,
+        capabilities: {
+          supportedTypes: [],
+          supportsClear: false,
+          supportsDelete: false,
+          supportsUnlock: false
+        },
+        note: "Keychain metadata (service, account, access group) is readable; secret values remain encrypted by iOS Keychain."
+      };
+      storages.push(kcDesc);
+      storageMap.set(kcId, kcDesc);
+    }
+    databases.sort((a, b) => a.name.localeCompare(b.name));
+    const adapterOrder = { "async-storage": 0, mmkv: 1, "user-defaults": 2, keychain: 3 };
+    storages.sort(
+      (a, b) => (adapterOrder[a.adapterId] ?? 9) - (adapterOrder[b.adapterId] ?? 9) || a.name.localeCompare(b.name)
+    );
+    this.pathIndex.set(`${udid}:${bundleId}`, { dbMap, storageMap });
+    const revHash = crypto6.createHash("sha1").update(revParts.join("|")).digest("hex").slice(0, 12);
+    return {
+      ok: true,
+      platform: "ios",
+      packageName: bundleId,
+      appName: target.appName,
+      accessMode: "apfs",
+      accessError: null,
+      apps: target.apps,
+      foregroundApp: target.foregroundApp,
+      databases,
+      storages: storages.map(({ fullPath, crcPath, ...pub }) => pub),
+      revision: revHash
+    };
+  }
+  async _ensureIndex(udid, bundleId) {
+    const key = `${udid}:${bundleId}`;
+    let idx = this.pathIndex.get(key);
+    if (!idx) {
+      await this.discover(udid, { packageName: bundleId });
+      idx = this.pathIndex.get(key);
+    }
+    if (!idx) throw new Error(`App "${bundleId}" container index unavailable.`);
+    return idx;
+  }
+  async _loadStorage(udid, bundleId, storageId) {
+    const idx = await this._ensureIndex(udid, bundleId);
+    const desc = idx.storageMap.get(storageId);
+    if (!desc) throw new Error(`Storage "${storageId}" not found for "${bundleId}".`);
+    if (desc.kind === "async-storage") {
+      const entries = await readIosAsyncStorageDir(desc.fullPath);
+      return { desc, entries, encrypted: false, locked: false, readOnly: false };
+    }
+    if (desc.kind === "user-defaults") {
+      const obj = await readPlistAsJson(desc.fullPath);
+      const entries = normalizeUserDefaultsObject(obj);
+      return { desc, obj, entries, encrypted: false, locked: false, readOnly: false };
+    }
+    if (desc.kind === "mmkv") {
+      const dataBuf = await fs7.readFile(desc.fullPath);
+      const crcBuf = await fs7.readFile(desc.crcPath).catch(() => null);
+      const encKey = this.encryptionKeys.get(`${udid}:${bundleId}:${storageId}`) || null;
+      const parsed = parseMmkvFile(dataBuf, crcBuf, { encryptionKey: encKey });
+      return {
+        desc,
+        crcBuf,
+        rawMap: parsed.rawMap,
+        entries: parsed.entries,
+        encrypted: parsed.encrypted,
+        locked: parsed.locked,
+        error: parsed.error || null,
+        readOnly: parsed.locked
+      };
+    }
+    if (desc.kind === "keychain") {
+      const entries = readIosKeychainMetadata(udid, bundleId);
+      return { desc, entries, encrypted: true, locked: false, readOnly: true };
+    }
+    throw new Error(`Unsupported iOS storage kind: ${desc.kind}`);
+  }
+  async _writeUserDefaultsEntry(udid, desc, key, type, value) {
+    if (desc.isMainDomain) {
+      if (type === "boolean") {
+        await runCmd2("xcrun", ["simctl", "spawn", udid, "defaults", "write", desc.domain, key, "-bool", value ? "YES" : "NO"]);
+        return { ok: true, requiresRestart: false };
+      }
+      if (type === "number") {
+        const n = Number(value);
+        const flag = Number.isInteger(n) ? "-int" : "-float";
+        await runCmd2("xcrun", ["simctl", "spawn", udid, "defaults", "write", desc.domain, key, flag, String(n)]);
+        return { ok: true, requiresRestart: false };
+      }
+      await runCmd2("xcrun", ["simctl", "spawn", udid, "defaults", "write", desc.domain, key, "-string", String(value ?? "")]);
+      return { ok: true, requiresRestart: false };
+    }
+    const obj = await readPlistAsJson(desc.fullPath);
+    obj[key] = type === "boolean" ? Boolean(value) : type === "number" ? Number(value) : String(value ?? "");
+    await writePlistFromJson(desc.fullPath, obj);
+    return { ok: true, requiresRestart: true };
+  }
+  async _deleteUserDefaultsEntry(udid, desc, key) {
+    if (desc.isMainDomain) {
+      await runCmd2("xcrun", ["simctl", "spawn", udid, "defaults", "delete", desc.domain, key]).catch(() => {
+      });
+      return { ok: true, requiresRestart: false };
+    }
+    const obj = await readPlistAsJson(desc.fullPath);
+    delete obj[key];
+    await writePlistFromJson(desc.fullPath, obj);
+    return { ok: true, requiresRestart: true };
+  }
+  async _clearUserDefaults(udid, desc) {
+    if (desc.isMainDomain) {
+      await runCmd2("xcrun", ["simctl", "spawn", udid, "defaults", "delete", desc.domain]).catch(() => {
+      });
+      return { ok: true, requiresRestart: false };
+    }
+    await writePlistFromJson(desc.fullPath, {});
+    return { ok: true, requiresRestart: true };
+  }
+  async handleAction(udid, args = {}) {
+    const action = args.action || "discover";
+    if (action === "copy_clipboard") {
+      const text = String(args.text ?? "");
+      await runCmd2("pbcopy", [], { stdin: text, timeout: 5e3 });
+      return { ok: true, copied: text.length };
+    }
+    if (action === "list_apps") {
+      const target2 = await this._resolveTargetApp(udid, args.packageName);
+      return { ok: true, platform: "ios", ...target2 };
+    }
+    if (action === "discover") {
+      return this.discover(udid, { packageName: args.packageName });
+    }
+    const target = await this._resolveTargetApp(udid, args.packageName);
+    if (!target.packageName) {
+      throw new Error("No target iOS app selected or installed.");
+    }
+    const bundleId = target.packageName;
+    if (action === "restart_app") {
+      await this.sim.appControl(udid, { action: "terminate", bundleId }).catch(() => {
+      });
+      await this.sim.appControl(udid, { action: "launch", bundleId });
+      return { ok: true, restarted: bundleId };
+    }
+    if (action.startsWith("sqlite_")) {
+      const dbKey = args.databaseId || args.dbId;
+      const idx = await this._ensureIndex(udid, bundleId);
+      const fullPath = idx.dbMap.get(dbKey);
+      if (!fullPath) {
+        throw new Error(`SQLite database "${dbKey}" not found for "${bundleId}".`);
+      }
+      if (action === "sqlite_inspect") {
+        const res = inspectDatabase(fullPath, { includeRowCounts: args.includeRowCounts !== false });
+        return { ok: true, databaseId: args.databaseId, packageName: bundleId, ...res };
+      }
+      if (action === "sqlite_structure") {
+        const res = inspectEntityStructure(fullPath, args.schema || "main", args.entity);
+        return { ok: true, databaseId: args.databaseId, packageName: bundleId, structure: res };
+      }
+      if (action === "sqlite_browse") {
+        const res = browseEntity(fullPath, args);
+        return { ok: true, databaseId: args.databaseId, packageName: bundleId, ...res };
+      }
+      if (action === "sqlite_export") {
+        const res = exportEntity(fullPath, args);
+        return { ok: true, databaseId: args.databaseId, packageName: bundleId, ...res };
+      }
+      if (action === "sqlite_query") {
+        const res = executeScript(fullPath, args.sql, {
+          readOnly: Boolean(args.readOnly),
+          params: args.params,
+          maxRowsPerResult: args.maxRows
+        });
+        return { ...res, databaseId: args.databaseId, packageName: bundleId, requiresRestart: false };
+      }
+      if (action === "sqlite_update_row") {
+        const res = updateRow(fullPath, args);
+        return { ...res, databaseId: args.databaseId, packageName: bundleId, requiresRestart: false };
+      }
+      if (action === "sqlite_insert_row") {
+        const res = insertRow(fullPath, args);
+        return { ...res, databaseId: args.databaseId, packageName: bundleId, requiresRestart: false };
+      }
+      if (action === "sqlite_delete_row") {
+        const res = deleteRow(fullPath, args);
+        return { ...res, databaseId: args.databaseId, packageName: bundleId, requiresRestart: false };
+      }
+      if (action === "sqlite_drop_entity") {
+        const res = dropEntity(fullPath, args);
+        return { ...res, databaseId: args.databaseId, packageName: bundleId, requiresRestart: false };
+      }
+      if (action === "sqlite_drop_all") {
+        const res = dropAllEntities(fullPath, args);
+        return { ...res, databaseId: args.databaseId, packageName: bundleId, requiresRestart: false };
+      }
+      throw new Error(`Unknown SQLite action: ${action}`);
+    }
+    const storageId = String(args.storageId || "");
+    if (action === "storage_unlock") {
+      const key = String(args.encryptionKey || "");
+      if (!key) throw new Error("Please enter an encryption key.");
+      const mapKey = `${udid}:${bundleId}:${storageId}`;
+      this.encryptionKeys.set(mapKey, key);
+      const loaded2 = await this._loadStorage(udid, bundleId, storageId);
+      if (loaded2.locked) {
+        this.encryptionKeys.delete(mapKey);
+        throw new Error(loaded2.error || "Failed to decrypt MMKV file with that key.");
+      }
+      return { ok: true, storageId, unlocked: true, entryCount: loaded2.entries.length };
+    }
+    if (action === "storage_lock") {
+      this.encryptionKeys.delete(`${udid}:${bundleId}:${storageId}`);
+      return { ok: true, storageId, locked: true };
+    }
+    const loaded = await this._loadStorage(udid, bundleId, storageId);
+    if (action === "storage_list") {
+      const page = paginateStorageEntries(loaded.entries, args);
+      const { fullPath, crcPath, ...pubDesc } = loaded.desc;
+      return {
+        ok: true,
+        packageName: bundleId,
+        storage: pubDesc,
+        encrypted: loaded.encrypted,
+        locked: loaded.locked,
+        readOnly: loaded.readOnly,
+        requiresRestartOnWrite: Boolean(loaded.desc.requiresRestartOnWrite),
+        error: loaded.error || null,
+        ...page
+      };
+    }
+    if (action === "storage_get") {
+      const key = String(args.key ?? "");
+      const found = loaded.entries.find((e) => e.key === key);
+      if (!found) throw new Error(`Key "${key}" not found in storage.`);
+      return {
+        ok: true,
+        packageName: bundleId,
+        storageId,
+        entry: {
+          ...found,
+          valueSize: toStorageEntryPreview(found).valueSize
+        }
+      };
+    }
+    if (action === "storage_set") {
+      if (loaded.readOnly) throw new Error("This storage is read-only or locked.");
+      const key = String(args.key ?? "");
+      if (!key) throw new Error("Storage key cannot be empty.");
+      const type = args.type || "string";
+      const supported = loaded.desc.capabilities?.supportedTypes || [];
+      if (supported.length > 0 && !supported.includes(type)) {
+        throw new Error(`Storage "${loaded.desc.adapterName}" does not support type "${type}".`);
+      }
+      if (loaded.desc.kind === "async-storage") {
+        await writeIosAsyncStorageEntry(loaded.desc.fullPath, key, args.value);
+        return { ok: true, storageId, key, type, requiresRestart: false };
+      }
+      if (loaded.desc.kind === "user-defaults") {
+        const res = await this._writeUserDefaultsEntry(udid, loaded.desc, key, type, args.value);
+        return { ...res, storageId, key, type };
+      }
+      if (loaded.desc.kind === "mmkv") {
+        const encKey = this.encryptionKeys.get(`${udid}:${bundleId}:${storageId}`) || null;
+        const rawMap = new Map(loaded.rawMap || []);
+        rawMap.set(key, encodeMmkvRawValue(type, args.value, args.meta?.mmkvEncoding));
+        const { dataBuf, crcBuf } = serializeMmkvFile(rawMap, loaded.crcBuf, { encryptionKey: encKey });
+        await fs7.writeFile(loaded.desc.fullPath, dataBuf);
+        await fs7.writeFile(loaded.desc.crcPath, crcBuf);
+        return { ok: true, storageId, key, type, requiresRestart: true };
+      }
+      throw new Error(`Cannot write to storage kind: ${loaded.desc.kind}`);
+    }
+    if (action === "storage_delete") {
+      if (loaded.readOnly) throw new Error("This storage is read-only or locked.");
+      const key = String(args.key ?? "");
+      if (loaded.desc.kind === "async-storage") {
+        await deleteIosAsyncStorageEntry(loaded.desc.fullPath, key);
+        return { ok: true, storageId, deletedKey: key, requiresRestart: false };
+      }
+      if (loaded.desc.kind === "user-defaults") {
+        const res = await this._deleteUserDefaultsEntry(udid, loaded.desc, key);
+        return { ...res, storageId, deletedKey: key };
+      }
+      if (loaded.desc.kind === "mmkv") {
+        const encKey = this.encryptionKeys.get(`${udid}:${bundleId}:${storageId}`) || null;
+        const rawMap = new Map(loaded.rawMap || []);
+        rawMap.delete(key);
+        const { dataBuf, crcBuf } = serializeMmkvFile(rawMap, loaded.crcBuf, { encryptionKey: encKey });
+        await fs7.writeFile(loaded.desc.fullPath, dataBuf);
+        await fs7.writeFile(loaded.desc.crcPath, crcBuf);
+        return { ok: true, storageId, deletedKey: key, requiresRestart: true };
+      }
+      throw new Error(`Cannot delete from storage kind: ${loaded.desc.kind}`);
+    }
+    if (action === "storage_clear") {
+      if (loaded.readOnly) throw new Error("This storage is read-only or locked.");
+      if (loaded.desc.kind === "async-storage") {
+        await clearIosAsyncStorageDir(loaded.desc.fullPath);
+        return { ok: true, storageId, cleared: true, requiresRestart: false };
+      }
+      if (loaded.desc.kind === "user-defaults") {
+        const res = await this._clearUserDefaults(udid, loaded.desc);
+        return { ...res, storageId, cleared: true };
+      }
+      if (loaded.desc.kind === "mmkv") {
+        const encKey = this.encryptionKeys.get(`${udid}:${bundleId}:${storageId}`) || null;
+        const { dataBuf, crcBuf } = serializeMmkvFile(/* @__PURE__ */ new Map(), loaded.crcBuf, { encryptionKey: encKey });
+        await fs7.writeFile(loaded.desc.fullPath, dataBuf);
+        await fs7.writeFile(loaded.desc.crcPath, crcBuf);
+        return { ok: true, storageId, cleared: true, requiresRestart: true };
+      }
+      throw new Error(`Cannot clear storage kind: ${loaded.desc.kind}`);
+    }
+    if (action === "storage_export_snapshot") {
+      const snapshot = buildStorageSnapshotV1({
+        storage: {
+          adapterId: loaded.desc.adapterId,
+          storageId,
+          adapterName: loaded.desc.adapterName,
+          storageName: loaded.desc.name,
+          capabilities: loaded.desc.capabilities
+        },
+        entries: loaded.entries
+      });
+      return {
+        ok: true,
+        storageId,
+        filename: `${loaded.desc.name.replace(/[^a-zA-Z0-9._-]+/g, "_")}-snapshot.json`,
+        snapshot
+      };
+    }
+    if (action === "storage_import_snapshot") {
+      if (loaded.readOnly) throw new Error("This storage is read-only or locked.");
+      const parsed = parseStorageSnapshotV1(args.snapshot);
+      if (!parsed.ok) {
+        throw new Error(`Invalid Rozenite Snapshot V1: ${parsed.errors.join("; ")}`);
+      }
+      const modeOpt = args.mode === "replace" ? "replace" : "merge";
+      const supported = new Set(loaded.desc.capabilities?.supportedTypes || ["string"]);
+      if (modeOpt === "replace") {
+        await this.handleAction(udid, { action: "storage_clear", packageName: bundleId, storageId });
+      }
+      let importedCount = 0;
+      let skippedCount = 0;
+      for (const item of parsed.snapshot.entries) {
+        let type = item.type;
+        let value = item.value;
+        if (!supported.has(type)) {
+          if (supported.has("string")) {
+            type = "string";
+            value = item.type === "buffer" ? Buffer.from(item.value).toString("base64") : String(item.value);
+          } else {
+            skippedCount++;
+            continue;
+          }
+        }
+        await this.handleAction(udid, {
+          action: "storage_set",
+          packageName: bundleId,
+          storageId,
+          key: item.key,
+          type,
+          value
+        });
+        importedCount++;
+      }
+      return {
+        ok: true,
+        storageId,
+        mode: modeOpt,
+        importedCount,
+        skippedCount,
+        requiresRestart: Boolean(loaded.desc.requiresRestartOnWrite)
+      };
+    }
+    throw new Error(`Unsupported data inspector action: ${action}`);
+  }
+  dispose() {
+    this.encryptionKeys.clear();
+    this.pathIndex.clear();
+  }
+};
+
+// server/update_manager.mjs
+import crypto7 from "node:crypto";
+import { execFile as execFile6 } from "node:child_process";
+import fs8 from "node:fs/promises";
+import { existsSync, readFileSync } from "node:fs";
+import os6 from "node:os";
+import path7 from "node:path";
+import { fileURLToPath as fileURLToPath2 } from "node:url";
+import { promisify as promisify6 } from "node:util";
+var execFileAsync6 = promisify6(execFile6);
 var __filename = fileURLToPath2(import.meta.url);
-var __dirname2 = path5.dirname(__filename);
+var __dirname2 = path7.dirname(__filename);
 var REPO_OWNER = "hainmzxcv";
 var REPO_NAME = "antigravity-mobile-simulators";
 var REPO_URL = `https://github.com/${REPO_OWNER}/${REPO_NAME}`;
@@ -40184,7 +42742,7 @@ async function downloadFileCapped(url2, destPath, { maxBytes = MAX_TARBALL_BYTES
     }
     throw new Error("Archive exceeded safety size cap");
   }
-  const hash = crypto5.createHash("sha256");
+  const hash = crypto7.createHash("sha256");
   const chunks = [];
   let total = 0;
   if (res.body && typeof res.body[Symbol.asyncIterator] === "function") {
@@ -40203,7 +42761,7 @@ async function downloadFileCapped(url2, destPath, { maxBytes = MAX_TARBALL_BYTES
     hash.update(buf);
     chunks.push(buf);
   }
-  await fs5.writeFile(destPath, Buffer.concat(chunks));
+  await fs8.writeFile(destPath, Buffer.concat(chunks));
   return { bytes: total, sha256: hash.digest("hex") };
 }
 function parseRateLimitRetryMs(res) {
@@ -40273,7 +42831,7 @@ function pickLatestCandidate(candidates, channel) {
 function createPluginUpdateManager({
   pluginId,
   displayName,
-  pluginRootDir = path5.resolve(__dirname2, ".."),
+  pluginRootDir = path7.resolve(__dirname2, ".."),
   getDataDir,
   isOrcaWorker = () => true,
   log = () => {
@@ -40281,11 +42839,11 @@ function createPluginUpdateManager({
 }) {
   let activeInstallPromise = null;
   let lastManualCheckAt = 0;
-  const getCachePath = () => path5.join(getDataDir(), "update-cache.json");
-  const getInstallStatePath = () => path5.join(getDataDir(), "update-install.json");
+  const getCachePath = () => path7.join(getDataDir(), "update-cache.json");
+  const getInstallStatePath = () => path7.join(getDataDir(), "update-install.json");
   function readCurrentVersion() {
     for (const rel of ["plugin.json", "package.json", "orca-plugin.json"]) {
-      const fp = path5.join(pluginRootDir, rel);
+      const fp = path7.join(pluginRootDir, rel);
       try {
         if (!existsSync(fp)) continue;
         const parsed = JSON.parse(readFileSync(fp, "utf8"));
@@ -40298,8 +42856,8 @@ function createPluginUpdateManager({
     return "1.0.0";
   }
   function detectInstallContext() {
-    const repoCandidate = path5.resolve(pluginRootDir, "../..");
-    const hasGitRepo = existsSync(path5.join(repoCandidate, ".git")) && existsSync(path5.join(repoCandidate, "scripts", "install.sh")) && existsSync(path5.join(repoCandidate, "plugins", pluginId));
+    const repoCandidate = path7.resolve(pluginRootDir, "../..");
+    const hasGitRepo = existsSync(path7.join(repoCandidate, ".git")) && existsSync(path7.join(repoCandidate, "scripts", "install.sh")) && existsSync(path7.join(repoCandidate, "plugins", pluginId));
     const orcaMode = Boolean(isOrcaWorker());
     if (hasGitRepo) {
       return {
@@ -40319,19 +42877,19 @@ function createPluginUpdateManager({
         updateCommand: `git clone --depth 1 ${REPO_URL}.git /tmp/agy-sim && cd /tmp/agy-sim && ./scripts/install.sh --all --orca`
       };
     }
-    const parentDir = path5.dirname(pluginRootDir);
-    const inPluginsDir = path5.basename(pluginRootDir) === pluginId && existsSync(path5.join(pluginRootDir, "plugin.json"));
+    const parentDir = path7.dirname(pluginRootDir);
+    const inPluginsDir = path7.basename(pluginRootDir) === pluginId && existsSync(path7.join(pluginRootDir, "plugin.json"));
     return {
       installMode: "antigravity-copy",
       repoRoot: null,
-      pluginsParentDir: inPluginsDir ? parentDir : path5.join(os5.homedir(), ".gemini", "config", "plugins"),
+      pluginsParentDir: inPluginsDir ? parentDir : path7.join(os6.homedir(), ".gemini", "config", "plugins"),
       canInstall: inPluginsDir,
       updateCommand: `curl -fsSL ${REPO_URL}/archive/refs/heads/main.tar.gz | tar -xz -C /tmp && /tmp/${REPO_NAME}-main/scripts/install.sh --all -y`
     };
   }
   async function readJsonFile(fp) {
     try {
-      const raw = await fs5.readFile(fp, "utf8");
+      const raw = await fs8.readFile(fp, "utf8");
       const parsed = JSON.parse(raw);
       return parsed && typeof parsed === "object" ? parsed : null;
     } catch {
@@ -40339,10 +42897,10 @@ function createPluginUpdateManager({
     }
   }
   async function writeJsonFile(fp, value) {
-    await fs5.mkdir(path5.dirname(fp), { recursive: true });
+    await fs8.mkdir(path7.dirname(fp), { recursive: true });
     const tmp = `${fp}.${process.pid}.${Date.now()}.tmp`;
-    await fs5.writeFile(tmp, JSON.stringify(value, null, 2), "utf8");
-    await fs5.rename(tmp, fp);
+    await fs8.writeFile(tmp, JSON.stringify(value, null, 2), "utf8");
+    await fs8.rename(tmp, fp);
   }
   async function readCache(channel) {
     const norm = normalizeUpdateChannel(channel);
@@ -40387,13 +42945,13 @@ function createPluginUpdateManager({
     if (saved.status === "completed" && saved.version) {
       const cmp = compareVersions(currentVersion, saved.version);
       if (cmp !== null && cmp >= 0) {
-        await fs5.unlink(getInstallStatePath()).catch(() => {
+        await fs8.unlink(getInstallStatePath()).catch(() => {
         });
         return { status: "idle", currentVersion };
       }
     }
     if ((saved.status === "failed" || saved.status === "rolled-back") && Date.now() - (saved.updatedAt || 0) > 9e5) {
-      await fs5.unlink(getInstallStatePath()).catch(() => {
+      await fs8.unlink(getInstallStatePath()).catch(() => {
       });
       return { status: "idle", currentVersion };
     }
@@ -40706,7 +43264,7 @@ function createPluginUpdateManager({
     for (const line of lines) {
       const m2 = /^([0-9a-fA-F]{64})\s+\*?(.+)$/.exec(line.trim());
       if (!m2) continue;
-      if (path5.basename(m2[2].trim()) === path5.basename(assetName)) {
+      if (path7.basename(m2[2].trim()) === path7.basename(assetName)) {
         if (m2[1].toLowerCase() !== actualSha256.toLowerCase()) {
           throw new Error(`SHA-256 checksum mismatch for ${assetName}`);
         }
@@ -40722,7 +43280,7 @@ function createPluginUpdateManager({
       version: targetVersion,
       detail: "Checking local git workspace\u2026"
     });
-    const { stdout: dirty } = await execFileAsync5("git", ["-C", repoRoot, "status", "--porcelain"], {
+    const { stdout: dirty } = await execFileAsync6("git", ["-C", repoRoot, "status", "--porcelain"], {
       timeout: 15e3
     });
     if (dirty.trim()) {
@@ -40733,26 +43291,26 @@ function createPluginUpdateManager({
       version: targetVersion,
       detail: "Fetching latest release from GitHub\u2026"
     });
-    await execFileAsync5("git", ["-C", repoRoot, "fetch", "--tags", "origin"], { timeout: 6e4 });
-    await execFileAsync5("git", ["-C", repoRoot, "pull", "--ff-only", "origin", "main"], { timeout: 6e4 });
+    await execFileAsync6("git", ["-C", repoRoot, "fetch", "--tags", "origin"], { timeout: 6e4 });
+    await execFileAsync6("git", ["-C", repoRoot, "pull", "--ff-only", "origin", "main"], { timeout: 6e4 });
     await writeInstallState({
       status: "verifying",
       version: targetVersion,
       detail: "Building updated plugin bundles\u2026"
     });
-    await execFileAsync5("npm", ["run", "build"], { cwd: repoRoot, timeout: 12e4 });
+    await execFileAsync6("npm", ["run", "build"], { cwd: repoRoot, timeout: 12e4 });
     await writeInstallState({
       status: "installing",
       version: targetVersion,
       detail: "Applying update\u2026"
     });
-    const agyPluginsDir = path5.join(os5.homedir(), ".gemini", "config", "plugins");
-    const hasAgyAndroid = existsSync(path5.join(agyPluginsDir, "android-emulator"));
-    const hasAgyIos = existsSync(path5.join(agyPluginsDir, "ios-simulator"));
+    const agyPluginsDir = path7.join(os6.homedir(), ".gemini", "config", "plugins");
+    const hasAgyAndroid = existsSync(path7.join(agyPluginsDir, "android-emulator"));
+    const hasAgyIos = existsSync(path7.join(agyPluginsDir, "ios-simulator"));
     if (hasAgyAndroid || hasAgyIos) {
       const flag = hasAgyAndroid && hasAgyIos ? "--all" : hasAgyAndroid ? "--android" : "--ios";
       const safeEnv = { ...process.env, ANTIGRAVITY_CSRF_TOKEN: "" };
-      await execFileAsync5("bash", [path5.join(repoRoot, "scripts", "install.sh"), flag, "-y"], {
+      await execFileAsync6("bash", [path7.join(repoRoot, "scripts", "install.sh"), flag, "-y"], {
         cwd: repoRoot,
         env: safeEnv,
         timeout: 18e4
@@ -40760,7 +43318,7 @@ function createPluginUpdateManager({
     }
     if (isOrcaWorker()) {
       setTimeout(() => {
-        execFile5("orca", ["plugin", "dev", "reload"], { timeout: 15e3 }, () => {
+        execFile6("orca", ["plugin", "dev", "reload"], { timeout: 15e3 }, () => {
         });
       }, 600).unref?.();
     }
@@ -40771,10 +43329,10 @@ function createPluginUpdateManager({
     if (!tarballUrl || !isAllowedGitHubUrl(tarballUrl)) {
       throw new Error("No verified GitHub download archive found for this release.");
     }
-    const stagingDir = path5.join(getDataDir(), `.update-staging-${Date.now()}-${crypto5.randomBytes(3).toString("hex")}`);
-    const tarPath = path5.join(stagingDir, "release.tar.gz");
-    const extractDir = path5.join(stagingDir, "src");
-    await fs5.mkdir(extractDir, { recursive: true });
+    const stagingDir = path7.join(getDataDir(), `.update-staging-${Date.now()}-${crypto7.randomBytes(3).toString("hex")}`);
+    const tarPath = path7.join(stagingDir, "release.tar.gz");
+    const extractDir = path7.join(stagingDir, "src");
+    await fs8.mkdir(extractDir, { recursive: true });
     try {
       await writeInstallState({
         status: "downloading",
@@ -40790,10 +43348,10 @@ function createPluginUpdateManager({
       if (checkResult.checksumUrl && checkResult.tarballAssetName) {
         await verifyChecksumIfProvided(checkResult.checksumUrl, checkResult.tarballAssetName, dl.sha256);
       }
-      await execFileAsync5("tar", ["-xzf", tarPath, "-C", extractDir], { timeout: 6e4 });
-      const topEntries = (await fs5.readdir(extractDir)).filter((name) => !name.startsWith("."));
-      const extractedRoot = topEntries.length === 1 && existsSync(path5.join(extractDir, topEntries[0], "scripts", "install.sh")) ? path5.join(extractDir, topEntries[0]) : extractDir;
-      const installerPath = path5.join(extractedRoot, "scripts", "install.sh");
+      await execFileAsync6("tar", ["-xzf", tarPath, "-C", extractDir], { timeout: 6e4 });
+      const topEntries = (await fs8.readdir(extractDir)).filter((name) => !name.startsWith("."));
+      const extractedRoot = topEntries.length === 1 && existsSync(path7.join(extractDir, topEntries[0], "scripts", "install.sh")) ? path7.join(extractDir, topEntries[0]) : extractDir;
+      const installerPath = path7.join(extractedRoot, "scripts", "install.sh");
       if (!existsSync(installerPath)) {
         throw new Error("Downloaded archive is missing scripts/install.sh");
       }
@@ -40803,14 +43361,14 @@ function createPluginUpdateManager({
         detail: `Installing v${targetVersion}\u2026`
       });
       const targetParent = ctx.pluginsParentDir;
-      const hasAndroid = existsSync(path5.join(targetParent, "android-emulator"));
-      const hasIos = existsSync(path5.join(targetParent, "ios-simulator"));
+      const hasAndroid = existsSync(path7.join(targetParent, "android-emulator"));
+      const hasIos = existsSync(path7.join(targetParent, "ios-simulator"));
       const pluginFlag = hasAndroid && hasIos ? "--all" : pluginId === "ios-simulator" ? "--ios" : "--android";
-      const backupDir = path5.join(stagingDir, "backup");
+      const backupDir = path7.join(stagingDir, "backup");
       let hasBackup = false;
       try {
-        await fs5.mkdir(backupDir, { recursive: true });
-        await execFileAsync5(
+        await fs8.mkdir(backupDir, { recursive: true });
+        await execFileAsync6(
           "rsync",
           [
             "-a",
@@ -40828,7 +43386,7 @@ function createPluginUpdateManager({
       }
       const safeEnv = { ...process.env, ANTIGRAVITY_CSRF_TOKEN: "" };
       try {
-        await execFileAsync5(
+        await execFileAsync6(
           "bash",
           [installerPath, pluginFlag, "--target", targetParent, "-y"],
           {
@@ -40841,7 +43399,7 @@ function createPluginUpdateManager({
       } catch (installErr) {
         if (hasBackup) {
           try {
-            await execFileAsync5(
+            await execFileAsync6(
               "rsync",
               [
                 "-a",
@@ -40861,7 +43419,7 @@ function createPluginUpdateManager({
         throw installErr;
       }
     } finally {
-      await fs5.rm(stagingDir, { recursive: true, force: true }).catch(() => {
+      await fs8.rm(stagingDir, { recursive: true, force: true }).catch(() => {
       });
     }
   }
@@ -40943,49 +43501,49 @@ function createPluginUpdateManager({
 }
 
 // server/index.mjs
-var execFileAsync6 = promisify6(execFile6);
-var __dirname3 = path6.dirname(fileURLToPath3(import.meta.url));
+var execFileAsync7 = promisify7(execFile7);
+var __dirname3 = path8.dirname(fileURLToPath3(import.meta.url));
 var APP_URI = "ui://ios-simulator/app.html";
-var APP_HTML_PATH = process.env.IOS_SIMULATOR_APP_HTML || path6.resolve(__dirname3, "../ui/app.html");
+var APP_HTML_PATH = process.env.IOS_SIMULATOR_APP_HTML || path8.resolve(__dirname3, "../ui/app.html");
 function resolveDefaultDataDir() {
   if (process.env.MOBILE_SIM_DATA_DIR) {
-    return path6.resolve(process.env.MOBILE_SIM_DATA_DIR);
+    return path8.resolve(process.env.MOBILE_SIM_DATA_DIR);
   }
   if (true) {
-    return path6.join(os6.homedir(), ".orca-mobile-simulators", "ios-simulator");
+    return path8.join(os7.homedir(), ".orca-mobile-simulators", "ios-simulator");
   }
-  return path6.resolve(__dirname3, "../data");
+  return path8.resolve(__dirname3, "../data");
 }
 var activeDataDir = resolveDefaultDataDir();
-var getSettingsPath = () => path6.join(activeDataDir, "settings.json");
-var DEFAULT_CAPTURE_DIR = path6.join(os6.homedir(), "Desktop");
+var getSettingsPath = () => path8.join(activeDataDir, "settings.json");
+var DEFAULT_CAPTURE_DIR = path8.join(os7.homedir(), "Desktop");
 var updateManager = createPluginUpdateManager({
   pluginId: "ios-simulator",
   displayName: "iOS Simulator",
-  pluginRootDir: path6.resolve(__dirname3, ".."),
+  pluginRootDir: path8.resolve(__dirname3, ".."),
   getDataDir: () => activeDataDir,
   log: (msg) => console.error(`[ios-simulator][updater] ${msg}`)
 });
 function resolveUserDir(rawPath, fallback = DEFAULT_CAPTURE_DIR) {
   let s = String(rawPath || "").trim();
   if (!s) return fallback;
-  if (s === "~") return os6.homedir();
+  if (s === "~") return os7.homedir();
   if (s.startsWith("~/") || s.startsWith("~\\")) {
-    s = path6.join(os6.homedir(), s.slice(2));
+    s = path8.join(os7.homedir(), s.slice(2));
   }
-  const resolved = path6.resolve(s);
+  const resolved = path8.resolve(s);
   return resolved.length > 1 ? resolved.replace(/[\\/]+$/, "") : resolved;
 }
 function formatDisplayDir(absPath) {
-  const home = os6.homedir();
+  const home = os7.homedir();
   if (absPath === home) return "~";
-  if (absPath.startsWith(home + path6.sep)) return `~${absPath.slice(home.length)}`;
+  if (absPath.startsWith(home + path8.sep)) return `~${absPath.slice(home.length)}`;
   return absPath;
 }
 async function loadPluginSettings() {
   let saved = {};
   try {
-    const raw = await fs6.readFile(getSettingsPath(), "utf8");
+    const raw = await fs9.readFile(getSettingsPath(), "utf8");
     const parsed = JSON.parse(raw);
     if (parsed && typeof parsed === "object") saved = parsed;
   } catch {
@@ -41019,7 +43577,7 @@ async function savePluginSettings(patch = {}) {
     ["Video folder", nextVideo]
   ]) {
     try {
-      const st = await fs6.stat(dir);
+      const st = await fs9.stat(dir);
       if (!st.isDirectory()) {
         throw new Error(`${label} path points to a file, not a folder: ${dir}`);
       }
@@ -41028,8 +43586,8 @@ async function savePluginSettings(patch = {}) {
     }
   }
   const settingsPath = getSettingsPath();
-  await fs6.mkdir(path6.dirname(settingsPath), { recursive: true });
-  await fs6.writeFile(
+  await fs9.mkdir(path8.dirname(settingsPath), { recursive: true });
+  await fs9.writeFile(
     settingsPath,
     JSON.stringify(
       {
@@ -41050,7 +43608,7 @@ async function pickHostFolder({ prompt = "Choose save folder", defaultDir } = {}
   const def = resolveUserDir(defaultDir, DEFAULT_CAPTURE_DIR);
   let existingDef = "";
   try {
-    const st = await fs6.stat(def);
+    const st = await fs9.stat(def);
     if (st.isDirectory()) existingDef = def;
   } catch {
   }
@@ -41069,7 +43627,7 @@ async function pickHostFolder({ prompt = "Choose save folder", defaultDir } = {}
     "end run"
   ].join("\n");
   try {
-    const { stdout } = await execFileAsync6("osascript", ["-e", script, prompt, existingDef], {
+    const { stdout } = await execFileAsync7("osascript", ["-e", script, prompt, existingDef], {
       timeout: 12e4
     });
     const chosen = resolveUserDir(stdout.trim(), "");
@@ -41085,13 +43643,14 @@ async function pickHostFolder({ prompt = "Choose save folder", defaultDir } = {}
 }
 async function openHostFolder(rawPath) {
   const dir = resolveUserDir(rawPath, DEFAULT_CAPTURE_DIR);
-  await fs6.mkdir(dir, { recursive: true });
-  await execFileAsync6("open", [dir], { timeout: 1e4 });
+  await fs9.mkdir(dir, { recursive: true });
+  await execFileAsync7("open", [dir], { timeout: 1e4 });
   return { ok: true, path: dir };
 }
 var sim = new SimulatorManager();
 var streamServer = new LocalStreamServer(sim);
 var profiler = new IosProfiler(sim, activeDataDir);
+var dataInspector = new IosDataInspector(sim);
 var MAX_COMPONENT_SNAPSHOTS = 32;
 var componentSnapshots = /* @__PURE__ */ new Map();
 function getComponentSnapshot(uriOrId) {
@@ -41111,7 +43670,7 @@ function saveComponentSnapshot({ base64: base643, mimeType = "image/png", label 
   if (approxBytes > 25e5) {
     throw new Error("Component snapshot exceeds 2.5 MB limit");
   }
-  const id = crypto6.randomBytes(6).toString("hex");
+  const id = crypto8.randomBytes(6).toString("hex");
   const uri = `ios-simulator://component/${id}.png`;
   componentSnapshots.set(id, {
     id,
@@ -41162,7 +43721,7 @@ function registerUiResource() {
       _meta: meta
     },
     async () => {
-      const html = await fs6.readFile(APP_HTML_PATH, "utf8");
+      const html = await fs9.readFile(APP_HTML_PATH, "utf8");
       const currentMeta = getResourceMeta();
       return {
         contents: [
@@ -41888,6 +44447,106 @@ server.registerTool(
     }
   }
 );
+server.registerTool(
+  "inspect_sqlite",
+  {
+    title: "Zero-Code iOS SQLite Inspector",
+    description: "Inspect, browse, query, edit, and export SQLite databases directly inside the active or specified iOS Simulator app container & App Groups with zero SDK/code setup (CoreData, Expo SQLite, WatermelonDB, WebKit DBs, WAL-safe).",
+    inputSchema: {
+      device: external_exports.string().optional().describe("Simulator UDID or name (optional; defaults to booted simulator)."),
+      packageName: external_exports.string().optional().describe("Target iOS app bundleId (omit or 'auto' for running/active user app)."),
+      action: external_exports.enum([
+        "discover",
+        "inspect",
+        "structure",
+        "browse",
+        "query",
+        "update_row",
+        "insert_row",
+        "delete_row",
+        "drop_entity",
+        "drop_all",
+        "export"
+      ]).optional().describe("SQLite action (default 'discover' lists all SQLite databases in the app container)."),
+      databaseId: external_exports.string().optional().describe("Database ID from discover (relative container path)."),
+      schema: external_exports.string().optional().describe("SQLite schema name (default 'main')."),
+      entity: external_exports.string().optional().describe("Table or view name."),
+      sql: external_exports.string().optional().describe("SQL query or multi-statement script for action='query'."),
+      readOnly: external_exports.boolean().optional(),
+      params: external_exports.array(external_exports.any()).optional(),
+      limit: external_exports.number().int().min(1).max(2e4).optional(),
+      offset: external_exports.number().int().min(0).optional(),
+      sortColumn: external_exports.string().optional(),
+      sortDirection: external_exports.enum(["asc", "desc"]).optional(),
+      whereClause: external_exports.string().optional(),
+      search: external_exports.string().optional(),
+      rowKey: external_exports.record(external_exports.string(), external_exports.any()).optional(),
+      changes: external_exports.any().optional(),
+      values: external_exports.any().optional(),
+      disableForeignKeys: external_exports.boolean().optional(),
+      format: external_exports.enum(["json", "csv"]).optional(),
+      forceRefresh: external_exports.boolean().optional()
+    }
+  },
+  async (args = {}) => {
+    try {
+      const target = await sim.resolveSimulator(args.device);
+      const act = args.action || "discover";
+      const mapped = act === "discover" ? "discover" : `sqlite_${act}`;
+      const res = await dataInspector.handleAction(target.udid, { ...args, action: mapped });
+      return { content: [{ type: "text", text: jsonText(res) }] };
+    } catch (err) {
+      return errorResult(err);
+    }
+  }
+);
+server.registerTool(
+  "inspect_storage",
+  {
+    title: "Zero-Code iOS Key-Value Storage Inspector",
+    description: "Inspect, search, edit, unlock, and export/import (Rozenite Snapshot V1) key-value storage inside the active or specified iOS Simulator app container with zero SDK/code setup (AsyncStorage RCTAsyncLocalStorage_V1, UserDefaults live via cfprefsd/plutil + App Groups, MMKV binary + optional AES unlock, and iOS Keychain metadata).",
+    inputSchema: {
+      device: external_exports.string().optional().describe("Simulator UDID or name (optional; defaults to booted simulator)."),
+      packageName: external_exports.string().optional().describe("Target iOS app bundleId (omit or 'auto' for running/active user app)."),
+      action: external_exports.enum([
+        "discover",
+        "list",
+        "get",
+        "set",
+        "delete",
+        "clear",
+        "unlock",
+        "lock",
+        "export_snapshot",
+        "import_snapshot"
+      ]).optional().describe("Storage action (default 'discover' lists all detected key-value storages)."),
+      storageId: external_exports.string().optional().describe("Storage ID from discover."),
+      key: external_exports.string().optional(),
+      type: external_exports.enum(["string", "number", "boolean", "buffer"]).optional(),
+      value: external_exports.any().optional(),
+      offset: external_exports.number().int().min(0).optional(),
+      limit: external_exports.number().int().min(1).max(1e3).optional(),
+      query: external_exports.string().optional(),
+      typeFilter: external_exports.string().optional(),
+      sortBy: external_exports.enum(["key-asc", "key-desc", "size-desc", "type-asc"]).optional(),
+      encryptionKey: external_exports.string().optional(),
+      snapshot: external_exports.any().optional(),
+      mode: external_exports.enum(["merge", "replace"]).optional(),
+      forceRefresh: external_exports.boolean().optional()
+    }
+  },
+  async (args = {}) => {
+    try {
+      const target = await sim.resolveSimulator(args.device);
+      const act = args.action || "discover";
+      const mapped = act === "discover" ? "discover" : `storage_${act}`;
+      const res = await dataInspector.handleAction(target.udid, { ...args, action: mapped });
+      return { content: [{ type: "text", text: jsonText(res) }] };
+    } catch (err) {
+      return errorResult(err);
+    }
+  }
+);
 var APP_ONLY_META = { ui: { visibility: ["app"] } };
 server.registerTool(
   "app_get_state",
@@ -42193,9 +44852,9 @@ server.registerTool(
           break;
         case "save_screenshot": {
           const settings = await loadPluginSettings();
-          await fs6.mkdir(settings.screenshotDir, { recursive: true });
+          await fs9.mkdir(settings.screenshotDir, { recursive: true });
           const stamp = (/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-").slice(0, 19);
-          const outPath = path6.join(settings.screenshotDir, `iOS-Simulator-${stamp}.png`);
+          const outPath = path8.join(settings.screenshotDir, `iOS-Simulator-${stamp}.png`);
           const shot = await sim.captureScreenshot(udid, { format: "png", savePath: outPath, maxWidth: 0 });
           result = { savedPath: shot.savedPath, byteLength: shot.byteLength };
           break;
@@ -42343,13 +45002,96 @@ server.registerTool(
     }
   }
 );
+server.registerTool(
+  "app_data",
+  {
+    title: "App Data Inspector (SQLite & Storage)",
+    description: "App-only: zero-code SQLite database & Key-Value Storage (AsyncStorage, UserDefaults, MMKV, Keychain) inspector for the side pane Data tab.",
+    inputSchema: {
+      udid: external_exports.string().optional(),
+      device: external_exports.string().optional(),
+      packageName: external_exports.string().optional(),
+      action: external_exports.enum([
+        "discover",
+        "list_apps",
+        "restart_app",
+        "copy_clipboard",
+        "sqlite_inspect",
+        "sqlite_structure",
+        "sqlite_browse",
+        "sqlite_query",
+        "sqlite_update_row",
+        "sqlite_insert_row",
+        "sqlite_delete_row",
+        "sqlite_drop_entity",
+        "sqlite_drop_all",
+        "sqlite_export",
+        "storage_list",
+        "storage_get",
+        "storage_set",
+        "storage_delete",
+        "storage_clear",
+        "storage_unlock",
+        "storage_lock",
+        "storage_export_snapshot",
+        "storage_import_snapshot"
+      ]).optional(),
+      databaseId: external_exports.string().optional(),
+      storageId: external_exports.string().optional(),
+      schema: external_exports.string().optional(),
+      entity: external_exports.string().optional(),
+      sql: external_exports.string().optional(),
+      readOnly: external_exports.boolean().optional(),
+      params: external_exports.array(external_exports.any()).optional(),
+      maxRows: external_exports.number().optional(),
+      limit: external_exports.number().optional(),
+      offset: external_exports.number().optional(),
+      sortColumn: external_exports.string().optional(),
+      sortDirection: external_exports.string().optional(),
+      whereClause: external_exports.string().optional(),
+      search: external_exports.string().optional(),
+      rowKey: external_exports.record(external_exports.string(), external_exports.any()).optional(),
+      changes: external_exports.any().optional(),
+      values: external_exports.any().optional(),
+      disableForeignKeys: external_exports.boolean().optional(),
+      format: external_exports.enum(["json", "csv"]).optional(),
+      includeRowCounts: external_exports.boolean().optional(),
+      key: external_exports.string().optional(),
+      type: external_exports.string().optional(),
+      value: external_exports.any().optional(),
+      meta: external_exports.record(external_exports.string(), external_exports.any()).optional(),
+      query: external_exports.string().optional(),
+      typeFilter: external_exports.string().optional(),
+      sortBy: external_exports.string().optional(),
+      encryptionKey: external_exports.string().optional(),
+      snapshot: external_exports.any().optional(),
+      mode: external_exports.enum(["merge", "replace"]).optional(),
+      forceRefresh: external_exports.boolean().optional(),
+      text: external_exports.string().optional()
+    },
+    _meta: APP_ONLY_META
+  },
+  async (args = {}) => {
+    try {
+      if (args.action === "copy_clipboard") {
+        const res2 = await dataInspector.handleAction(null, args);
+        return { content: [{ type: "text", text: "ok" }], structuredContent: res2 };
+      }
+      const target = await sim.resolveSimulator(args.udid || args.device);
+      const res = await dataInspector.handleAction(target.udid, args);
+      return { content: [{ type: "text", text: "ok" }], structuredContent: res };
+    } catch (err) {
+      return errorResult(err);
+    }
+  }
+);
 function isDirectCliEntry() {
   if (true) return false;
   if (!process.argv[1]) return false;
   try {
     const selfPath = fsSync3.realpathSync(fileURLToPath3(import.meta.url));
-    const entryPath = fsSync3.realpathSync(path6.resolve(process.argv[1]));
-    return selfPath === entryPath && path6.basename(selfPath) === "index.mjs";
+    const entryPath = fsSync3.realpathSync(path8.resolve(process.argv[1]));
+    return selfPath === entryPath && path8.basename(selfPath) === "index.mjs";
   } catch {
     return false;
   }
@@ -42360,13 +45102,14 @@ var pluginRuntime = {
   manager: sim,
   streamServer,
   profiler,
+  dataInspector,
   ensureNativeHelpers: () => ensureNativeHelpers(activeDataDir),
   getDataDir: () => activeDataDir,
   setDataDir(dir) {
     if (!dir) return activeDataDir;
-    activeDataDir = path6.resolve(dir);
+    activeDataDir = path8.resolve(dir);
     profiler.setDataDir(activeDataDir);
-    setNativeBinDir(path6.join(activeDataDir, "bin"));
+    setNativeBinDir(path8.join(activeDataDir, "bin"));
     return activeDataDir;
   },
   getToolNames: () => Array.from(registeredTools.keys()),
@@ -42413,6 +45156,7 @@ var pluginRuntime = {
   savePluginSettings,
   updateManager,
   dispose() {
+    dataInspector.dispose();
     profiler.dispose();
     streamServer.dispose();
     if (typeof sim.stopNetworkCaptureSync === "function") {
@@ -42429,6 +45173,7 @@ async function main() {
   registerUiResource();
   registerComponentSnapshotResource(server);
   const cleanup = () => {
+    dataInspector.dispose();
     profiler.dispose();
   };
   process.once("SIGINT", () => {
@@ -42451,14 +45196,14 @@ if (isDirectCliEntry()) {
 }
 
 // orca/src/orca_bridge.mjs
-import crypto7 from "node:crypto";
-import { execFile as execFile7 } from "node:child_process";
+import crypto9 from "node:crypto";
+import { execFile as execFile8 } from "node:child_process";
 import { EventEmitter } from "node:events";
-import fs7 from "node:fs/promises";
+import fs10 from "node:fs/promises";
 import http4 from "node:http";
-import os7 from "node:os";
-import path7 from "node:path";
-import { promisify as promisify7 } from "node:util";
+import os8 from "node:os";
+import path9 from "node:path";
+import { promisify as promisify8 } from "node:util";
 
 // ../../node_modules/@hono/node-server/dist/index.mjs
 import { STATUS_CODES, ServerResponse, createServer } from "node:http";
@@ -42649,8 +45394,8 @@ var validateRequestTarget = (target) => {
   const query = target.indexOf("?");
   const backslash = target.indexOf("\\");
   if (backslash !== -1 && (query === -1 || backslash < query)) throw new RequestError("Backslash in request path");
-  const path8 = query === -1 ? target : target.slice(0, query);
-  if (path8.includes("%") && reEncodedDotSegment.test(path8)) throw new RequestError("Encoded dot segment in request path");
+  const path10 = query === -1 ? target : target.slice(0, query);
+  if (path10.includes("%") && reEncodedDotSegment.test(path10)) throw new RequestError("Encoded dot segment in request path");
 };
 var buildUrl = (scheme, host, incomingUrl) => {
   const url2 = `${scheme}://${host}${incomingUrl}`;
@@ -44686,7 +47431,7 @@ var StreamableHTTPServerTransport = class {
 };
 
 // orca/src/orca_bridge.mjs
-var execFileAsync7 = promisify7(execFile7);
+var execFileAsync8 = promisify8(execFile8);
 var POST_WINDOW_MS = 1e4;
 var POST_HARD_SLIDING_CAP = 192;
 var POST_REFILL_PER_SEC = 17;
@@ -45173,7 +47918,7 @@ async function startStreamableHttpMcpServer({ port, name, createMcpServer, log }
           }
           const mcpServer = createMcpServer({ includeAppTools: false });
           const transport = new StreamableHTTPServerTransport({
-            sessionIdGenerator: () => crypto7.randomUUID(),
+            sessionIdGenerator: () => crypto9.randomUUID(),
             onsessioninitialized: (sid) => {
               sessions.set(sid, { transport, server: mcpServer, lastSeen: Date.now() });
             }
@@ -45295,15 +48040,15 @@ async function handleAttachContext({
 }) {
   const textParts = [];
   const savedFiles = [];
-  const attachDir = path7.join(dataDir, "attachments");
+  const attachDir = path9.join(dataDir, "attachments");
   const persistImage = async (base64Data, mimeType = "image/png", prefix = "capture") => {
     const clean = String(base64Data || "").replace(/^data:image\/[a-z+]+;base64,/i, "").trim();
     if (!clean) return null;
-    await fs7.mkdir(attachDir, { recursive: true });
+    await fs10.mkdir(attachDir, { recursive: true });
     const ext = mimeType === "image/jpeg" ? "jpg" : "png";
-    const fileName = `${platform}-${prefix}-${Date.now()}-${crypto7.randomBytes(3).toString("hex")}.${ext}`;
-    const fullPath = path7.join(attachDir, fileName);
-    await fs7.writeFile(fullPath, Buffer.from(clean, "base64"));
+    const fileName = `${platform}-${prefix}-${Date.now()}-${crypto9.randomBytes(3).toString("hex")}.${ext}`;
+    const fullPath = path9.join(attachDir, fileName);
+    await fs10.writeFile(fullPath, Buffer.from(clean, "base64"));
     return fullPath;
   };
   for (const block of Array.isArray(content) ? content : []) {
@@ -45322,11 +48067,11 @@ async function handleAttachContext({
     }
   }
   try {
-    const entries = await fs7.readdir(attachDir);
+    const entries = await fs10.readdir(attachDir);
     if (entries.length > 30) {
       const sorted = entries.sort();
       for (const old of sorted.slice(0, entries.length - 30)) {
-        await fs7.unlink(path7.join(attachDir, old)).catch(() => {
+        await fs10.unlink(path9.join(attachDir, old)).catch(() => {
         });
       }
     }
@@ -45479,7 +48224,7 @@ function createOrcaWorker({
     let lastStatusKey = "";
     let attachToAgentTerminal = true;
     let mcpServerEnabled = true;
-    const dataDir = process.env.MOBILE_SIM_DATA_DIR || path7.join(os7.homedir(), ".orca-mobile-simulators", pluginId);
+    const dataDir = process.env.MOBILE_SIM_DATA_DIR || path9.join(os8.homedir(), ".orca-mobile-simulators", pluginId);
     runtime.setDataDir(dataDir);
     runtime.streamServer.enableVirtualMode();
     const granted = new Set(orca.grantedCapabilities || []);
@@ -45605,7 +48350,7 @@ function createOrcaWorker({
             }
           }
         }
-        const sessionId = crypto7.randomBytes(8).toString("hex");
+        const sessionId = crypto9.randomBytes(8).toString("hex");
         const client = new VirtualWsClient({
           sessionId,
           panelId,
@@ -45670,7 +48415,7 @@ function createOrcaWorker({
           return { opened: false, reason: "disallowed_protocol" };
         }
         const cmd = process.platform === "darwin" ? "open" : process.platform === "win32" ? "explorer" : "xdg-open";
-        await execFileAsync7(cmd, [parsed.href], { timeout: 1e4 });
+        await execFileAsync8(cmd, [parsed.href], { timeout: 1e4 });
         return { opened: true };
       })
     );
@@ -45683,9 +48428,9 @@ function createOrcaWorker({
     disposables.push(
       orca.commands.register(`${pluginId}.screenshot`, async () => {
         const settings = await runtime.loadPluginSettings().catch(() => ({}));
-        const saveDir = settings?.screenshotDir || path7.join(os7.homedir(), "Desktop");
+        const saveDir = settings?.screenshotDir || path9.join(os8.homedir(), "Desktop");
         const fileName = `${platform}-screenshot-${(/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-")}.png`;
-        const savePath = path7.join(saveDir, fileName);
+        const savePath = path9.join(saveDir, fileName);
         const res = await runtime.invokeTool("screenshot", { savePath });
         if (res?.isError) {
           const msg = res.content?.[0]?.text || "Screenshot failed";

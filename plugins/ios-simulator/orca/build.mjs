@@ -15,7 +15,8 @@ await build({
   minify: false,
   format: "esm",
   platform: "node",
-  target: ["node20"],
+  target: ["node22"],
+  external: ["node:sqlite"],
   define: {
     "process.env.ORCA_PLUGIN_WORKER": '"1"',
   },

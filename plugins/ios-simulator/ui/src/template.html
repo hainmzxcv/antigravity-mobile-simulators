@@ -187,6 +187,10 @@
               <span id="dockProfDot" class="dock-tab-dot hidden"></span>
               <span>Profiler</span>
             </button>
+            <button type="button" class="dock-tab" data-dock-tab="data" role="tab" aria-selected="false">
+              <span>Data</span>
+              <span id="dataCountBadge" class="dock-tab-cnt hidden">0</span>
+            </button>
             <button type="button" class="dock-tab" data-dock-tab="apps" role="tab" aria-selected="false">
               <span>Apps</span>
             </button>
@@ -477,6 +481,8 @@
           <!-- Docked Pane 3.5: Hardware Monitor & Deep Profiler -->
           <section id="profilerDrawer" class="drawer dock-pane profiler-drawer hidden" aria-label="Hardware Monitor and Profiler"></section>
 
+          <section id="dataDrawer" class="drawer dock-pane data-drawer hidden" aria-label="App Data Inspector (SQLite and Storage)"></section>
+
           <!-- Docked Pane 4: Capture Settings & Keyboard Shortcuts -->
           <section id="settingsDrawer" class="drawer dock-pane settings-drawer hidden" aria-label="Settings and Shortcuts">
             <div class="settings-body">
@@ -678,6 +684,16 @@
             <span class="rail-label">Profiler</span>
             <span id="profRailDot" class="rail-live-dot hidden"></span>
             <span class="rail-kbd">⌘⇧O</span>
+          </button>
+
+          <button id="btnData" class="rail-btn" data-tip="Zero-Code App Data Inspector (SQLite, AsyncStorage, UserDefaults, MMKV, Keychain)" data-kbd="⌘⇧Y" aria-label="App Data Inspector">
+            <svg class="rail-ico" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+              <ellipse cx="10" cy="5.5" rx="6" ry="2.5"/>
+              <path d="M4 5.5v9c0 1.4 2.7 2.5 6 2.5s6-1.1 6-2.5v-9"/>
+              <path d="M4 10c0 1.4 2.7 2.5 6 2.5s6-1.1 6-2.5"/>
+            </svg>
+            <span class="rail-label">Data</span>
+            <span class="rail-kbd">⌘⇧Y</span>
           </button>
 
           <button id="btnShot" class="rail-btn" data-tip="Save PNG screenshot (~/Desktop)" data-kbd="⌘S" aria-label="Screenshot">
