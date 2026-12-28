@@ -602,12 +602,23 @@ server.registerTool(
         .optional()
         .describe("Detail level when mode='agent' (default 'reading')."),
       web: z.boolean().optional().describe("Include WebView / Safari DOM controls when mode='agent'."),
+      fast: z
+        .boolean()
+        .optional()
+        .describe("If true, uses AXe --minimal-keys for faster capture on large native/WKWebView screens."),
     },
   },
-  async ({ device, mode, x, y, view, web } = {}) => {
+  async ({ device, mode, x, y, view, web, fast } = {}) => {
     try {
       const target = await sim.resolveUdid(device);
-      const result = await sim.describeUI(target.udid, { mode: mode || "compact", x, y, view, web });
+      const result = await sim.describeUI(target.udid, {
+        mode: mode || "compact",
+        x,
+        y,
+        view,
+        web,
+        minimalKeys: Boolean(fast),
+      });
       return {
         content: [{ type: "text", text: jsonText({ device: target.name, udid: target.udid, ...result }) }],
       };
@@ -1505,7 +1516,7 @@ server.registerTool(
           break;
         }
         case "describe_ui":
-          result = await sim.describeUI(udid, { mode: "compact", includeFull: true });
+          result = await sim.describeUI(udid, { mode: "compact", includeFull: true, minimalKeys: true });
           break;
         case "boot":
           result = await sim.bootSimulator(udid);

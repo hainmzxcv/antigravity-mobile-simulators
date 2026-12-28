@@ -713,6 +713,55 @@ html, body {
   background: rgba(61, 220, 132, 0.18);
 }
 
+.insp-hover-pill {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 22;
+  pointer-events: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: calc(100% - 12px);
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--bg-1) 94%, transparent);
+  border: 1px solid var(--border-1);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.28);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 1.45;
+  white-space: nowrap;
+  overflow: hidden;
+  will-change: transform;
+}
+
+.insp-hover-pill .hp-web {
+  padding: 0 4px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--json-key) 16%, transparent);
+  color: var(--json-key);
+  font-size: 9px;
+  font-weight: 600;
+}
+
+.insp-hover-pill .hp-role {
+  color: var(--text-1);
+  font-weight: 600;
+}
+
+.insp-hover-pill .hp-label {
+  color: var(--json-str);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 120px;
+}
+
+.insp-hover-pill .hp-size {
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
 .inspector-tip {
   position: absolute;
   left: 12px;
@@ -4400,6 +4449,21 @@ html, body {
   padding: 4px 0 8px;
   background: var(--bg-2);
   outline: none;
+  position: relative;
+}
+
+.insp-tree-spacer {
+  position: relative;
+  width: 100%;
+  min-height: 100%;
+}
+
+.insp-tree-viewport {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  will-change: transform;
 }
 
 .insp-tree-list::-webkit-scrollbar,
@@ -4557,6 +4621,15 @@ html, body {
   flex-shrink: 0;
 }
 
+.insp-cls-tag {
+  color: var(--text-3);
+  font-size: 10px;
+  flex-shrink: 0;
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .insp-txt-tag {
   color: var(--json-str);
   font-size: 10.5px;
@@ -4598,6 +4671,13 @@ html, body {
   background: color-mix(in srgb, var(--accent) 12%, var(--bg-3));
   border-color: color-mix(in srgb, var(--accent) 28%, transparent);
   color: var(--text-2);
+}
+
+.insp-flag-pill.web {
+  background: color-mix(in srgb, var(--json-key) 11%, var(--bg-3));
+  border-color: color-mix(in srgb, var(--json-key) 26%, transparent);
+  color: var(--json-key);
+  letter-spacing: 0.02em;
 }
 
 .insp-att-pill {

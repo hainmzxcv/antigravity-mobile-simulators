@@ -36306,6 +36306,8 @@ var SimulatorManager = class {
   constructor() {
     this.servePool = /* @__PURE__ */ new Map();
     this.axeLocks = /* @__PURE__ */ new Map();
+    this.describeInFlight = /* @__PURE__ */ new Map();
+    this.describeCache = /* @__PURE__ */ new Map();
     this.streams = /* @__PURE__ */ new Map();
     this.displayCache = /* @__PURE__ */ new Map();
     this.deviceTypeBundleCache = null;
@@ -36771,6 +36773,52 @@ var SimulatorManager = class {
     }
     return false;
   }
+  /**
+   * Single O(N) bottom-up pass collecting up to `limit` unique descendant text snippets per node.
+   * Replaces repeated top-down `_collectDescendantTexts` walks that were O(N * depth) on deep WebView trees.
+   */
+  _buildDescendantTextsMap(nodes, limit = 6) {
+    const map2 = /* @__PURE__ */ new WeakMap();
+    const visit = (node) => {
+      if (!node || typeof node !== "object") return [];
+      const collected = [];
+      const seen = /* @__PURE__ */ new Set();
+      const children = Array.isArray(node.children) ? node.children : [];
+      for (let i = 0; i < children.length; i++) {
+        const child = children[i];
+        if (!child || typeof child !== "object") continue;
+        const childDesc = visit(child);
+        if (collected.length >= limit) continue;
+        const rawLabel = String(child.AXLabel || child.title || "");
+        if (!/scroll\s*bar|scroll\s*indicator|thanh\s*cuộn/i.test(rawLabel)) {
+          const txt = rawLabel || (typeof child.AXValue === "string" ? child.AXValue : null);
+          if (txt) {
+            const clean = String(txt).replace(/\s+/g, " ").trim();
+            if (clean) {
+              const snippet = clean.length > 60 ? clean.slice(0, 57) + "\u2026" : clean;
+              if (!seen.has(snippet)) {
+                seen.add(snippet);
+                collected.push(snippet);
+              }
+            }
+          }
+        }
+        for (let j2 = 0; j2 < childDesc.length && collected.length < limit; j2++) {
+          const s = childDesc[j2];
+          if (!seen.has(s)) {
+            seen.add(s);
+            collected.push(s);
+          }
+        }
+      }
+      map2.set(node, collected);
+      return collected;
+    };
+    if (Array.isArray(nodes)) {
+      for (let i = 0; i < nodes.length; i++) visit(nodes[i]);
+    }
+    return map2;
+  }
   _collectDescendantTexts(node, out = [], limit = 6) {
     if (!node || out.length >= limit) return out;
     const children = Array.isArray(node.children) ? node.children : [];
@@ -36803,14 +36851,15 @@ var SimulatorManager = class {
     }
     return role;
   }
-  flattenAccessibilityTree(nodes, display = null) {
+  flattenAccessibilityTree(nodes, display = null, { includePaths = true } = {}) {
     const out = [];
     if (!Array.isArray(nodes)) {
-      return { elements: out, appName: null, screenTitle: null, treeBounds: null };
+      return { elements: out, appName: null, screenTitle: null, treeBounds: null, webNodeCount: 0 };
     }
     let appName = null;
     let screenTitle = null;
     let treeBounds = null;
+    let webNodeCount = 0;
     for (const root of nodes) {
       if (!root || typeof root !== "object") continue;
       if (!appName && /Application/i.test(root.role || root.type || "")) {
@@ -36826,14 +36875,19 @@ var SimulatorManager = class {
     const boundsW = treeBounds?.width || display?.width || 402;
     const boundsH = treeBounds?.height || display?.height || 874;
     const screenArea = Math.max(1, boundsW * boundsH);
+    const descTextsMap = this._buildDescendantTextsMap(nodes, 6);
     const interactiveRoleRe = /Button|TextField|SecureTextField|TextArea|SearchField|Switch|Slider|Link|Tab|TabGroup|Cell|CheckBox|RadioButton|SegmentedControl|Alert|Sheet|PopUpButton|MenuButton|Picker|Stepper|WebArea/i;
     const containerRoleRe = /Cell|Row|Card|Group|List|Table|Collection|ScrollArea|NavigationBar|Toolbar|TabBar|TabGroup|SegmentedControl|Alert|Sheet|Dialog|Form|Section|Header|Footer/i;
+    const webAreaRoleRe = /WebArea/i;
     const seenExact = /* @__PURE__ */ new Set();
-    const walk = (list, depth, parentIndex, crumbPath) => {
+    const walk = (list, depth, parentIndex, crumbPath, inWebArea) => {
       if (!Array.isArray(list)) return;
-      for (const node of list) {
+      for (let i = 0; i < list.length; i++) {
+        const node = list[i];
         if (!node || typeof node !== "object") continue;
         const role = node.role || node.type || "";
+        const isWebArea = webAreaRoleRe.test(role);
+        const childInWeb = inWebArea || isWebArea;
         const roleDesc = node.role_description || "";
         const subrole = node.subrole || "";
         const rawLabel = node.AXLabel || node.title || null;
@@ -36857,7 +36911,7 @@ var SimulatorManager = class {
         const isRootFullScreen = /Application|Window|Group|ScrollArea|WebArea/i.test(role) && area >= screenArea * 0.92;
         const hasDirectInfo = Boolean(label || id || value || help || customActions.length > 0);
         const isInteractiveRole = interactiveRoleRe.test(role);
-        const childTexts = !label && !value && Array.isArray(node.children) && node.children.length > 0 ? this._collectDescendantTexts(node, [], 6) : [];
+        const childTexts = !label && !value ? descTextsMap.get(node) || [] : [];
         const isMeaningfulContainer = !isRootFullScreen && containerRoleRe.test(role) && area < screenArea * 0.85 && area >= 400 && childTexts.length >= 2;
         const shouldEmit = isVisible && !isScrollBar && !isRootFullScreen && (hasDirectInfo || isInteractiveRole || isMeaningfulContainer);
         let nextParentIndex = parentIndex;
@@ -36875,14 +36929,21 @@ var SimulatorManager = class {
             const visBottom = Math.min(boundsH, y + h2);
             const cx = Math.round((visLeft + visRight) / 2);
             const cy = Math.round((visTop + visBottom) / 2);
-            const crumb = this._nodeCrumb(node);
-            const fullPath = [...crumbPath, crumb];
-            const compactPath = fullPath.length > 5 ? fullPath.slice(fullPath.length - 5) : fullPath;
+            let compactPath;
+            if (includePaths) {
+              const crumb = this._nodeCrumb(node);
+              const fullPath = [...crumbPath, crumb];
+              compactPath = fullPath.length > 5 ? fullPath.slice(fullPath.length - 5) : fullPath;
+              nextCrumbs = fullPath;
+            }
             const index = out.length;
+            if (inWebArea) webNodeCount++;
             out.push({
               index,
               parentIndex,
               role,
+              source: inWebArea ? "webview" : "native",
+              ...isWebArea ? { hasWebViewDom: true } : {},
               subrole: subrole || void 0,
               roleDescription: roleDesc || void 0,
               label: label || void 0,
@@ -36897,31 +36958,46 @@ var SimulatorManager = class {
               cx,
               cy,
               depth,
-              path: compactPath
+              ...compactPath ? { path: compactPath } : {}
             });
             nextParentIndex = index;
-            nextCrumbs = fullPath;
           }
-        } else if (label || id || /Application|NavigationBar|TabBar|ScrollArea|Alert|Sheet/i.test(role)) {
+        } else if (includePaths && (label || id || /Application|NavigationBar|TabBar|ScrollArea|Alert|Sheet/i.test(role))) {
           nextCrumbs = [...crumbPath, this._nodeCrumb(node)];
         }
         if (Array.isArray(node.children) && node.children.length > 0) {
-          walk(node.children, depth + 1, nextParentIndex, nextCrumbs);
+          walk(node.children, depth + 1, nextParentIndex, nextCrumbs, childInWeb);
         }
       }
     };
-    walk(nodes, 0, null, []);
+    walk(nodes, 0, null, [], false);
     const sameFrame = (a, b) => Math.abs(a.frame.x - b.frame.x) <= 2 && Math.abs(a.frame.y - b.frame.y) <= 2 && Math.abs(a.frame.width - b.frame.width) <= 3 && Math.abs(a.frame.height - b.frame.height) <= 3;
+    const childrenByParent = /* @__PURE__ */ new Map();
+    for (let i = 0; i < out.length; i++) {
+      const p2 = out[i].parentIndex;
+      if (p2 !== null && p2 !== void 0) {
+        let arr = childrenByParent.get(p2);
+        if (!arr) {
+          arr = [];
+          childrenByParent.set(p2, arr);
+        }
+        arr.push(out[i]);
+      }
+    }
+    const meaningfulChildRe = /Button|TextField|Heading|StaticText|TabGroup|SegmentedControl/i;
+    const plainWrapperRe = /^AX?(Group|Heading)$/i;
     const dropSet = /* @__PURE__ */ new Set();
     for (let i = 0; i < out.length; i++) {
       const el = out[i];
-      const isPlainWrapper = !el.label && !el.id && !el.value && !el.help && /^AX?(Group|Heading)$/i.test(el.role || "");
-      if (!isPlainWrapper) continue;
-      const hasIdenticalChild = out.some(
-        (child, j2) => j2 !== i && child.parentIndex === i && sameFrame(el, child) && Boolean(child.label || child.id || child.value || /Button|TextField|Heading|StaticText|TabGroup|SegmentedControl/i.test(child.role || ""))
-      );
-      if (hasIdenticalChild) {
-        dropSet.add(i);
+      if (el.label || el.id || el.value || el.help || !plainWrapperRe.test(el.role || "")) continue;
+      const kids = childrenByParent.get(i);
+      if (!kids || kids.length === 0) continue;
+      for (let j2 = 0; j2 < kids.length; j2++) {
+        const child = kids[j2];
+        if (sameFrame(el, child) && Boolean(child.label || child.id || child.value || meaningfulChildRe.test(child.role || ""))) {
+          dropSet.add(i);
+          break;
+        }
       }
     }
     if (dropSet.size > 0) {
@@ -36932,7 +37008,8 @@ var SimulatorManager = class {
         remap.set(i, filtered.length);
         filtered.push(out[i]);
       }
-      for (const el of filtered) {
+      for (let i = 0; i < filtered.length; i++) {
+        const el = filtered[i];
         let p2 = el.parentIndex;
         while (p2 !== null && p2 !== void 0 && dropSet.has(p2)) {
           p2 = out[p2]?.parentIndex ?? null;
@@ -36940,11 +37017,11 @@ var SimulatorManager = class {
         el.parentIndex = p2 !== null && p2 !== void 0 && remap.has(p2) ? remap.get(p2) : null;
         el.index = remap.get(el.index);
       }
-      return { elements: filtered, appName, screenTitle, treeBounds };
+      return { elements: filtered, appName, screenTitle, treeBounds, webNodeCount };
     }
-    return { elements: out, appName, screenTitle, treeBounds };
+    return { elements: out, appName, screenTitle, treeBounds, webNodeCount };
   }
-  flattenFullAccessibilityTree(nodes, display = null) {
+  flattenFullAccessibilityTree(nodes, display = null, { includePaths = false } = {}) {
     const out = [];
     if (!Array.isArray(nodes)) return out;
     let boundsW = display?.width || 402;
@@ -36956,11 +37033,15 @@ var SimulatorManager = class {
         break;
       }
     }
-    const walk = (list, depth, parentIndex, crumbPath) => {
+    const webAreaRoleRe = /WebArea/i;
+    const walk = (list, depth, parentIndex, crumbPath, inWebArea) => {
       if (!Array.isArray(list)) return;
-      for (const node of list) {
+      for (let i = 0; i < list.length; i++) {
+        const node = list[i];
         if (!node || typeof node !== "object") continue;
         const role = node.role || node.type || "AXElement";
+        const isWebArea = webAreaRoleRe.test(role);
+        const childInWeb = inWebArea || isWebArea;
         const roleDesc = node.role_description || "";
         const subrole = node.subrole || "";
         const rawLabel = node.AXLabel || node.title || null;
@@ -36981,14 +37062,20 @@ var SimulatorManager = class {
         const visBottom = Math.min(boundsH, y + h2);
         const cx = Math.round((visLeft + visRight) / 2);
         const cy = Math.round((visTop + visBottom) / 2);
-        const crumb = this._nodeCrumb(node);
-        const fullPath = [...crumbPath, crumb];
-        const compactPath = fullPath.length > 6 ? fullPath.slice(fullPath.length - 6) : fullPath;
+        let fullPath = crumbPath;
+        let compactPath;
+        if (includePaths) {
+          const crumb = this._nodeCrumb(node);
+          fullPath = [...crumbPath, crumb];
+          compactPath = fullPath.length > 6 ? fullPath.slice(fullPath.length - 6) : fullPath;
+        }
         const index = out.length;
         out.push({
           index,
           parentIndex,
           role,
+          source: inWebArea ? "webview" : "native",
+          ...isWebArea ? { hasWebViewDom: true } : {},
           subrole: subrole || void 0,
           roleDescription: roleDesc || void 0,
           label: label || void 0,
@@ -37002,17 +37089,17 @@ var SimulatorManager = class {
           cx,
           cy,
           depth,
-          path: compactPath
+          ...compactPath ? { path: compactPath } : {}
         });
         if (Array.isArray(node.children) && node.children.length > 0) {
-          walk(node.children, depth + 1, index, fullPath);
+          walk(node.children, depth + 1, index, fullPath, childInWeb);
         }
       }
     };
-    walk(nodes, 0, null, []);
+    walk(nodes, 0, null, [], false);
     return out;
   }
-  async describeUI(udid, { mode = "compact", x, y, view = "reading", web = false, includeFull = false } = {}) {
+  async describeUI(udid, { mode = "compact", x, y, view = "reading", web = false, includeFull = false, minimalKeys = false } = {}) {
     if (!await this.hasAxe()) {
       throw new Error("AXe CLI is required for describe_ui. Install with: brew install cameroncooke/axe/axe");
     }
@@ -37020,48 +37107,104 @@ var SimulatorManager = class {
       const target = await this.resolveUdid(udid);
       udid = target.udid;
     }
-    const display = await this.getDisplayInfo(udid);
     if (mode === "point" && x !== void 0 && y !== void 0) {
-      const { stdout } = await this.runStandaloneAxe(udid, ["describe-ui", "--point", `${x},${y}`, "--udid", udid]);
+      const [display, { stdout }] = await Promise.all([
+        this.getDisplayInfo(udid),
+        this.runStandaloneAxe(udid, ["describe-ui", "--point", `${x},${y}`, "--udid", udid])
+      ]);
       return { mode, display, raw: JSON.parse(stdout) };
     }
     if (mode === "agent") {
       const args = ["describe-ui", "--agent", "--view", view, "--udid", udid];
       if (web) args.push("--web");
-      const { stdout } = await this.runStandaloneAxe(udid, args);
+      const [display, { stdout }] = await Promise.all([
+        this.getDisplayInfo(udid),
+        this.runStandaloneAxe(udid, args)
+      ]);
       return { mode, display, snapshot: JSON.parse(stdout) };
     }
-    let tree;
-    try {
-      const res = await this.getServe(udid).send("describe-ui", 15e3);
-      tree = res.data?.result?.elements || res.data?.result || res.data;
-      if (!Array.isArray(tree)) {
-        const { stdout } = await this.runStandaloneAxe(udid, ["describe-ui", "--udid", udid]);
-        tree = JSON.parse(stdout);
+    const cacheKey2 = `${udid}:${mode}:${minimalKeys ? 1 : 0}:${includeFull ? 1 : 0}`;
+    const cached2 = this.describeCache.get(cacheKey2);
+    if (cached2 && Date.now() - cached2.ts < 200) {
+      return cached2.result;
+    }
+    if (this.describeInFlight.has(cacheKey2)) {
+      return this.describeInFlight.get(cacheKey2);
+    }
+    const work = (async () => {
+      const t0 = Date.now();
+      let usedMinimalKeys = Boolean(minimalKeys);
+      const fetchTree = async () => {
+        const serveCmd = minimalKeys ? "describe-ui --minimal-keys" : "describe-ui";
+        try {
+          const res = await this.getServe(udid).send(serveCmd, 15e3);
+          const t = res.data?.result?.elements || res.data?.result || res.data;
+          if (Array.isArray(t)) return t;
+        } catch (err) {
+          if (minimalKeys && /unknown|unrecognized|flag|option/i.test(String(err?.message || ""))) {
+            usedMinimalKeys = false;
+            try {
+              const res2 = await this.getServe(udid).send("describe-ui", 15e3);
+              const t2 = res2.data?.result?.elements || res2.data?.result || res2.data;
+              if (Array.isArray(t2)) return t2;
+            } catch {
+            }
+          }
+        }
+        const standaloneArgs = usedMinimalKeys ? ["describe-ui", "--minimal-keys", "--udid", udid] : ["describe-ui", "--udid", udid];
+        try {
+          const { stdout } = await this.runStandaloneAxe(udid, standaloneArgs);
+          return JSON.parse(stdout);
+        } catch (err) {
+          if (usedMinimalKeys) {
+            usedMinimalKeys = false;
+            const { stdout } = await this.runStandaloneAxe(udid, ["describe-ui", "--udid", udid]);
+            return JSON.parse(stdout);
+          }
+          throw err;
+        }
+      };
+      const [display, tree] = await Promise.all([this.getDisplayInfo(udid), fetchTree()]);
+      if (mode === "full") {
+        return { mode, display, tree, inspectMeta: { source: "ios-ax", minimalKeys: usedMinimalKeys, elapsedMs: Date.now() - t0 } };
       }
-    } catch {
-      const { stdout } = await this.runStandaloneAxe(udid, ["describe-ui", "--udid", udid]);
-      tree = JSON.parse(stdout);
+      const includePaths = !includeFull;
+      const { elements, appName, screenTitle, treeBounds, webNodeCount } = this.flattenAccessibilityTree(tree, display, {
+        includePaths
+      });
+      const effectiveDisplay = treeBounds && treeBounds.width > 0 && treeBounds.height > 0 ? {
+        ...display,
+        width: treeBounds.width,
+        height: treeBounds.height,
+        orientation: treeBounds.width > treeBounds.height ? "landscape" : "portrait"
+      } : display;
+      const fullElements = includeFull ? this.flattenFullAccessibilityTree(tree, effectiveDisplay, { includePaths: false }) : void 0;
+      const result = {
+        mode: "compact",
+        display: effectiveDisplay,
+        appName: appName || void 0,
+        screenTitle: screenTitle || void 0,
+        elementCount: elements.length,
+        elements,
+        ...fullElements ? { fullElements } : {},
+        inspectMeta: {
+          source: webNodeCount > 0 ? "ios-hybrid-ax" : "ios-ax",
+          minimalKeys: usedMinimalKeys,
+          elapsedMs: Date.now() - t0,
+          webNodeCount
+        }
+      };
+      this.describeCache.set(cacheKey2, { result, ts: Date.now() });
+      return result;
+    })();
+    this.describeInFlight.set(cacheKey2, work);
+    try {
+      return await work;
+    } finally {
+      if (this.describeInFlight.get(cacheKey2) === work) {
+        this.describeInFlight.delete(cacheKey2);
+      }
     }
-    if (mode === "full") {
-      return { mode, display, tree };
-    }
-    const { elements, appName, screenTitle, treeBounds } = this.flattenAccessibilityTree(tree, display);
-    const effectiveDisplay = treeBounds && treeBounds.width > 0 && treeBounds.height > 0 ? {
-      ...display,
-      width: treeBounds.width,
-      height: treeBounds.height,
-      orientation: treeBounds.width > treeBounds.height ? "landscape" : "portrait"
-    } : display;
-    return {
-      mode: "compact",
-      display: effectiveDisplay,
-      appName: appName || void 0,
-      screenTitle: screenTitle || void 0,
-      elementCount: elements.length,
-      elements,
-      ...includeFull ? { fullElements: this.flattenFullAccessibilityTree(tree, effectiveDisplay) } : {}
-    };
   }
   async tap(udid, { x, y, label, id, value, elementType, waitTimeout, count, hold, touches } = {}) {
     if (!await this.hasAxe()) {
@@ -43997,13 +44140,21 @@ server.registerTool(
       x: external_exports.number().optional().describe("Logical X coordinate (for mode='point')."),
       y: external_exports.number().optional().describe("Logical Y coordinate (for mode='point')."),
       view: external_exports.enum(["reading", "navigation", "full"]).optional().describe("Detail level when mode='agent' (default 'reading')."),
-      web: external_exports.boolean().optional().describe("Include WebView / Safari DOM controls when mode='agent'.")
+      web: external_exports.boolean().optional().describe("Include WebView / Safari DOM controls when mode='agent'."),
+      fast: external_exports.boolean().optional().describe("If true, uses AXe --minimal-keys for faster capture on large native/WKWebView screens.")
     }
   },
-  async ({ device, mode, x, y, view, web } = {}) => {
+  async ({ device, mode, x, y, view, web, fast } = {}) => {
     try {
       const target = await sim.resolveUdid(device);
-      const result = await sim.describeUI(target.udid, { mode: mode || "compact", x, y, view, web });
+      const result = await sim.describeUI(target.udid, {
+        mode: mode || "compact",
+        x,
+        y,
+        view,
+        web,
+        minimalKeys: Boolean(fast)
+      });
       return {
         content: [{ type: "text", text: jsonText({ device: target.name, udid: target.udid, ...result }) }]
       };
@@ -44817,7 +44968,7 @@ server.registerTool(
           break;
         }
         case "describe_ui":
-          result = await sim.describeUI(udid, { mode: "compact", includeFull: true });
+          result = await sim.describeUI(udid, { mode: "compact", includeFull: true, minimalKeys: true });
           break;
         case "boot":
           result = await sim.bootSimulator(udid);

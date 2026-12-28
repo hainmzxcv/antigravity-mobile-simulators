@@ -1501,6 +1501,8 @@ function connectEventBus(wsOrigin) {
         } else if (msg.type === "network_changed" && msg.status) {
           applyNetworkStatus(msg.status);
           if (state.activeDrawer === "network") pullNetworkList({ silent: true });
+        } else if (msg.type === "inspector_enriched") {
+          handleInspectorEnrichedEvent(msg);
         }
       } catch {
         // ignore
@@ -4534,6 +4536,7 @@ const inspectorTree = createInspectorTreeController({
   onHoverNode: (node) => {
     state.hoveredElement = node;
     placeBox(els.inspectorHover, node);
+    showAndroidHoverPill(node, null);
   },
   onSelectNode: (node) => {
     state.selectedElement = node;
@@ -4570,8 +4573,9 @@ const inspectorTree = createInspectorTreeController({
   onRefresh: () => loadInspector(),
   onModeChange: (mode, activeElements) => {
     state.inspectorElements = activeElements;
+    rebuildAndroidHitIndex(activeElements);
     renderInspectorBoxes();
-    showToast(`Inspector tree: ${mode === "full" ? "Full XML" : "Smart"} (${activeElements.length} views)`, 1500);
+    showToast(`Inspector tree: ${mode === "full" ? "Full Tree" : "Smart"} (${activeElements.length} views)`, 1500);
   },
   getAttachedIndex: (node) => {
     if (!node) return -1;
@@ -4580,12 +4584,165 @@ const inspectorTree = createInspectorTreeController({
   },
 });
 
+const androidHitState = {
+  sortedIndex: [],
+  hits: [],
+  stackIdx: 0,
+  hitsSig: "",
+  lastWheelMs: 0,
+  moveRaf: 0,
+  pendingMoveEv: null,
+  frameRect: null,
+  hoverPillEl: null,
+  activeEnrichToken: null,
+};
+
+function getCachedAndroidFrameRect() {
+  if (!androidHitState.frameRect && els.screenFrame) {
+    androidHitState.frameRect = els.screenFrame.getBoundingClientRect();
+  }
+  return androidHitState.frameRect || { left: 0, top: 0, width: 0, height: 0 };
+}
+
+function invalidateAndroidFrameRect() {
+  androidHitState.frameRect = null;
+}
+
+if (els.screenFrame && typeof ResizeObserver !== "undefined") {
+  const androidFrameRO = new ResizeObserver(() => invalidateAndroidFrameRect());
+  androidFrameRO.observe(els.screenFrame);
+}
+window.addEventListener("resize", invalidateAndroidFrameRect, { passive: true });
+
+function rebuildAndroidHitIndex(elements) {
+  const list = Array.isArray(elements) ? elements : [];
+  const records = [];
+  for (let i = 0; i < list.length; i++) {
+    const el = list[i];
+    if (!el) continue;
+    const b = getNodeBounds(el);
+    if (b.width <= 0 || b.height <= 0) continue;
+    records.push({
+      el,
+      x1: b.x,
+      y1: b.y,
+      x2: b.x + b.width,
+      y2: b.y + b.height,
+      area: b.width * b.height,
+      depth: el.depth || 0,
+      isWeb: el.source === "webview" ? 1 : 0,
+      hasInfo: Boolean(el.text || el.contentDesc || el.id || el.testId || el.clickable),
+    });
+  }
+  // Pre-sort once so pointermove never allocates or sorts:
+  // smallest area first -> deepest -> WebView DOM node -> has info
+  records.sort((a, b) => {
+    const areaDiff = a.area - b.area;
+    if (Math.abs(areaDiff) > 16) return areaDiff;
+    const depthDiff = b.depth - a.depth;
+    if (depthDiff !== 0) return depthDiff;
+    if (a.isWeb !== b.isWeb) return b.isWeb - a.isWeb;
+    if (a.hasInfo !== b.hasInfo) return a.hasInfo ? -1 : 1;
+    return a.area - b.area;
+  });
+  androidHitState.sortedIndex = records;
+  androidHitState.hits = [];
+  androidHitState.stackIdx = 0;
+  androidHitState.hitsSig = "";
+}
+
+function hitTestAndroidStack(px, py) {
+  const hits = [];
+  const records = androidHitState.sortedIndex;
+  for (let i = 0; i < records.length; i++) {
+    const r = records[i];
+    if (px >= r.x1 && px <= r.x2 && py >= r.y1 && py <= r.y2) {
+      hits.push(r.el);
+    }
+  }
+  return hits;
+}
+
+function ensureAndroidHoverPill() {
+  if (!androidHitState.hoverPillEl || androidHitState.hoverPillEl.parentElement !== els.inspectorOverlay) {
+    const pill = document.createElement("div");
+    pill.className = "insp-hover-pill hidden";
+    els.inspectorOverlay.appendChild(pill);
+    androidHitState.hoverPillEl = pill;
+  }
+  return androidHitState.hoverPillEl;
+}
+
+function hideAndroidHoverPill() {
+  if (androidHitState.hoverPillEl) {
+    androidHitState.hoverPillEl.classList.add("hidden");
+  }
+}
+
+function showAndroidHoverPill(node, stackInfo = null) {
+  if (!node || !state.inspectorOpen || !state.display) {
+    hideAndroidHoverPill();
+    return;
+  }
+  const pill = ensureAndroidHoverPill();
+  const r = getCachedAndroidFrameRect();
+  if (!r.width || !r.height) return;
+
+  const b = getNodeBounds(node);
+  const roleStr = node.source === "webview" && node.tagName ? `<${node.tagName}>` : (node.role || "View");
+  const tagText = node.shortId ? `#${node.shortId}` : node.text ? `"${String(node.text).slice(0, 22)}"` : "";
+  const dims =
+    stackInfo && stackInfo.total > 1
+      ? `${b.width}×${b.height} · ↕${stackInfo.pos}/${stackInfo.total}`
+      : `${b.width}×${b.height}`;
+
+  pill.innerHTML = "";
+  if (node.source === "webview") {
+    const wb = document.createElement("span");
+    wb.className = "hp-web";
+    wb.textContent = "WEB";
+    pill.appendChild(wb);
+  }
+  const rs = document.createElement("span");
+  rs.className = "hp-role";
+  rs.textContent = roleStr;
+  pill.appendChild(rs);
+
+  if (tagText) {
+    const ls = document.createElement("span");
+    ls.className = "hp-label";
+    ls.textContent = tagText;
+    pill.appendChild(ls);
+  }
+  const ds = document.createElement("span");
+  ds.className = "hp-size";
+  ds.textContent = dims;
+  pill.appendChild(ds);
+
+  pill.classList.remove("hidden");
+
+  const sx = r.width / Math.max(1, state.display.width);
+  const sy = r.height / Math.max(1, state.display.height);
+  const boxLeft = b.x * sx;
+  const boxTop = b.y * sy;
+  const boxBottom = (b.y + b.height) * sy;
+  const tipW = pill.offsetWidth || 150;
+  const tipH = pill.offsetHeight || 22;
+
+  let top = boxTop - tipH - 5;
+  if (top < 6) top = boxBottom + 5;
+  if (top + tipH > r.height - 6) top = Math.max(6, boxTop + 5);
+  const left = clamp(boxLeft, 6, Math.max(6, r.width - tipW - 6));
+  pill.style.transform = `translate3d(${Math.round(left)}px, ${Math.round(top)}px, 0)`;
+}
+
 function activateInspectorOverlay() {
   if (!state.activeDevice?.isRunning) {
     deactivateInspectorOverlay();
     return;
   }
   state.inspectorOpen = true;
+  invalidateAndroidFrameRect();
   resetTouchAndPinchState();
   els.btnInspect.classList.add("active");
   els.inspectorOverlay.classList.remove("hidden");
@@ -4597,6 +4754,12 @@ function deactivateInspectorOverlay() {
   state.inspectorOpen = false;
   state.hoveredElement = null;
   state.selectedElement = null;
+  androidHitState.pendingMoveEv = null;
+  if (androidHitState.moveRaf) {
+    cancelAnimationFrame(androidHitState.moveRaf);
+    androidHitState.moveRaf = 0;
+  }
+  hideAndroidHoverPill();
   els.btnInspect.classList.remove("active");
   els.inspectorOverlay.classList.add("hidden");
   els.inspectorHover.classList.add("hidden");
@@ -4605,29 +4768,81 @@ function deactivateInspectorOverlay() {
   inspectorTree.hoverExternalNode(null);
 }
 
+async function handleInspectorEnrichedEvent(msg) {
+  if (!state.inspectorOpen || !state.activeDevice?.isRunning) return;
+  if (msg.serial !== state.activeDevice.serial) return;
+  if (androidHitState.activeEnrichToken && msg.enrichToken && msg.enrichToken !== androidHitState.activeEnrichToken) {
+    return;
+  }
+  const seq = inspectorLoadSeq;
+  try {
+    const res = await callServer("app_inspect", {
+      device: state.activeDevice.serial,
+      strategy: "cached_enriched",
+    });
+    if (seq !== inspectorLoadSeq || !state.inspectorOpen) return;
+    const rawNodes = res?.elements || [];
+    if (rawNodes.length === 0) return;
+
+    const prevSelKey = state.selectedElement ? nodeKey(state.selectedElement) : null;
+    const activeElements = inspectorTree.setData({
+      rawNodes,
+      display: res?.display || state.display,
+      appLabel: res?.appPackage || "",
+      inspectMeta: res?.inspectMeta || null,
+      preserveView: true,
+    });
+    state.inspectorElements = activeElements;
+    rebuildAndroidHitIndex(activeElements);
+    if (prevSelKey) {
+      state.selectedElement = activeElements.find((c) => nodeKey(c) === prevSelKey) || null;
+    }
+    renderInspectorBoxes();
+  } catch {
+    // Non-critical background enrichment pull failed — keep Stage 1 tree intact
+  }
+}
+
 async function loadInspector({ silent = false } = {}) {
   if (!state.activeDevice?.isRunning) return;
   const seq = ++inspectorLoadSeq;
   inspectorTree.setLoading(true);
-  if (!silent) showToast("Dumping Android view hierarchy…", 1400);
   try {
-    const res = await callServer("app_inspect", { device: state.activeDevice.serial });
+    const res = await callServer("app_inspect", {
+      device: state.activeDevice.serial,
+      strategy: "hybrid",
+    });
     if (seq !== inspectorLoadSeq) return;
     if (res?.display) {
+      const changed =
+        state.display?.width !== res.display.width ||
+        state.display?.height !== res.display.height;
       state.display = res.display;
-      fitViewport();
+      if (changed) {
+        fitViewport();
+        invalidateAndroidFrameRect();
+      }
     }
+    androidHitState.activeEnrichToken = res?.inspectMeta?.enrichToken || null;
     const rawNodes = res?.elements || [];
     const activeElements = inspectorTree.setData({
       rawNodes,
       display: res?.display || state.display,
       appLabel: res?.appPackage || "",
+      inspectMeta: res?.inspectMeta || null,
     });
     state.inspectorElements = activeElements;
+    rebuildAndroidHitIndex(activeElements);
+    if (state.selectedElement) {
+      const prevKey = nodeKey(state.selectedElement);
+      state.selectedElement = activeElements.find((c) => nodeKey(c) === prevKey) || null;
+    }
     renderInspectorBoxes();
     if (!silent) {
-      const modeLbl = inspectorTree.getMode() === "smart" ? "smart" : "total";
-      showToast(`Inspected ${activeElements.length} ${modeLbl} views (${rawNodes.length} raw)`, 1800);
+      const meta = res?.inspectMeta;
+      const msTxt = typeof meta?.elapsedMs === "number" ? ` in ${meta.elapsedMs}ms` : "";
+      const webTxt = meta?.webNodeCount > 0 ? ` · ${meta.webNodeCount} WebView DOM` : "";
+      showToast(`Inspected ${activeElements.length} views${webTxt}${msTxt}`, 1800);
     }
   } catch (e) {
     if (seq !== inspectorLoadSeq) return;
@@ -4651,6 +4866,7 @@ function toggleInspector() {
 function closeInspector() {
   deactivateInspectorOverlay();
   state.inspectorElements = [];
+  rebuildAndroidHitIndex([]);
   inspectorTree.setData({ rawNodes: [] });
   if (state.activeDrawer === "inspector") {
     setActiveDrawer(null);
@@ -4663,7 +4879,8 @@ function placeBox(boxEl, node) {
     return;
   }
   const b = getNodeBounds(node);
-  const r = els.screenFrame.getBoundingClientRect();
+  const r = getCachedAndroidFrameRect();
+  if (!r.width || !r.height) return;
   const sx = r.width / Math.max(1, state.display.width);
   const sy = r.height / Math.max(1, state.display.height);
   boxEl.style.left = `${b.x * sx}px`;
@@ -4677,43 +4894,92 @@ function renderInspectorBoxes() {
   if (!state.inspectorOpen) {
     els.inspectorHover.classList.add("hidden");
     els.inspectorSelected.classList.add("hidden");
+    hideAndroidHoverPill();
     return;
   }
   placeBox(els.inspectorHover, state.hoveredElement);
   placeBox(els.inspectorSelected, state.selectedElement);
 }
 
-function hitTestNode(px, py) {
-  const matches = state.inspectorElements
-    .filter((el) => {
-      const b = getNodeBounds(el);
-      return b.width > 0 && b.height > 0 && px >= b.x && px <= b.x + b.width && py >= b.y && py <= b.y + b.height;
-    })
-    .sort((a, b) => {
-      const ba = getNodeBounds(a);
-      const bb = getNodeBounds(b);
-      return ba.width * ba.height - bb.width * bb.height || (b.depth || 0) - (a.depth || 0);
-    });
-  return matches[0] || null;
-}
-
 els.inspectorOverlay.addEventListener("pointermove", (e) => {
-  const pt = toScreenPoint(e.clientX, e.clientY);
-  const hit = hitTestNode(pt.x, pt.y);
-  state.hoveredElement = hit;
-  placeBox(els.inspectorHover, hit);
-  inspectorTree.hoverExternalNode(hit);
+  if (!state.inspectorOpen) return;
+  androidHitState.pendingMoveEv = { clientX: e.clientX, clientY: e.clientY };
+  if (androidHitState.moveRaf) return;
+  androidHitState.moveRaf = requestAnimationFrame(() => {
+    androidHitState.moveRaf = 0;
+    const ev = androidHitState.pendingMoveEv;
+    androidHitState.pendingMoveEv = null;
+    if (!ev || !state.inspectorOpen) return;
+
+    const pt = toScreenPoint(ev.clientX, ev.clientY);
+    const hits = hitTestAndroidStack(pt.x, pt.y);
+    let sig = "";
+    for (let i = 0; i < hits.length; i++) sig += (i ? "," : "") + hits[i].index;
+
+    if (sig !== androidHitState.hitsSig) {
+      androidHitState.hitsSig = sig;
+      androidHitState.hits = hits;
+      androidHitState.stackIdx = 0;
+    }
+
+    const hit = androidHitState.hits[androidHitState.stackIdx] || null;
+    const stackInfo =
+      androidHitState.hits.length > 1
+        ? { pos: androidHitState.stackIdx + 1, total: androidHitState.hits.length }
+        : null;
+
+    if (hit !== state.hoveredElement) {
+      state.hoveredElement = hit;
+      placeBox(els.inspectorHover, hit);
+      showAndroidHoverPill(hit, stackInfo);
+      inspectorTree.hoverExternalNode(hit);
+    } else if (hit && stackInfo) {
+      showAndroidHoverPill(hit, stackInfo);
+    }
+  });
 });
 
+els.inspectorOverlay.addEventListener(
+  "wheel",
+  (e) => {
+    if (!state.inspectorOpen || androidHitState.hits.length <= 1) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const now = performance.now();
+    if (now - androidHitState.lastWheelMs < 110) return;
+    if (Math.abs(e.deltaY) < 4 && Math.abs(e.deltaX) < 4) return;
+    androidHitState.lastWheelMs = now;
+    const dir = e.deltaY >= 0 ? 1 : -1;
+    const n = androidHitState.hits.length;
+    androidHitState.stackIdx = (androidHitState.stackIdx + dir + n) % n;
+    const hit = androidHitState.hits[androidHitState.stackIdx];
+    state.hoveredElement = hit;
+    placeBox(els.inspectorHover, hit);
+    showAndroidHoverPill(hit, { pos: androidHitState.stackIdx + 1, total: n });
+    inspectorTree.hoverExternalNode(hit);
+  },
+  { passive: false }
+);
+
 els.inspectorOverlay.addEventListener("pointerleave", () => {
+  androidHitState.pendingMoveEv = null;
+  if (androidHitState.moveRaf) {
+    cancelAnimationFrame(androidHitState.moveRaf);
+    androidHitState.moveRaf = 0;
+  }
+  androidHitState.hits = [];
+  androidHitState.stackIdx = 0;
+  androidHitState.hitsSig = "";
   state.hoveredElement = null;
   placeBox(els.inspectorHover, null);
+  hideAndroidHoverPill();
   inspectorTree.hoverExternalNode(null);
 });
 
 els.inspectorOverlay.addEventListener("click", (e) => {
+  if (!state.inspectorOpen) return;
   const pt = toScreenPoint(e.clientX, e.clientY);
-  const hit = hitTestNode(pt.x, pt.y);
+  const hit = state.hoveredElement || hitTestAndroidStack(pt.x, pt.y)[0] || null;
   if (!hit) return;
   state.selectedElement = hit;
   renderInspectorBoxes();
@@ -4811,12 +5077,21 @@ async function attachSelectedComponent(targetNode = null) {
     // attach metadata even if image crop fails
   }
 
+  const isWeb = node.source === "webview" && node.tagName;
   const summaryText = [
-    `Android UI Component (${state.activeDevice?.name || "Emulator"}):`,
-    `- Class: ${node.className || node.role}`,
-    node.id ? `- resource-id: ${node.id}` : null,
+    `${isWeb ? "Android WebView DOM Element" : "Android UI Component"} (${state.activeDevice?.name || "Emulator"}):`,
+    isWeb ? `- Tag: <${node.tagName}>` : `- Class: ${node.className || node.role}`,
+    node.id ? (isWeb ? `- id: #${node.id}` : `- resource-id: ${node.id}`) : null,
+    node.webClasses ? `- class: ${node.webClasses}` : null,
+    node.testId ? `- data-testid: ${node.testId}` : null,
+    node.ariaRole ? `- role: ${node.ariaRole}` : null,
     node.text ? `- text: "${node.text}"` : null,
-    node.contentDesc ? `- content-desc: "${node.contentDesc}"` : null,
+    node.contentDesc ? (isWeb ? `- aria-label: "${node.contentDesc}"` : `- content-desc: "${node.contentDesc}"`) : null,
+    node.placeholder ? `- placeholder: "${node.placeholder}"` : null,
+    node.href ? `- href: ${node.href}` : null,
+    node.src ? `- src: ${node.src}` : null,
+    node.webUrl ? `- page: ${node.webUrl}` : null,
+    node.css ? `- css: ${Object.entries(node.css).map(([k, v]) => `${k}: ${v}`).join("; ")}` : null,
     node.packageName ? `- package: ${node.packageName}` : null,
     `- bounds: [${b.x},${b.y}][${b.x + b.width},${b.y + b.height}] (${b.width}x${b.height}, center ${b.cx},${b.cy})`,
     `- flags: clickable=${Boolean(node.clickable)}, enabled=${node.enabled !== false}, scrollable=${Boolean(node.scrollable)}`,

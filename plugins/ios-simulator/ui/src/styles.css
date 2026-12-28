@@ -854,6 +854,12 @@ html, body {
   cursor: crosshair;
 }
 
+.ax-attached-wrap {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
 .touch-dot {
   position: absolute;
   top: 0;
@@ -4638,6 +4644,21 @@ html, body {
   padding: 4px 0 8px;
   background: var(--bg-2);
   outline: none;
+  position: relative;
+}
+
+.insp-tree-spacer {
+  position: relative;
+  width: 100%;
+  min-height: 100%;
+}
+
+.insp-tree-viewport {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  will-change: transform;
 }
 
 .insp-tree-list::-webkit-scrollbar,
@@ -4795,6 +4816,15 @@ html, body {
   flex-shrink: 0;
 }
 
+.insp-cls-tag {
+  color: var(--text-3);
+  font-size: 10px;
+  flex-shrink: 0;
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .insp-txt-tag {
   color: var(--json-str);
   font-size: 10.5px;
@@ -4836,6 +4866,13 @@ html, body {
   background: color-mix(in srgb, var(--accent) 12%, var(--bg-3));
   border-color: color-mix(in srgb, var(--accent) 28%, transparent);
   color: var(--text-2);
+}
+
+.insp-flag-pill.web {
+  background: color-mix(in srgb, var(--json-key) 11%, var(--bg-3));
+  border-color: color-mix(in srgb, var(--json-key) 26%, transparent);
+  color: var(--json-key);
+  letter-spacing: 0.02em;
 }
 
 .insp-att-pill {

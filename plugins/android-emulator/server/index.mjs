@@ -18,6 +18,7 @@ import { AndroidManager } from "./android.mjs";
 import { AndroidStreamServer } from "./stream_ws.mjs";
 import { AndroidProfiler } from "./profiler.mjs";
 import { AndroidDataInspector } from "./data_inspector.mjs";
+import { AndroidLayoutInspector } from "./layout_inspector.mjs";
 import { analyzePerfettoTrace } from "./perfetto_automation.mjs";
 import { createPluginUpdateManager, normalizeUpdateChannel } from "./update_manager.mjs";
 
@@ -280,6 +281,19 @@ const android = new AndroidManager();
 const streamServer = new AndroidStreamServer(android);
 const profiler = new AndroidProfiler(android, activeDataDir);
 const dataInspector = new AndroidDataInspector(android);
+const layoutInspector = new AndroidLayoutInspector(android, {
+  onEnriched: (evt) => {
+    streamServer.broadcastEvent({
+      type: "inspector_enriched",
+      serial: evt.serial,
+      enrichToken: evt.enrichToken,
+      nativeSig: evt.nativeSig,
+      source: evt.source,
+      elementCount: evt.elementCount,
+    });
+  },
+});
+android.layoutInspector = layoutInspector;
 const MAX_COMPONENT_SNAPSHOTS = 32;
 const componentSnapshots = new Map();
 
@@ -747,7 +761,7 @@ server.registerTool(
   {
     title: "Inspect Android UI Hierarchy",
     description:
-      "Dump and parse the Android uiautomator view hierarchy to discover views, resource-ids, text, content-desc, states, and exact pixel coordinates (x, y, width, height, cx, cy).",
+      "Inspect the Android UI hierarchy (Native + live WebView CDP DOM for hybrid apps) to discover views, HTML elements, resource-ids, text, content-desc, states, and exact pixel coordinates (x, y, width, height, cx, cy).",
     inputSchema: {
       device: z.string().optional().describe("Device serial or AVD name."),
       mode: z
@@ -756,12 +770,21 @@ server.registerTool(
         .describe("'compact' (default): meaningful views; 'full': all nodes; 'point': deepest view at (x,y); 'raw': XML."),
       x: z.number().optional().describe("Pixel X coordinate (for mode='point')."),
       y: z.number().optional().describe("Pixel Y coordinate (for mode='point')."),
+      fast: z
+        .boolean()
+        .optional()
+        .describe("If true, returns instant hybrid dumpsys + WebView CDP hierarchy (~50ms) without blocking on uiautomator."),
     },
   },
-  async ({ device, mode = "compact", x, y } = {}) => {
+  async ({ device, mode = "compact", x, y, fast = false } = {}) => {
     try {
       const target = await android.resolveDevice(device);
-      const res = await android.describeUI(target.serial, { mode, x, y });
+      const res = await layoutInspector.inspect(target.serial, {
+        mode,
+        strategy: fast ? "hybrid" : "full_wait",
+        x,
+        y,
+      });
       return {
         content: [{ type: "text", text: jsonText({ device: target.name, serial: target.serial, ...res }) }],
       };
@@ -2041,16 +2064,17 @@ registerAppTool(
   "app_inspect",
   {
     title: "Inspect UI Elements",
-    description: "App-only: dump Android uiautomator view hierarchy for interactive overlay inspection.",
+    description: "App-only: fast hybrid Native + WebView CDP view hierarchy inspection for interactive overlay.",
     inputSchema: {
       device: z.string().optional(),
+      strategy: z.enum(["hybrid", "cached_enriched", "full_wait"]).optional(),
     },
     _meta: { ui: { visibility: ["app"] } },
   },
-  async ({ device } = {}) => {
+  async ({ device, strategy = "hybrid" } = {}) => {
     try {
       const target = await android.resolveDevice(device);
-      const res = await android.describeUI(target.serial, { mode: "full" });
+      const res = await layoutInspector.inspect(target.serial, { mode: "full", strategy });
       return { content: [{ type: "text", text: "ok" }], structuredContent: res };
     } catch (err) {
       return errorResult(err);
@@ -2465,6 +2489,7 @@ async function main() {
   registerComponentSnapshotResource(server);
 
   const cleanupNetwork = () => {
+    layoutInspector.disposeSync();
     dataInspector.dispose();
     profiler.dispose();
     android.stopNetworkCaptureSync();

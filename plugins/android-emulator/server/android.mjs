@@ -1132,22 +1132,27 @@ export class AndroidManager {
   }
 
   async describeUI(serial, { mode = "compact", x, y } = {}) {
-    const display = await this.getDisplayInfo(serial, { forceRefresh: true });
-    let xml = "";
-
-    try {
+    const fetchXml = async () => {
+      try {
+        const { stdout } = await this.adb(serial, ["exec-out", "uiautomator", "dump", "/dev/tty"], {
+          timeout: 15_000,
+        });
+        if (stdout && stdout.includes("<hierarchy")) return stdout;
+      } catch {
+        // fall back below
+      }
       const { stdout } = await this.adb(
         serial,
         ["shell", "uiautomator dump /sdcard/.agy_ui_dump.xml >/dev/null 2>&1 && cat /sdcard/.agy_ui_dump.xml && rm -f /sdcard/.agy_ui_dump.xml"],
         { timeout: 15_000 }
       );
-      xml = stdout;
-    } catch {
-      const { stdout } = await this.adb(serial, ["exec-out", "uiautomator", "dump", "/dev/tty"], {
-        timeout: 15_000,
-      });
-      xml = stdout;
-    }
+      return stdout;
+    };
+
+    const [display, xml] = await Promise.all([
+      this.getDisplayInfo(serial, { forceRefresh: false }),
+      fetchXml(),
+    ]);
 
     if (mode === "raw") {
       return { mode, display, xml };
@@ -1198,7 +1203,9 @@ export class AndroidManager {
       if (!id && !text && !desc) {
         throw new Error("tap requires either (x, y) coordinates or one of id, text, desc");
       }
-      const ui = await this.describeUI(serial, { mode: "compact" });
+      const ui = this.layoutInspector
+        ? await this.layoutInspector.inspect(serial, { mode: "compact", strategy: "full_wait" })
+        : await this.describeUI(serial, { mode: "compact" });
       const qId = id ? String(id).toLowerCase() : null;
       const qText = text ? String(text).toLowerCase() : null;
       const qDesc = desc ? String(desc).toLowerCase() : null;

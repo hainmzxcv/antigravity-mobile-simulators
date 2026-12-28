@@ -3239,8 +3239,9 @@ function buildComponentMarkdown(item, ordinal) {
   lines.push(
     `- **Frame (logical pt)**: \`x=${el.frame.x}, y=${el.frame.y}, width=${el.frame.width}, height=${el.frame.height}\` (center: \`${el.cx}, ${el.cy}\`)`
   );
-  if (Array.isArray(el.path) && el.path.length > 0) {
-    lines.push(`- **Hierarchy**: \`${el.path.join(" › ")}\``);
+  const pathParts = getElementBreadcrumbPath(el);
+  if (pathParts.length > 0) {
+    lines.push(`- **Hierarchy**: \`${pathParts.join(" › ")}\``);
   }
   if (Array.isArray(el.childTexts) && el.childTexts.length > 0) {
     lines.push(`- **Visible Child Texts**: ${el.childTexts.map((t) => `"${t}"`).join(", ")}`);
@@ -3532,49 +3533,162 @@ async function clearAttachedElements(silent = false) {
 }
 
 const inspectorHit = {
-  boxByElement: new Map(),
+  sortedIndex: [], // pre-sorted spatial hit-test records (area ASC, depth DESC)
+  byIndex: new Map(), // el.index -> el
+  childrenByParent: new Map(), // parentIndex -> el[]
+  hoverBox: null,
+  selectedBox: null,
+  attachedWrap: null,
   hits: [],
   stackIdx: 0,
   hitsSig: "",
   lastWheelMs: 0,
+  moveRaf: 0,
+  pendingMoveEv: null,
+  frameRect: null,
 };
 
-function getDirectChildren(el) {
-  if (!el) return [];
-  return state.inspectorElements.filter((cand) => cand.parentIndex === el.index);
+function getCachedScreenFrameRect() {
+  if (!inspectorHit.frameRect && els.screenFrame) {
+    inspectorHit.frameRect = els.screenFrame.getBoundingClientRect();
+  }
+  return inspectorHit.frameRect || { left: 0, top: 0, width: 0, height: 0 };
 }
 
-function hitTestElements(lx, ly) {
-  const candidates = [];
-  const tol = 1.5;
-  for (const el of state.inspectorElements) {
+function invalidateScreenFrameRect() {
+  inspectorHit.frameRect = null;
+}
+
+if (els.screenFrame && typeof ResizeObserver !== "undefined") {
+  const inspFrameRO = new ResizeObserver(() => invalidateScreenFrameRect());
+  inspFrameRO.observe(els.screenFrame);
+}
+window.addEventListener("resize", invalidateScreenFrameRect, { passive: true });
+
+function rebuildInspectorSpatialIndex(elements) {
+  const list = Array.isArray(elements) ? elements : [];
+  inspectorHit.byIndex.clear();
+  inspectorHit.childrenByParent.clear();
+  const records = [];
+
+  for (let i = 0; i < list.length; i++) {
+    const el = list[i];
+    if (!el) continue;
+    inspectorHit.byIndex.set(el.index, el);
+    if (el.parentIndex !== null && el.parentIndex !== undefined) {
+      let kids = inspectorHit.childrenByParent.get(el.parentIndex);
+      if (!kids) {
+        kids = [];
+        inspectorHit.childrenByParent.set(el.parentIndex, kids);
+      }
+      kids.push(el);
+    }
     const f = el.frame;
     if (!f || f.width <= 0 || f.height <= 0) continue;
-    const strict = lx >= f.x && lx <= f.x + f.width && ly >= f.y && ly <= f.y + f.height;
-    const loose =
-      strict ||
-      (lx >= f.x - tol && lx <= f.x + f.width + tol && ly >= f.y - tol && ly <= f.y + f.height + tol);
-    if (loose) {
-      candidates.push({ el, strict, area: f.width * f.height });
-    }
+    records.push({
+      el,
+      x1: f.x,
+      y1: f.y,
+      x2: f.x + f.width,
+      y2: f.y + f.height,
+      area: f.width * f.height,
+      depth: el.depth || 0,
+      hasInfo: Boolean(el.label || el.id || el.value),
+      isGroup: /^AX?Group$/i.test(el.role || ""),
+    });
   }
 
-  candidates.sort((a, b) => {
-    if (a.strict !== b.strict) return a.strict ? -1 : 1;
+  // Pre-sort once on data load so pointermove never allocates or sorts!
+  records.sort((a, b) => {
     const areaDiff = a.area - b.area;
     if (Math.abs(areaDiff) > 16) return areaDiff;
-    const depthDiff = (b.el.depth || 0) - (a.el.depth || 0);
+    const depthDiff = b.depth - a.depth;
     if (depthDiff !== 0) return depthDiff;
-    const aHasInfo = Boolean(a.el.label || a.el.id || a.el.value);
-    const bHasInfo = Boolean(b.el.label || b.el.id || b.el.value);
-    if (aHasInfo !== bHasInfo) return aHasInfo ? -1 : 1;
-    const aIsGroup = /^AX?Group$/i.test(a.el.role || "");
-    const bIsGroup = /^AX?Group$/i.test(b.el.role || "");
-    if (aIsGroup !== bIsGroup) return aIsGroup ? 1 : -1;
+    if (a.hasInfo !== b.hasInfo) return a.hasInfo ? -1 : 1;
+    if (a.isGroup !== b.isGroup) return a.isGroup ? 1 : -1;
     return a.area - b.area;
   });
 
-  return candidates.map((c) => c.el);
+  inspectorHit.sortedIndex = records;
+}
+
+function getElementBreadcrumbPath(el) {
+  if (!el) return [];
+  if (Array.isArray(el.path) && el.path.length > 0) return el.path;
+  const crumbs = [];
+  let cur = el;
+  let guard = 0;
+  while (cur && guard++ < 32) {
+    const role = shortRole(cur.role);
+    const idStr = cur.id ? String(cur.id).split("?")[0] : "";
+    let crumb = role;
+    if (idStr) {
+      crumb = `${role}#${idStr.length > 26 ? `${idStr.slice(0, 23)}…` : idStr}`;
+    } else if (cur.label) {
+      const clean = String(cur.label).replace(/\s+/g, " ").trim();
+      crumb = `${role} "${clean.length > 24 ? `${clean.slice(0, 21)}…` : clean}"`;
+    }
+    crumbs.unshift(crumb);
+    if (cur.parentIndex === null || cur.parentIndex === undefined) break;
+    cur = inspectorHit.byIndex.get(cur.parentIndex) || null;
+  }
+  return crumbs.length > 5 ? crumbs.slice(crumbs.length - 5) : crumbs;
+}
+
+function getDirectChildren(el) {
+  if (!el) return [];
+  return inspectorHit.childrenByParent.get(el.index) || [];
+}
+
+function hitTestElements(lx, ly) {
+  const tol = 1.5;
+  const strictHits = [];
+  const looseHits = [];
+  const records = inspectorHit.sortedIndex;
+  for (let i = 0; i < records.length; i++) {
+    const r = records[i];
+    if (lx >= r.x1 && lx <= r.x2 && ly >= r.y1 && ly <= r.y2) {
+      strictHits.push(r.el);
+    } else if (lx >= r.x1 - tol && lx <= r.x2 + tol && ly >= r.y1 - tol && ly <= r.y2 + tol) {
+      looseHits.push(r.el);
+    }
+  }
+  if (looseHits.length === 0) return strictHits;
+  if (strictHits.length === 0) return looseHits;
+  return strictHits.concat(looseHits);
+}
+
+function ensureOverlayPools() {
+  if (!inspectorHit.attachedWrap || inspectorHit.attachedWrap.parentElement !== els.inspectorLayer) {
+    els.inspectorLayer.innerHTML = "";
+    const attachedWrap = document.createElement("div");
+    attachedWrap.className = "ax-attached-wrap";
+    const selectedBox = document.createElement("div");
+    selectedBox.className = "ax-box selected hidden";
+    const hoverBox = document.createElement("div");
+    hoverBox.className = "ax-box hovered hidden";
+    els.inspectorLayer.appendChild(attachedWrap);
+    els.inspectorLayer.appendChild(selectedBox);
+    els.inspectorLayer.appendChild(hoverBox);
+    inspectorHit.attachedWrap = attachedWrap;
+    inspectorHit.selectedBox = selectedBox;
+    inspectorHit.hoverBox = hoverBox;
+  }
+}
+
+function positionPooledBox(boxEl, el) {
+  if (!boxEl) return;
+  if (!el || !el.frame || !state.inspectorOpen) {
+    boxEl.classList.add("hidden");
+    return;
+  }
+  const w = state.display?.width || 402;
+  const h = state.display?.height || 874;
+  boxEl.style.left = `${(el.frame.x / w) * 100}%`;
+  boxEl.style.top = `${(el.frame.y / h) * 100}%`;
+  boxEl.style.width = `${(el.frame.width / w) * 100}%`;
+  boxEl.style.height = `${(el.frame.height / h) * 100}%`;
+  boxEl.classList.remove("hidden");
 }
 
 let inspectorLoadSeq = 0;
@@ -3632,6 +3746,7 @@ const inspectorTree = createInspectorTreeController({
   onRefresh: () => loadInspector(),
   onModeChange: (mode, activeElements) => {
     state.inspectorElements = activeElements;
+    rebuildInspectorSpatialIndex(activeElements);
     inspectorHit.hits = [];
     inspectorHit.stackIdx = 0;
     inspectorHit.hitsSig = "";
@@ -3642,15 +3757,10 @@ const inspectorTree = createInspectorTreeController({
 });
 
 function setHoveredElement(el, stackInfo = null, { fromTree = false } = {}) {
-  const prev = state.hoveredElement;
-  if (prev && prev !== el) {
-    const prevBox = inspectorHit.boxByElement.get(prev);
-    if (prevBox) prevBox.classList.remove("hovered");
-  }
   state.hoveredElement = el || null;
+  ensureOverlayPools();
+  positionPooledBox(inspectorHit.hoverBox, state.hoveredElement);
   if (el) {
-    const box = inspectorHit.boxByElement.get(el);
-    if (box) box.classList.add("hovered");
     updateInspectorBar(el);
     showInspectorTooltip(el, stackInfo);
   } else {
@@ -3664,12 +3774,10 @@ function setHoveredElement(el, stackInfo = null, { fromTree = false } = {}) {
 
 function selectInspectorElement(el, { fromTree = false } = {}) {
   state.selectedElement = el || null;
-  if (state.hoveredElement) {
-    const hb = inspectorHit.boxByElement.get(state.hoveredElement);
-    if (hb) hb.classList.remove("hovered");
-    state.hoveredElement = null;
-  }
-  renderInspectorBoxes();
+  state.hoveredElement = null;
+  ensureOverlayPools();
+  positionPooledBox(inspectorHit.hoverBox, null);
+  positionPooledBox(inspectorHit.selectedBox, state.selectedElement);
   updateInspectorBar(state.selectedElement);
   if (state.selectedElement) {
     showInspectorTooltip(state.selectedElement);
@@ -3692,7 +3800,7 @@ function showInspectorTooltip(el, stackInfo = null) {
   }
   const w = state.display?.width || 402;
   const h = state.display?.height || 874;
-  const frameRect = els.screenFrame.getBoundingClientRect();
+  const frameRect = getCachedScreenFrameRect();
   if (!frameRect.width || !frameRect.height) return;
 
   const attachedIdx = findAttachedIndex(el);
@@ -3778,8 +3886,10 @@ async function loadInspector({ silent = false } = {}) {
       display: payload.display || state.display,
       appLabel: payload.appName || "",
       screenTitle: payload.screenTitle || "",
+      inspectMeta: payload.inspectMeta || null,
     });
     state.inspectorElements = activeElements;
+    rebuildInspectorSpatialIndex(activeElements);
     state.hoveredElement = null;
     inspectorHit.hits = [];
     inspectorHit.stackIdx = 0;
@@ -3796,7 +3906,8 @@ async function loadInspector({ silent = false } = {}) {
     updateInspectorBar(state.selectedElement);
     if (!silent) {
       const modeLbl = inspectorTree.getMode() === "smart" ? "smart" : "total";
-      showToast(`Inspected ${activeElements.length} ${modeLbl} elements (${fullList.length} raw)`, 1600);
+      const msTxt = typeof payload.inspectMeta?.elapsedMs === "number" ? ` · ${payload.inspectMeta.elapsedMs}ms` : "";
+      showToast(`Inspected ${activeElements.length} ${modeLbl} elements (${fullList.length} raw${msTxt})`, 1600);
     }
   } catch (err) {
     if (seq !== inspectorLoadSeq) return;
@@ -3806,41 +3917,34 @@ async function loadInspector({ silent = false } = {}) {
 }
 
 function renderInspectorBoxes() {
-  els.inspectorLayer.innerHTML = "";
-  inspectorHit.boxByElement.clear();
+  ensureOverlayPools();
   const w = state.display?.width || 402;
   const h = state.display?.height || 874;
 
-  // Render largest/shallowest containers first, smallest/deepest elements on top visually.
-  // All .ax-box elements use pointer-events: none; exact deepest hit-testing runs on inspectorLayer.
-  const sorted = [...state.inspectorElements].sort((a, b) => {
-    const areaDiff = b.frame.width * b.frame.height - a.frame.width * a.frame.height;
-    if (Math.abs(areaDiff) > 16) return areaDiff;
-    return (a.depth || 0) - (b.depth || 0);
-  });
-
-  for (const el of sorted) {
+  // Render ONLY attached component boxes (0-N small count) + 2 pooled hover/selected boxes,
+  // instead of mounting 1,000-3,000 .ax-box DOM nodes over the live video canvas!
+  const frag = document.createDocumentFragment();
+  for (let i = 0; i < state.attachedElements.length; i++) {
+    const item = state.attachedElements[i];
+    const el = item?.element;
+    if (!el?.frame) continue;
     const box = document.createElement("div");
-    box.className = "ax-box";
-    const attachedIdx = findAttachedIndex(el);
-    if (attachedIdx !== -1) {
-      box.classList.add("attached");
-      const badge = document.createElement("span");
-      badge.className = "ax-num";
-      badge.textContent = String(attachedIdx + 1);
-      box.appendChild(badge);
-    }
-    if (state.selectedElement === el) box.classList.add("selected");
-    if (state.hoveredElement === el) box.classList.add("hovered");
-
+    box.className = "ax-box attached";
+    const badge = document.createElement("span");
+    badge.className = "ax-num";
+    badge.textContent = String(i + 1);
+    box.appendChild(badge);
     box.style.left = `${(el.frame.x / w) * 100}%`;
     box.style.top = `${(el.frame.y / h) * 100}%`;
     box.style.width = `${(el.frame.width / w) * 100}%`;
     box.style.height = `${(el.frame.height / h) * 100}%`;
-
-    inspectorHit.boxByElement.set(el, box);
-    els.inspectorLayer.appendChild(box);
+    frag.appendChild(box);
   }
+  inspectorHit.attachedWrap.innerHTML = "";
+  inspectorHit.attachedWrap.appendChild(frag);
+
+  positionPooledBox(inspectorHit.selectedBox, state.selectedElement);
+  positionPooledBox(inspectorHit.hoverBox, state.hoveredElement);
 }
 
 function updateInspectorBar(el) {
@@ -3873,8 +3977,9 @@ function updateInspectorBar(el) {
   els.inspLabel.textContent = parts.join(" ") || el.roleDescription || "Unnamed component";
   els.inspMeta.textContent = `${el.frame.width}×${el.frame.height} (${el.cx}, ${el.cy})`;
 
-  if (Array.isArray(el.path) && el.path.length > 1) {
-    els.inspPath.textContent = el.path.join(" › ");
+  const crumbs = getElementBreadcrumbPath(el);
+  if (crumbs.length > 1) {
+    els.inspPath.textContent = crumbs.join(" › ");
     els.inspPath.classList.remove("hidden");
   } else {
     els.inspPath.classList.add("hidden");
@@ -3883,7 +3988,7 @@ function updateInspectorBar(el) {
   const hasParent =
     el.parentIndex !== null &&
     el.parentIndex !== undefined &&
-    Boolean(state.inspectorElements[el.parentIndex]);
+    inspectorHit.byIndex.has(el.parentIndex);
   const hasChild = getDirectChildren(el).length > 0;
   els.inspParentBtn.classList.toggle("hidden", !hasParent);
   els.inspChildBtn.classList.toggle("hidden", !hasChild);
@@ -4238,32 +4343,46 @@ els.btnInspector.addEventListener("click", toggleInspector);
 
 els.inspectorLayer.addEventListener("pointermove", (e) => {
   if (!state.inspectorOpen) return;
-  const pt = toScreenPoint(e.clientX, e.clientY);
-  const w = state.display?.width || 402;
-  const h = state.display?.height || 874;
-  const hits = hitTestElements(pt.rx * w, pt.ry * h);
-  const sig = hits.map((el) => el.index).join(",");
+  inspectorHit.pendingMoveEv = { clientX: e.clientX, clientY: e.clientY };
+  if (inspectorHit.moveRaf) return;
+  inspectorHit.moveRaf = requestAnimationFrame(() => {
+    inspectorHit.moveRaf = 0;
+    const ev = inspectorHit.pendingMoveEv;
+    inspectorHit.pendingMoveEv = null;
+    if (!ev || !state.inspectorOpen) return;
+    const pt = toScreenPoint(ev.clientX, ev.clientY);
+    const w = state.display?.width || 402;
+    const h = state.display?.height || 874;
+    const hits = hitTestElements(pt.rx * w, pt.ry * h);
+    let sig = "";
+    for (let i = 0; i < hits.length; i++) sig += (i ? "," : "") + hits[i].index;
 
-  if (sig !== inspectorHit.hitsSig) {
-    inspectorHit.hitsSig = sig;
-    inspectorHit.hits = hits;
-    inspectorHit.stackIdx = 0;
-  }
+    if (sig !== inspectorHit.hitsSig) {
+      inspectorHit.hitsSig = sig;
+      inspectorHit.hits = hits;
+      inspectorHit.stackIdx = 0;
+    }
 
-  const target = inspectorHit.hits[inspectorHit.stackIdx] || null;
-  const stackInfo =
-    inspectorHit.hits.length > 1
-      ? { pos: inspectorHit.stackIdx + 1, total: inspectorHit.hits.length }
-      : null;
+    const target = inspectorHit.hits[inspectorHit.stackIdx] || null;
+    const stackInfo =
+      inspectorHit.hits.length > 1
+        ? { pos: inspectorHit.stackIdx + 1, total: inspectorHit.hits.length }
+        : null;
 
-  if (target !== state.hoveredElement) {
-    setHoveredElement(target, stackInfo);
-  } else if (target && stackInfo) {
-    showInspectorTooltip(target, stackInfo);
-  }
+    if (target !== state.hoveredElement) {
+      setHoveredElement(target, stackInfo);
+    } else if (target && stackInfo) {
+      showInspectorTooltip(target, stackInfo);
+    }
+  });
 });
 
 els.inspectorLayer.addEventListener("pointerleave", () => {
+  inspectorHit.pendingMoveEv = null;
+  if (inspectorHit.moveRaf) {
+    cancelAnimationFrame(inspectorHit.moveRaf);
+    inspectorHit.moveRaf = 0;
+  }
   inspectorHit.hits = [];
   inspectorHit.stackIdx = 0;
   inspectorHit.hitsSig = "";
@@ -4321,7 +4440,7 @@ els.inspRefreshBtn.addEventListener("click", loadInspector);
 els.inspParentBtn.addEventListener("click", () => {
   const cur = state.selectedElement;
   if (!cur || cur.parentIndex === null || cur.parentIndex === undefined) return;
-  const parent = state.inspectorElements[cur.parentIndex];
+  const parent = inspectorHit.byIndex.get(cur.parentIndex);
   if (!parent) return;
   selectInspectorElement(parent);
 });

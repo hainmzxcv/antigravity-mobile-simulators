@@ -1,13 +1,23 @@
 // Shared Layout Inspector UI Tree & Properties Engine (AGY Minimal)
 // Used identically by both Android Emulator and iOS Simulator MCP App UIs.
+// Features fixed-height row virtualization (O(visible) DOM), single event delegation,
+// O(1) hover/selection & node lookup, WebView DOM + CSS inspection, and seamless
+// Stage 2 background enrichment preservation.
+
+const ROW_HEIGHT = 25;
+const VIRTUAL_OVERSCAN = 12;
+const SEARCH_DEBOUNCE_MS = 70;
 
 const ANDROID_MEANINGFUL_ROLE_RE =
   /EditText|Button|ImageButton|Switch|CheckBox|RadioButton|Tab|WebView|ImageView|ProgressBar|SeekBar|Spinner|RecyclerView|ListView|ScrollView|HorizontalScrollView|NestedScrollView|ViewPager|Toolbar|ActionBar|NavigationBar|BottomNavigation|CardView|Dialog|DrawerLayout|Chip|FloatingActionButton/i;
 
-const INTERACTIVE_ROLE_RE =
-  /Button|ImageButton|EditText|TextField|SecureTextField|SearchField|TextArea|Switch|CheckBox|RadioButton|Slider|SeekBar|Link|Tab|Chip|FloatingActionButton|Stepper|Picker|PopUpButton|MenuButton|SegmentedControl/i;
+const WEB_MEANINGFUL_TAG_RE =
+  /^(a|button|input|select|textarea|img|svg|h1|h2|h3|h4|h5|h6|label|form|iframe|video|audio|canvas|nav|header|footer|main|dialog|summary|table|th|td|li)$/i;
 
-const LEAF_TEXT_ROLE_RE = /TextView|StaticText|Heading|Label/i;
+const INTERACTIVE_ROLE_RE =
+  /Button|ImageButton|EditText|TextField|SecureTextField|SearchField|TextArea|Switch|CheckBox|RadioButton|Slider|SeekBar|Link|Tab|Chip|FloatingActionButton|Stepper|Picker|PopUpButton|MenuButton|SegmentedControl|<a>|<button>|<input>|<select>|<textarea>/i;
+
+const LEAF_TEXT_ROLE_RE = /TextView|StaticText|Heading|Label|<p>|<span>|<h[1-6]>|<label>/i;
 
 function escHtml(str) {
   return String(str ?? "")
@@ -71,6 +81,9 @@ export function getNodeBounds(node) {
 }
 
 export function shortNodeRole(node) {
+  if (node?.source === "webview" && node?.tagName) {
+    return `<${node.tagName}>`;
+  }
   const raw = String(node?.role || node?.className || "View");
   const clean = raw.replace(/^AX/, "");
   const dot = clean.lastIndexOf(".");
@@ -85,21 +98,79 @@ export function shortNodeId(node) {
   return raw.includes(":id/") ? raw.split(":id/")[1] : raw;
 }
 
+function shortWebClassHint(node) {
+  if (!node?.webClasses) return "";
+  const tokens = String(node.webClasses)
+    .trim()
+    .split(/\s+/)
+    .filter((t) => t && t.length <= 26 && !/^\[/.test(t));
+  if (tokens.length === 0) return "";
+  return `.${tokens.slice(0, 2).join(".")}`;
+}
+
 export function nodePrimaryText(node) {
   if (!node) return "";
-  return String(node.text || node.label || node.contentDesc || node.value || "").trim();
+  return String(
+    node.text || node.label || node.contentDesc || node.placeholder || node.value || ""
+  ).trim();
 }
 
 export function nodeKey(node) {
   if (!node) return "";
   const b = getNodeBounds(node);
-  return `${node.role || ""}|${node.id || ""}|${nodePrimaryText(node)}|${b.x},${b.y},${b.width},${b.height}`;
+  return `${node.source || "n"}|${node.role || ""}|${node.id || ""}|${node.testId || ""}|${nodePrimaryText(node)}|${b.x},${b.y},${b.width},${b.height}`;
+}
+
+function computeSearchHaystack(node) {
+  return [
+    node.role,
+    node.tagName,
+    node.className,
+    node.webClasses,
+    node.subrole,
+    node.ariaRole,
+    node.id,
+    node.shortId,
+    node.testId,
+    node.text,
+    node.label,
+    node.contentDesc,
+    node.placeholder,
+    node.value,
+    node.href,
+    node.help,
+    node.packageName,
+  ]
+    .filter(Boolean)
+    .join(" ")
+    .toLowerCase();
 }
 
 function isAndroidNodeDirectlyMeaningful(n) {
   if (!n) return false;
   const b = getNodeBounds(n);
   if (b.width <= 0 || b.height <= 0) return false;
+  if (n.hasWebViewDom) return true;
+  if (n.source === "webview") {
+    if (
+      n.text ||
+      n.contentDesc ||
+      n.id ||
+      n.testId ||
+      n.href ||
+      n.placeholder ||
+      n.value ||
+      n.clickable ||
+      n.scrollable ||
+      n.focused ||
+      n.selected ||
+      n.checked
+    ) {
+      return true;
+    }
+    if (WEB_MEANINGFUL_TAG_RE.test(n.tagName || "")) return true;
+    return false;
+  }
   if (n.text || n.contentDesc || n.id) return true;
   if (n.clickable || n.longClickable || n.scrollable || n.checkable || n.focused || n.selected) return true;
   if (ANDROID_MEANINGFUL_ROLE_RE.test(n.role || "")) return true;
@@ -110,6 +181,9 @@ function buildTreeIndex(nodes) {
   const list = Array.isArray(nodes) ? nodes : [];
   const byIndex = new Map();
   const childrenMap = new Map();
+  const origToIdx = new Map();
+  const keyToIdx = new Map();
+  const haystackMap = new Map();
   const roots = [];
 
   for (let i = 0; i < list.length; i++) {
@@ -117,6 +191,12 @@ function buildTreeIndex(nodes) {
     const idx = typeof n.index === "number" ? n.index : i;
     byIndex.set(idx, n);
     childrenMap.set(idx, []);
+    const orig = n._origNode || n;
+    origToIdx.set(orig, idx);
+    origToIdx.set(n, idx);
+    const k = nodeKey(orig);
+    if (!keyToIdx.has(k)) keyToIdx.set(k, idx);
+    haystackMap.set(idx, computeSearchHaystack(n));
   }
 
   for (let i = 0; i < list.length; i++) {
@@ -130,21 +210,33 @@ function buildTreeIndex(nodes) {
     }
   }
 
-  // Compute clean tree depths via DFS
+  // Compute clean tree depths via iterative DFS (safe for arbitrarily deep WebView DOMs)
   const depthMap = new Map();
   const parentMap = new Map();
-  const visit = (idx, depth, parent) => {
-    if (depthMap.has(idx)) return;
-    depthMap.set(idx, depth);
-    parentMap.set(idx, parent);
-    const kids = childrenMap.get(idx) || [];
-    for (const k of kids) visit(k, depth + 1, idx);
+  const stack = [];
+  for (let i = roots.length - 1; i >= 0; i--) {
+    stack.push([roots[i], 0, null]);
+  }
+  const runDfs = () => {
+    while (stack.length > 0) {
+      const [idx, depth, parent] = stack.pop();
+      if (depthMap.has(idx)) continue;
+      depthMap.set(idx, depth);
+      parentMap.set(idx, parent);
+      const kids = childrenMap.get(idx);
+      if (kids && kids.length > 0) {
+        for (let j = kids.length - 1; j >= 0; j--) {
+          stack.push([kids[j], depth + 1, idx]);
+        }
+      }
+    }
   };
-  for (const r of roots) visit(r, 0, null);
+  runDfs();
   for (const idx of byIndex.keys()) {
     if (!depthMap.has(idx)) {
       roots.push(idx);
-      visit(idx, 0, null);
+      stack.push([idx, 0, null]);
+      runDfs();
     }
   }
 
@@ -154,6 +246,9 @@ function buildTreeIndex(nodes) {
     childrenMap,
     parentMap,
     depthMap,
+    origToIdx,
+    keyToIdx,
+    haystackMap,
     roots,
   };
 }
@@ -162,39 +257,54 @@ function buildSmartAndroidNodes(rawNodes) {
   if (!Array.isArray(rawNodes) || rawNodes.length === 0) return [];
   const full = buildTreeIndex(rawNodes);
 
-  // Bottom-up pass: keep node if directly meaningful OR if it branches >= 2 kept subtrees
+  // Iterative post-order bottom-up pass (stack-safe for deep DOM trees):
+  // keep node if directly meaningful OR if it branches >= 2 kept subtrees.
   const keepSet = new Set();
-  const keptDescCount = new Map();
+  const subCount = new Map();
 
-  const walkCount = (idx) => {
+  const order = [];
+  const visited = new Set();
+  const stk = [...full.roots];
+  while (stk.length > 0) {
+    const idx = stk.pop();
+    if (visited.has(idx)) continue;
+    visited.add(idx);
+    order.push(idx);
+    const kids = full.childrenMap.get(idx) || [];
+    for (let i = 0; i < kids.length; i++) {
+      stk.push(kids[i]);
+    }
+  }
+
+  for (let i = order.length - 1; i >= 0; i--) {
+    const idx = order[i];
     const node = full.byIndex.get(idx);
     const kids = full.childrenMap.get(idx) || [];
     let branchCount = 0;
-    for (const k of kids) {
-      const sub = walkCount(k);
-      if (sub > 0) branchCount++;
+    for (let j = 0; j < kids.length; j++) {
+      if ((subCount.get(kids[j]) || 0) > 0) branchCount++;
     }
     const direct = isAndroidNodeDirectlyMeaningful(node);
-    const isVisibleBranch = branchCount >= 2 && getNodeBounds(node).width > 0 && getNodeBounds(node).height > 0;
+    const b = getNodeBounds(node);
+    const isVisibleBranch = branchCount >= 2 && b.width > 0 && b.height > 0;
     if (direct || isVisibleBranch) {
       keepSet.add(idx);
-      keptDescCount.set(idx, Math.max(1, branchCount));
-      return 1;
+      subCount.set(idx, Math.max(1, branchCount));
+    } else {
+      subCount.set(idx, branchCount);
     }
-    keptDescCount.set(idx, branchCount);
-    return branchCount;
-  };
-
-  for (const r of full.roots) walkCount(r);
+  }
 
   if (keepSet.size === 0) return rawNodes;
 
   // Preserve original order, remap parentIndex to nearest kept ancestor
   const smartNodes = [];
-  for (const node of rawNodes) {
+  for (let i = 0; i < rawNodes.length; i++) {
+    const node = rawNodes[i];
     if (!keepSet.has(node.index)) continue;
     let p = node.parentIndex;
-    while (p !== null && p !== undefined && !keepSet.has(p)) {
+    let guard = 0;
+    while (p !== null && p !== undefined && !keepSet.has(p) && guard++ < 128) {
       p = full.byIndex.get(p)?.parentIndex ?? null;
     }
     smartNodes.push({
@@ -207,7 +317,12 @@ function buildSmartAndroidNodes(rawNodes) {
 }
 
 export function buildInspectorModels({ platform = "android", rawNodes = [], smartNodes = null } = {}) {
-  const fullList = Array.isArray(rawNodes) && rawNodes.length > 0 ? rawNodes : Array.isArray(smartNodes) ? smartNodes : [];
+  const fullList =
+    Array.isArray(rawNodes) && rawNodes.length > 0
+      ? rawNodes
+      : Array.isArray(smartNodes)
+        ? smartNodes
+        : [];
   let smartList;
   if (platform === "ios" && Array.isArray(smartNodes) && smartNodes.length > 0) {
     smartList = smartNodes;
@@ -223,26 +338,8 @@ export function buildInspectorModels({ platform = "android", rawNodes = [], smar
   };
 }
 
-function getNodeSearchHaystack(node) {
-  return [
-    node.role,
-    node.className,
-    node.subrole,
-    node.id,
-    node.shortId,
-    node.text,
-    node.label,
-    node.contentDesc,
-    node.value,
-    node.help,
-    node.packageName,
-  ]
-    .filter(Boolean)
-    .join(" ")
-    .toLowerCase();
-}
-
 function pickNodeFlagBadge(node) {
+  if (node.hasWebViewDom) return { label: "WEB", cls: "web" };
   if (node.clickable || node.longClickable) return { label: "click", cls: "clk" };
   if (node.scrollable) return { label: "scroll", cls: "" };
   if (node.checkable) return { label: node.checked ? "checked" : "check", cls: "" };
@@ -251,10 +348,48 @@ function pickNodeFlagBadge(node) {
     if (node.traits.some((t) => /header/i.test(t))) return { label: "hdr", cls: "" };
     if (node.traits.some((t) => /selected/i.test(t))) return { label: "sel", cls: "" };
   }
-  if (/EditText|TextField|SecureTextField|SearchField/i.test(node.role || "")) {
+  if (/EditText|TextField|SecureTextField|SearchField|<input>|<textarea>/i.test(node.role || "")) {
     return { label: "input", cls: "clk" };
   }
+  if (node.source === "webview") return { label: "dom", cls: "web" };
   return null;
+}
+
+function formatInspectMetaChip(meta, mode, smartCnt, fullCnt) {
+  const parts = [];
+  if (meta?.source) {
+    const srcLabelMap = {
+      "hybrid-cdp": "Hybrid CDP",
+      "hybrid-enriched": "Hybrid",
+      "hybrid-enriched-cache": "Hybrid",
+      "ax-cached": "Native AX",
+      "native-fast": "Fast Native",
+      "dumpsys": "Fast Native",
+      "uiautomator": "Native AX",
+      "ios-hybrid-ax": "iOS Hybrid",
+      "ios-ax": "iOS AX",
+    };
+    const label = srcLabelMap[meta.source] || meta.source;
+    if (typeof meta.elapsedMs === "number" && meta.elapsedMs >= 0) {
+      parts.push(`${label} · ${meta.elapsedMs}ms`);
+    } else {
+      parts.push(label);
+    }
+  }
+
+  if (mode === "smart" && fullCnt > smartCnt) {
+    parts.push(`${smartCnt}/${fullCnt}`);
+  } else {
+    parts.push(`${fullCnt} nodes`);
+  }
+
+  if (meta?.webNodeCount > 0) {
+    parts.push(`${meta.webNodeCount} web`);
+  }
+  if (meta?.enrichmentPending) {
+    parts.push("enriching…");
+  }
+  return parts.join(" · ");
 }
 
 export function createInspectorTreeController({
@@ -277,10 +412,20 @@ export function createInspectorTreeController({
     searchQuery: "",
     selectedIdx: null,
     hoveredIdx: null,
-    visibleOrder: [], // ordered list of visible node indices for keyboard navigation
+    flatRows: [], // [{ idx, depth, hasKids, isExpanded, kidsCount, ancestorDim }]
+    visibleOrder: [],
+    rowPosByIdx: new Map(), // nodeIdx -> index in flatRows
+    renderedRowByIdx: new Map(), // nodeIdx -> mounted DOM row
+    renderedStart: -1,
+    renderedEnd: -1,
+    spacerEl: null,
+    viewportEl: null,
+    scrollRaf: 0,
+    searchDebounceTimer: null,
     appLabel: "",
     screenTitle: "",
     display: null,
+    inspectMeta: null,
     loading: false,
     error: null,
     propsHeight: 224,
@@ -298,26 +443,30 @@ export function createInspectorTreeController({
   function findIndexInModel(model, targetNode) {
     if (!targetNode || !model) return null;
     const raw = unwrapNode(targetNode);
-    if (typeof raw?.index === "number" && model.byIndex.has(raw.index)) {
-      const cand = model.byIndex.get(raw.index);
-      if (cand === raw || cand._origNode === raw || nodeKey(cand) === nodeKey(raw)) {
-        return raw.index;
-      }
-    }
-    // Fallback match by key
+    if (model.origToIdx.has(raw)) return model.origToIdx.get(raw);
+    if (model.origToIdx.has(targetNode)) return model.origToIdx.get(targetNode);
     const k = nodeKey(raw);
-    for (const [idx, cand] of model.byIndex.entries()) {
-      if (cand === raw || cand._origNode === raw || nodeKey(cand) === k) return idx;
-    }
+    if (model.keyToIdx.has(k)) return model.keyToIdx.get(k);
     return null;
   }
 
   function expandDefaultDepth(model, maxDepth = 3) {
     ctrlState.expanded.clear();
     for (const [idx, depth] of model.depthMap.entries()) {
-      const kids = model.childrenMap.get(idx) || [];
-      if (kids.length > 0 && depth < maxDepth) {
+      const kids = model.childrenMap.get(idx);
+      if (kids && kids.length > 0 && depth < maxDepth) {
         ctrlState.expanded.add(idx);
+      }
+    }
+    // Always auto-expand native WebView host + its immediate <body> root so WebView DOM is immediately visible!
+    for (const [idx, node] of model.byIndex.entries()) {
+      if (node.hasWebViewDom) {
+        expandAncestors(model, idx);
+        ctrlState.expanded.add(idx);
+        const kids = model.childrenMap.get(idx) || [];
+        for (const k of kids) {
+          ctrlState.expanded.add(k);
+        }
       }
     }
   }
@@ -325,17 +474,22 @@ export function createInspectorTreeController({
   function expandAncestors(model, idx) {
     let cur = model.parentMap.get(idx);
     let guard = 0;
-    while (cur !== null && cur !== undefined && guard++ < 64) {
-      ctrlState.expanded.add(cur);
+    let changed = false;
+    while (cur !== null && cur !== undefined && guard++ < 128) {
+      if (!ctrlState.expanded.has(cur)) {
+        ctrlState.expanded.add(cur);
+        changed = true;
+      }
       cur = model.parentMap.get(cur);
     }
+    return changed;
   }
 
   function getAncestorChain(model, idx) {
     const chain = [];
     let cur = idx;
     let guard = 0;
-    while (cur !== null && cur !== undefined && guard++ < 64) {
+    while (cur !== null && cur !== undefined && guard++ < 128) {
       const n = model.byIndex.get(cur);
       if (n) chain.unshift({ idx: cur, node: n });
       cur = model.parentMap.get(cur);
@@ -362,10 +516,13 @@ export function createInspectorTreeController({
         els.treeMeta.textContent = "Inspecting…";
       } else if (fullCnt === 0) {
         els.treeMeta.textContent = "0 nodes";
-      } else if (ctrlState.mode === "smart" && fullCnt > smartCnt) {
-        els.treeMeta.textContent = `${smartCnt} smart · ${fullCnt - smartCnt} wrappers hidden`;
       } else {
-        els.treeMeta.textContent = `${fullCnt} total nodes`;
+        els.treeMeta.textContent = formatInspectMetaChip(
+          ctrlState.inspectMeta,
+          ctrlState.mode,
+          smartCnt,
+          fullCnt
+        );
       }
     }
     if (els.searchClear) {
@@ -373,21 +530,219 @@ export function createInspectorTreeController({
     }
   }
 
-  function renderTree({ scrollToSelected = false, focusSelected = false } = {}) {
+  function ensureVirtualScaffold() {
+    if (!els.treeList) return;
+    if (ctrlState.spacerEl && ctrlState.spacerEl.parentElement === els.treeList) return;
+    els.treeList.innerHTML = "";
+    const spacer = document.createElement("div");
+    spacer.className = "insp-tree-spacer";
+    const viewport = document.createElement("div");
+    viewport.className = "insp-tree-viewport";
+    spacer.appendChild(viewport);
+    els.treeList.appendChild(spacer);
+    ctrlState.spacerEl = spacer;
+    ctrlState.viewportEl = viewport;
+  }
+
+  function buildRowElement(item, model, q) {
+    const { idx, depth, hasKids, isExpanded, kidsCount, ancestorDim } = item;
+    const node = model.byIndex.get(idx);
+    const isSelected = ctrlState.selectedIdx === idx;
+    const isHovered = ctrlState.hoveredIdx === idx;
+    const orig = unwrapNode(node);
+    const attachedIdx = typeof getAttachedIndex === "function" ? getAttachedIndex(orig) : -1;
+
+    const row = document.createElement("div");
+    row.className = "insp-tree-row";
+    row.setAttribute("role", "treeitem");
+    row.setAttribute("aria-level", String(depth + 1));
+    row.setAttribute("aria-selected", String(isSelected));
+    if (hasKids) row.setAttribute("aria-expanded", String(isExpanded));
+    row.tabIndex = isSelected || (ctrlState.selectedIdx === null && item.rowPos === 0) ? 0 : -1;
+    row.dataset.nodeIdx = String(idx);
+
+    if (isSelected) row.classList.add("selected");
+    if (isHovered) row.classList.add("hovered");
+    if (attachedIdx !== -1) row.classList.add("attached");
+    if (ancestorDim) row.classList.add("ancestor-dim");
+    if (node.source === "webview") row.classList.add("webview-node");
+
+    // Indent guides (cap visual indent gently past depth 10 so deep Flutter/Compose/DOM trees never clip)
+    const capDepth = Math.min(depth, 10);
+    if (capDepth > 0) {
+      const guides = document.createElement("span");
+      guides.className = "insp-guides";
+      for (let d = 0; d < capDepth; d++) {
+        const g = document.createElement("span");
+        g.className = "insp-guide";
+        if (depth > 10 && d === capDepth - 1) g.classList.add("compact");
+        guides.appendChild(g);
+      }
+      row.appendChild(guides);
+    }
+
+    // Chevron toggle (or empty spacer for leaves)
+    if (hasKids) {
+      const chev = document.createElement("button");
+      chev.type = "button";
+      chev.className = `insp-chev${isExpanded ? " open" : ""}`;
+      chev.dataset.inspToggle = String(idx);
+      chev.tabIndex = -1;
+      chev.setAttribute("aria-label", isExpanded ? "Collapse" : "Expand");
+      chev.innerHTML = `<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.2 2.8L7.8 6l-3.6 3.2"/></svg>`;
+      row.appendChild(chev);
+    } else {
+      const spacer = document.createElement("span");
+      spacer.className = "insp-chev-spacer";
+      row.appendChild(spacer);
+    }
+
+    // Node tag / class name
+    const roleShort = shortNodeRole(node);
+    const roleSpan = document.createElement("span");
+    const isInteractive = INTERACTIVE_ROLE_RE.test(roleShort) || node.clickable;
+    const isLeafText = LEAF_TEXT_ROLE_RE.test(roleShort);
+    roleSpan.className = `insp-role-tag${isInteractive ? " interactive" : isLeafText ? " leaf" : !hasKids ? " leaf" : ""}`;
+    roleSpan.innerHTML = highlightMatch(roleShort, q);
+    row.appendChild(roleSpan);
+
+    // Resource ID / DOM #id / data-testid / .class hint
+    const sid = shortNodeId(node);
+    if (sid) {
+      const idSpan = document.createElement("span");
+      idSpan.className = "insp-id-tag";
+      idSpan.innerHTML = `#${highlightMatch(truncateMid(sid, 28), q)}`;
+      row.appendChild(idSpan);
+    } else if (node.testId) {
+      const idSpan = document.createElement("span");
+      idSpan.className = "insp-id-tag";
+      idSpan.innerHTML = `[${highlightMatch(truncateMid(node.testId, 24), q)}]`;
+      row.appendChild(idSpan);
+    } else if (node.source === "webview") {
+      const clsHint = shortWebClassHint(node);
+      if (clsHint) {
+        const clsSpan = document.createElement("span");
+        clsSpan.className = "insp-cls-tag";
+        clsSpan.innerHTML = highlightMatch(truncateMid(clsHint, 26), q);
+        row.appendChild(clsSpan);
+      }
+    }
+
+    // Text / Label preview
+    const txt = nodePrimaryText(node);
+    if (txt) {
+      const txtSpan = document.createElement("span");
+      txtSpan.className = "insp-txt-tag";
+      txtSpan.innerHTML = `"${highlightMatch(truncateMid(txt.replace(/\s+/g, " "), 36), q)}"`;
+      row.appendChild(txtSpan);
+    } else if (hasKids && !isExpanded) {
+      const cntSpan = document.createElement("span");
+      cntSpan.className = "insp-kid-hint";
+      cntSpan.textContent = String(kidsCount);
+      row.appendChild(cntSpan);
+    }
+
+    // Attached chat index pill or primary flag pill
+    if (attachedIdx !== -1) {
+      const att = document.createElement("span");
+      att.className = "insp-att-pill";
+      att.textContent = `#${attachedIdx + 1}`;
+      row.appendChild(att);
+    } else {
+      const flag = pickNodeFlagBadge(node);
+      if (flag) {
+        const fl = document.createElement("span");
+        fl.className = `insp-flag-pill${flag.cls ? ` ${flag.cls}` : ""}`;
+        fl.textContent = flag.label;
+        row.appendChild(fl);
+      }
+    }
+
+    return row;
+  }
+
+  function renderVirtualWindow({ force = false, focusSelected = false } = {}) {
+    if (!els.treeList || !ctrlState.viewportEl || !ctrlState.spacerEl) return;
+    const total = ctrlState.flatRows.length;
+    if (total === 0) return;
+
+    const scrollTop = els.treeList.scrollTop || 0;
+    const viewHeight = els.treeList.clientHeight || 360;
+    const start = Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - VIRTUAL_OVERSCAN);
+    const visibleCount = Math.ceil(viewHeight / ROW_HEIGHT) + VIRTUAL_OVERSCAN * 2;
+    const end = Math.min(total, start + visibleCount);
+
+    if (!force && start === ctrlState.renderedStart && end === ctrlState.renderedEnd) {
+      if (focusSelected && ctrlState.selectedIdx !== null) {
+        ctrlState.renderedRowByIdx.get(ctrlState.selectedIdx)?.focus({ preventScroll: true });
+      }
+      return;
+    }
+
+    ctrlState.renderedStart = start;
+    ctrlState.renderedEnd = end;
+    ctrlState.renderedRowByIdx.clear();
+
+    const model = activeModel();
+    const q = ctrlState.searchQuery.trim().toLowerCase();
+    const frag = document.createDocumentFragment();
+    for (let i = start; i < end; i++) {
+      const item = ctrlState.flatRows[i];
+      const row = buildRowElement(item, model, q);
+      ctrlState.renderedRowByIdx.set(item.idx, row);
+      frag.appendChild(row);
+    }
+
+    ctrlState.viewportEl.style.transform = `translate3d(0, ${start * ROW_HEIGHT}px, 0)`;
+    ctrlState.viewportEl.innerHTML = "";
+    ctrlState.viewportEl.appendChild(frag);
+
+    if (focusSelected && ctrlState.selectedIdx !== null) {
+      ctrlState.renderedRowByIdx.get(ctrlState.selectedIdx)?.focus({ preventScroll: true });
+    }
+  }
+
+  function scrollNodeIntoView(idx) {
+    if (!els.treeList || idx === null || idx === undefined) return;
+    const pos = ctrlState.rowPosByIdx.get(idx);
+    if (pos === undefined) return;
+    const rowTop = pos * ROW_HEIGHT;
+    const rowBottom = rowTop + ROW_HEIGHT;
+    const curTop = els.treeList.scrollTop;
+    const viewH = els.treeList.clientHeight || 360;
+    if (rowTop < curTop) {
+      els.treeList.scrollTop = Math.max(0, rowTop - ROW_HEIGHT);
+    } else if (rowBottom > curTop + viewH) {
+      els.treeList.scrollTop = Math.max(0, rowBottom - viewH + ROW_HEIGHT);
+    }
+  }
+
+  function renderTree({ scrollToSelected = false, focusSelected = false, preserveScrollTop = null } = {}) {
     if (!els.treeList) return;
     syncToolbarCounts();
     const model = activeModel();
+    ctrlState.flatRows = [];
     ctrlState.visibleOrder = [];
+    ctrlState.rowPosByIdx.clear();
+    ctrlState.renderedRowByIdx.clear();
+    ctrlState.renderedStart = -1;
+    ctrlState.renderedEnd = -1;
 
     if (ctrlState.loading && model.nodes.length === 0) {
+      ctrlState.spacerEl = null;
+      ctrlState.viewportEl = null;
       els.treeList.innerHTML = `<div class="insp-empty">Capturing UI hierarchy…</div>`;
       return;
     }
     if (ctrlState.error && model.nodes.length === 0) {
+      ctrlState.spacerEl = null;
+      ctrlState.viewportEl = null;
       els.treeList.innerHTML = `<div class="insp-empty">${escHtml(ctrlState.error)}</div>`;
       return;
     }
     if (model.nodes.length === 0) {
+      ctrlState.spacerEl = null;
+      ctrlState.viewportEl = null;
       els.treeList.innerHTML = `<div class="insp-empty">Click <strong>Refresh</strong> to inspect the current screen hierarchy.</div>`;
       return;
     }
@@ -399,199 +754,111 @@ export function createInspectorTreeController({
     if (q) {
       matchedSet = new Set();
       visibleByFilter = new Set();
-      for (const [idx, node] of model.byIndex.entries()) {
-        if (getNodeSearchHaystack(node).includes(q)) {
+      for (const [idx, hay] of model.haystackMap.entries()) {
+        if (hay.includes(q)) {
           matchedSet.add(idx);
           visibleByFilter.add(idx);
           let p = model.parentMap.get(idx);
           let g = 0;
-          while (p !== null && p !== undefined && g++ < 64) {
+          while (p !== null && p !== undefined && g++ < 128) {
             visibleByFilter.add(p);
             p = model.parentMap.get(p);
           }
         }
       }
       if (matchedSet.size === 0) {
+        ctrlState.spacerEl = null;
+        ctrlState.viewportEl = null;
         els.treeList.innerHTML = `<div class="insp-empty">No UI nodes match "${escHtml(ctrlState.searchQuery)}".</div>`;
         return;
       }
     }
 
-    const frag = document.createDocumentFragment();
+    // Iterative flatten of expanded visible rows (stack-safe on deep WebView DOMs)
     const rendered = new Set();
-
-    const appendNode = (idx, visualDepth) => {
-      if (rendered.has(idx)) return;
-      if (visibleByFilter && !visibleByFilter.has(idx)) return;
+    const stack = [];
+    for (let i = model.roots.length - 1; i >= 0; i--) {
+      stack.push([model.roots[i], 0]);
+    }
+    while (stack.length > 0) {
+      const [idx, visualDepth] = stack.pop();
+      if (rendered.has(idx)) continue;
+      if (visibleByFilter && !visibleByFilter.has(idx)) continue;
       rendered.add(idx);
 
-      const node = model.byIndex.get(idx);
-      if (!node) return;
       const allKids = model.childrenMap.get(idx) || [];
       const kids = visibleByFilter ? allKids.filter((k) => visibleByFilter.has(k)) : allKids;
       const hasKids = kids.length > 0;
       const isExpanded = hasKids && (Boolean(q) || ctrlState.expanded.has(idx));
-      const isSelected = ctrlState.selectedIdx === idx;
-      const isHovered = ctrlState.hoveredIdx === idx;
-      const orig = unwrapNode(node);
-      const attachedIdx = typeof getAttachedIndex === "function" ? getAttachedIndex(orig) : -1;
 
+      const rowPos = ctrlState.flatRows.length;
+      ctrlState.rowPosByIdx.set(idx, rowPos);
       ctrlState.visibleOrder.push(idx);
-
-      const row = document.createElement("div");
-      row.className = "insp-tree-row";
-      row.setAttribute("role", "treeitem");
-      row.setAttribute("aria-level", String(visualDepth + 1));
-      row.setAttribute("aria-selected", String(isSelected));
-      if (hasKids) row.setAttribute("aria-expanded", String(isExpanded));
-      row.tabIndex = isSelected ? 0 : -1;
-      row.dataset.nodeIdx = String(idx);
-
-      if (isSelected) row.classList.add("selected");
-      if (isHovered) row.classList.add("hovered");
-      if (attachedIdx !== -1) row.classList.add("attached");
-      if (matchedSet && !matchedSet.has(idx)) row.classList.add("ancestor-dim");
-
-      // Indent guides (cap visual indent gently past depth 9 so deep Flutter/Compose trees never clip)
-      const capDepth = Math.min(visualDepth, 10);
-      if (capDepth > 0) {
-        const guides = document.createElement("span");
-        guides.className = "insp-guides";
-        for (let d = 0; d < capDepth; d++) {
-          const g = document.createElement("span");
-          g.className = "insp-guide";
-          if (visualDepth > 10 && d === capDepth - 1) g.classList.add("compact");
-          guides.appendChild(g);
-        }
-        row.appendChild(guides);
-      }
-
-      // Chevron toggle (or empty spacer for leaves so labels align cleanly)
-      if (hasKids) {
-        const chev = document.createElement("button");
-        chev.type = "button";
-        chev.className = `insp-chev${isExpanded ? " open" : ""}`;
-        chev.tabIndex = -1;
-        chev.setAttribute("aria-label", isExpanded ? "Collapse" : "Expand");
-        chev.innerHTML = `<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.2 2.8L7.8 6l-3.6 3.2"/></svg>`;
-        chev.addEventListener("click", (e) => {
-          e.stopPropagation();
-          if (ctrlState.expanded.has(idx)) ctrlState.expanded.delete(idx);
-          else ctrlState.expanded.add(idx);
-          renderTree();
-        });
-        row.appendChild(chev);
-      } else {
-        const spacer = document.createElement("span");
-        spacer.className = "insp-chev-spacer";
-        row.appendChild(spacer);
-      }
-
-      // Node tag / class name
-      const roleShort = shortNodeRole(node);
-      const roleSpan = document.createElement("span");
-      const isInteractive = INTERACTIVE_ROLE_RE.test(roleShort) || node.clickable;
-      const isLeafText = LEAF_TEXT_ROLE_RE.test(roleShort);
-      roleSpan.className = `insp-role-tag${isInteractive ? " interactive" : isLeafText ? " leaf" : !hasKids ? " leaf" : ""}`;
-      roleSpan.innerHTML = highlightMatch(roleShort, q);
-      row.appendChild(roleSpan);
-
-      // Resource ID / Accessibility Identifier
-      const sid = shortNodeId(node);
-      if (sid) {
-        const idSpan = document.createElement("span");
-        idSpan.className = "insp-id-tag";
-        idSpan.innerHTML = `#${highlightMatch(truncateMid(sid, 28), q)}`;
-        row.appendChild(idSpan);
-      }
-
-      // Text / Label preview
-      const txt = nodePrimaryText(node);
-      if (txt) {
-        const txtSpan = document.createElement("span");
-        txtSpan.className = "insp-txt-tag";
-        txtSpan.innerHTML = `"${highlightMatch(truncateMid(txt.replace(/\s+/g, " "), 36), q)}"`;
-        row.appendChild(txtSpan);
-      } else if (hasKids && !isExpanded) {
-        const cntSpan = document.createElement("span");
-        cntSpan.className = "insp-kid-hint";
-        cntSpan.textContent = `${kids.length}`;
-        row.appendChild(cntSpan);
-      }
-
-      // Attached chat index pill or primary flag pill
-      if (attachedIdx !== -1) {
-        const att = document.createElement("span");
-        att.className = "insp-att-pill";
-        att.textContent = `#${attachedIdx + 1}`;
-        row.appendChild(att);
-      } else {
-        const flag = pickNodeFlagBadge(node);
-        if (flag) {
-          const fl = document.createElement("span");
-          fl.className = `insp-flag-pill${flag.cls ? ` ${flag.cls}` : ""}`;
-          fl.textContent = flag.label;
-          row.appendChild(fl);
-        }
-      }
-
-      row.addEventListener("pointerenter", () => {
-        if (ctrlState.hoveredIdx === idx) return;
-        ctrlState.hoveredIdx = idx;
-        updateRowHoverClasses();
-        onHoverNode?.(orig);
+      ctrlState.flatRows.push({
+        rowPos,
+        idx,
+        depth: visualDepth,
+        hasKids,
+        isExpanded,
+        kidsCount: kids.length,
+        ancestorDim: Boolean(matchedSet && !matchedSet.has(idx)),
       });
-
-      row.addEventListener("click", () => {
-        ctrlState.selectedIdx = idx;
-        expandAncestors(model, idx);
-        renderTree({ focusSelected: false });
-        renderProperties();
-        onSelectNode?.(orig);
-      });
-
-      row.addEventListener("dblclick", () => {
-        if (hasKids) {
-          if (ctrlState.expanded.has(idx)) ctrlState.expanded.delete(idx);
-          else ctrlState.expanded.add(idx);
-          renderTree();
-        } else {
-          onAttachNode?.(orig);
-        }
-      });
-
-      frag.appendChild(row);
 
       if (isExpanded) {
-        for (const k of kids) appendNode(k, visualDepth + 1);
+        for (let j = kids.length - 1; j >= 0; j--) {
+          stack.push([kids[j], visualDepth + 1]);
+        }
       }
-    };
-
-    for (const r of model.roots) appendNode(r, 0);
-
-    // Ensure at least first row is keyboard-focusable when nothing selected
-    if (ctrlState.selectedIdx === null && frag.firstChild) {
-      frag.firstChild.tabIndex = 0;
     }
 
-    els.treeList.innerHTML = "";
-    els.treeList.appendChild(frag);
+    ensureVirtualScaffold();
+    ctrlState.spacerEl.style.height = `${ctrlState.flatRows.length * ROW_HEIGHT}px`;
 
-    if ((scrollToSelected || focusSelected) && ctrlState.selectedIdx !== null) {
-      const selEl = els.treeList.querySelector(`.insp-tree-row[data-node-idx="${ctrlState.selectedIdx}"]`);
-      if (selEl) {
-        if (scrollToSelected) selEl.scrollIntoView({ block: "nearest" });
-        if (focusSelected) selEl.focus({ preventScroll: true });
-      }
+    if (preserveScrollTop !== null && preserveScrollTop !== undefined) {
+      els.treeList.scrollTop = preserveScrollTop;
+    } else if (scrollToSelected && ctrlState.selectedIdx !== null) {
+      scrollNodeIntoView(ctrlState.selectedIdx);
+    }
+
+    renderVirtualWindow({ force: true, focusSelected });
+  }
+
+  /**
+   * O(1) hover class toggle — zero DOM rebuild, zero querySelectorAll.
+   */
+  function updateRowHoverClasses(prevIdx, nextIdx) {
+    if (prevIdx !== null && prevIdx !== undefined) {
+      ctrlState.renderedRowByIdx.get(prevIdx)?.classList.remove("hovered");
+    }
+    if (nextIdx !== null && nextIdx !== undefined) {
+      ctrlState.renderedRowByIdx.get(nextIdx)?.classList.add("hovered");
     }
   }
 
-  function updateRowHoverClasses() {
-    if (!els.treeList) return;
-    els.treeList.querySelectorAll(".insp-tree-row.hovered").forEach((el) => el.classList.remove("hovered"));
-    if (ctrlState.hoveredIdx !== null) {
-      const row = els.treeList.querySelector(`.insp-tree-row[data-node-idx="${ctrlState.hoveredIdx}"]`);
-      if (row) row.classList.add("hovered");
+  /**
+   * O(1) selection class toggle when tree structure did not change.
+   */
+  function updateSelectionInPlace(prevIdx, nextIdx, { scrollToSelected = false, focusSelected = false } = {}) {
+    if (prevIdx !== null && prevIdx !== undefined) {
+      const prevRow = ctrlState.renderedRowByIdx.get(prevIdx);
+      if (prevRow) {
+        prevRow.classList.remove("selected");
+        prevRow.setAttribute("aria-selected", "false");
+        prevRow.tabIndex = -1;
+      }
+    }
+    if (scrollToSelected && nextIdx !== null && nextIdx !== undefined) {
+      scrollNodeIntoView(nextIdx);
+      renderVirtualWindow({ force: false });
+    }
+    if (nextIdx !== null && nextIdx !== undefined) {
+      const nextRow = ctrlState.renderedRowByIdx.get(nextIdx);
+      if (nextRow) {
+        nextRow.classList.add("selected");
+        nextRow.setAttribute("aria-selected", "true");
+        nextRow.tabIndex = 0;
+        if (focusSelected) nextRow.focus({ preventScroll: true });
+      }
     }
   }
 
@@ -626,14 +893,29 @@ export function createInspectorTreeController({
 
     // Build identity rows
     const idRows = [];
-    if (platform === "android") {
+    if (node.source === "webview" && node.tagName) {
+      idRows.push({ k: "tag", v: `<${node.tagName}>`, raw: node.tagName, cls: "" });
+      if (node.id) idRows.push({ k: "id", v: `#${node.id}`, raw: node.id, cls: "id" });
+      if (node.webClasses) idRows.push({ k: "class", v: node.webClasses, raw: node.webClasses, cls: "" });
+      if (node.testId) idRows.push({ k: "data-testid", v: node.testId, raw: node.testId, cls: "id" });
+      if (node.ariaRole) idRows.push({ k: "role", v: node.ariaRole, cls: "" });
+      if (node.text) idRows.push({ k: "text", v: `"${node.text}"`, raw: node.text, cls: "str" });
+      if (node.contentDesc) idRows.push({ k: "aria-label", v: `"${node.contentDesc}"`, raw: node.contentDesc, cls: "str" });
+      if (node.placeholder) idRows.push({ k: "placeholder", v: `"${node.placeholder}"`, raw: node.placeholder, cls: "str" });
+      if (node.value) idRows.push({ k: "value", v: `"${node.value}"`, raw: node.value, cls: "str" });
+      if (node.href) idRows.push({ k: "href", v: node.href, raw: node.href, cls: "str" });
+      if (node.src) idRows.push({ k: "src", v: node.src, raw: node.src, cls: "str" });
+      if (node.webUrl) idRows.push({ k: "page", v: node.webUrl, raw: node.webUrl, cls: "" });
+    } else if (platform === "android") {
       if (node.className) idRows.push({ k: "class", v: node.className, cls: "" });
       if (node.id) idRows.push({ k: "resource-id", v: node.id, cls: "id" });
       if (node.text) idRows.push({ k: "text", v: `"${node.text}"`, raw: node.text, cls: "str" });
       if (node.contentDesc) idRows.push({ k: "content-desc", v: `"${node.contentDesc}"`, raw: node.contentDesc, cls: "str" });
+      if (node.webUrl) idRows.push({ k: "url", v: node.webUrl, raw: node.webUrl, cls: "str" });
       if (node.packageName) idRows.push({ k: "package", v: node.packageName, cls: "" });
     } else {
       idRows.push({ k: "role", v: node.role || roleShort, cls: "" });
+      if (node.source === "webview") idRows.push({ k: "layer", v: "WKWebView DOM", cls: "id" });
       if (node.subrole) idRows.push({ k: "subrole", v: node.subrole, cls: "" });
       if (node.id) idRows.push({ k: "identifier", v: node.id, cls: "id" });
       if (node.label) idRows.push({ k: "label", v: `"${node.label}"`, raw: node.label, cls: "str" });
@@ -641,8 +923,18 @@ export function createInspectorTreeController({
       if (node.help) idRows.push({ k: "help", v: node.help, cls: "" });
     }
 
+    // Optional CSS section for WebView DOM nodes
+    const cssRows = [];
+    if (node.css && typeof node.css === "object") {
+      if (node.css.display) cssRows.push({ k: "display", v: node.css.display });
+      if (node.css.fontSize) cssRows.push({ k: "font-size", v: node.css.fontSize });
+      if (node.css.color) cssRows.push({ k: "color", v: node.css.color });
+      if (node.css.backgroundColor) cssRows.push({ k: "background", v: node.css.backgroundColor });
+    }
+
     // Build state flags / traits
     const flags = [];
+    if (node.source === "webview") flags.push({ label: "webview", on: true });
     if (platform === "android") {
       flags.push(
         { label: "clickable", on: Boolean(node.clickable) },
@@ -663,6 +955,8 @@ export function createInspectorTreeController({
         for (const a of node.customActions) flags.push({ label: `action:${a}`, on: true });
       }
     }
+
+    const allCopyRows = [...idRows, ...cssRows];
 
     els.propsPane.innerHTML = `
       <div class="insp-props-head">
@@ -695,15 +989,28 @@ export function createInspectorTreeController({
             <span class="insp-bounds-raw">[${b.x},${b.y}][${b.x + b.width},${b.y + b.height}]</span>
           </div>
         </div>
-        <div class="insp-prop-sec">Identity</div>
+        <div class="insp-prop-sec">${node.source === "webview" ? "DOM Identity" : "Identity"}</div>
         <div class="insp-prop-grid">
           ${idRows
             .map(
               (r, i) =>
-                `<span class="insp-pk">${escHtml(r.k)}</span><button type="button" class="insp-pv ${r.cls}" data-copy-idx="${i}" title="Click to copy: ${escHtml(r.raw ?? r.v)}">${escHtml(r.v)}</button>`
+                `<span class="insp-pk">${escHtml(r.k)}</span><button type="button" class="insp-pv ${r.cls || ""}" data-copy-idx="${i}" title="Click to copy: ${escHtml(r.raw ?? r.v)}">${escHtml(r.v)}</button>`
             )
             .join("")}
         </div>
+        ${
+          cssRows.length > 0
+            ? `<div class="insp-prop-sec">Computed CSS</div>
+        <div class="insp-prop-grid">
+          ${cssRows
+            .map(
+              (r, i) =>
+                `<span class="insp-pk">${escHtml(r.k)}</span><button type="button" class="insp-pv" data-copy-idx="${idRows.length + i}" title="Click to copy: ${escHtml(r.v)}">${escHtml(r.v)}</button>`
+            )
+            .join("")}
+        </div>`
+            : ""
+        }
         <div class="insp-prop-sec">${platform === "ios" ? "State & Traits" : "State Flags"}</div>
         <div class="insp-flags-row">
           ${flags.map((f) => `<span class="insp-flag-chip${f.on ? " on" : ""}">${escHtml(f.label)}</span>`).join("")}
@@ -722,9 +1029,14 @@ export function createInspectorTreeController({
         const targetIdx = Number(btn.dataset.crumbIdx);
         const targetNode = activeModel().byIndex.get(targetIdx);
         if (!targetNode) return;
+        const prevIdx = ctrlState.selectedIdx;
         ctrlState.selectedIdx = targetIdx;
-        expandAncestors(activeModel(), targetIdx);
-        renderTree({ scrollToSelected: true });
+        const expandedChanged = expandAncestors(activeModel(), targetIdx);
+        if (expandedChanged) {
+          renderTree({ scrollToSelected: true });
+        } else {
+          updateSelectionInPlace(prevIdx, targetIdx, { scrollToSelected: true });
+        }
         renderProperties();
         onSelectNode?.(unwrapNode(targetNode));
       });
@@ -733,15 +1045,116 @@ export function createInspectorTreeController({
     // Wire click-to-copy on any property value
     els.propsPane.querySelectorAll("[data-copy-idx]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        const item = idRows[Number(btn.dataset.copyIdx)];
+        const item = allCopyRows[Number(btn.dataset.copyIdx)];
         if (!item) return;
         onCopyText?.(item.raw ?? item.v, item.k);
       });
     });
   }
 
-  // Wire toolbar controls
+  // ── Virtualized Scroll & Delegated Tree Interactions ───────────────────────
+
+  els.treeList?.addEventListener(
+    "scroll",
+    () => {
+      if (ctrlState.scrollRaf) return;
+      ctrlState.scrollRaf = requestAnimationFrame(() => {
+        ctrlState.scrollRaf = 0;
+        renderVirtualWindow({ force: false });
+      });
+    },
+    { passive: true }
+  );
+
+  // Recompute virtual window when tree pane is resized (dock switch or split drag)
+  if (els.treeList && typeof ResizeObserver !== "undefined") {
+    const ro = new ResizeObserver(() => {
+      if (ctrlState.flatRows.length > 0) {
+        renderVirtualWindow({ force: false });
+      }
+    });
+    ro.observe(els.treeList);
+  }
+
+  els.treeList?.addEventListener("pointermove", (e) => {
+    const row = e.target.closest(".insp-tree-row");
+    if (!row) return;
+    const idx = Number(row.dataset.nodeIdx);
+    if (!Number.isFinite(idx) || ctrlState.hoveredIdx === idx) return;
+    const prevIdx = ctrlState.hoveredIdx;
+    ctrlState.hoveredIdx = idx;
+    updateRowHoverClasses(prevIdx, idx);
+    const node = activeModel().byIndex.get(idx);
+    if (node) onHoverNode?.(unwrapNode(node));
+  });
+
+  els.treeList?.addEventListener("pointerleave", () => {
+    if (ctrlState.hoveredIdx !== null) {
+      const prevIdx = ctrlState.hoveredIdx;
+      ctrlState.hoveredIdx = null;
+      updateRowHoverClasses(prevIdx, null);
+      onHoverNode?.(null);
+    }
+  });
+
+  els.treeList?.addEventListener("click", (e) => {
+    const toggleBtn = e.target.closest("[data-insp-toggle]");
+    if (toggleBtn) {
+      e.stopPropagation();
+      const idx = Number(toggleBtn.dataset.inspToggle);
+      if (!Number.isFinite(idx)) return;
+      const keepTop = els.treeList.scrollTop;
+      if (ctrlState.expanded.has(idx)) ctrlState.expanded.delete(idx);
+      else ctrlState.expanded.add(idx);
+      renderTree({ preserveScrollTop: keepTop });
+      return;
+    }
+
+    const row = e.target.closest(".insp-tree-row");
+    if (!row) return;
+    const idx = Number(row.dataset.nodeIdx);
+    if (!Number.isFinite(idx)) return;
+    const model = activeModel();
+    const node = model.byIndex.get(idx);
+    if (!node) return;
+    const prevIdx = ctrlState.selectedIdx;
+    ctrlState.selectedIdx = idx;
+    const expandedChanged = expandAncestors(model, idx);
+    if (expandedChanged) {
+      renderTree({ preserveScrollTop: els.treeList.scrollTop });
+    } else {
+      updateSelectionInPlace(prevIdx, idx);
+    }
+    renderProperties();
+    onSelectNode?.(unwrapNode(node));
+  });
+
+  els.treeList?.addEventListener("dblclick", (e) => {
+    if (e.target.closest("[data-insp-toggle]")) return;
+    const row = e.target.closest(".insp-tree-row");
+    if (!row) return;
+    const idx = Number(row.dataset.nodeIdx);
+    if (!Number.isFinite(idx)) return;
+    const model = activeModel();
+    const kids = model.childrenMap.get(idx) || [];
+    if (kids.length > 0) {
+      const keepTop = els.treeList.scrollTop;
+      if (ctrlState.expanded.has(idx)) ctrlState.expanded.delete(idx);
+      else ctrlState.expanded.add(idx);
+      renderTree({ preserveScrollTop: keepTop });
+    } else {
+      const node = model.byIndex.get(idx);
+      if (node) onAttachNode?.(unwrapNode(node));
+    }
+  });
+
+  // ── Toolbar Controls ───────────────────────────────────────────────────────
+
   const clearSearchFilter = () => {
+    if (ctrlState.searchDebounceTimer) {
+      clearTimeout(ctrlState.searchDebounceTimer);
+      ctrlState.searchDebounceTimer = null;
+    }
     if (els.searchInput) els.searchInput.value = "";
     ctrlState.searchQuery = "";
     if (ctrlState.selectedIdx !== null) {
@@ -749,16 +1162,24 @@ export function createInspectorTreeController({
     }
     renderTree({ scrollToSelected: ctrlState.selectedIdx !== null });
   };
+
   els.searchInput?.addEventListener("input", () => {
     const prev = ctrlState.searchQuery;
-    ctrlState.searchQuery = els.searchInput.value;
-    if (prev && !ctrlState.searchQuery && ctrlState.selectedIdx !== null) {
-      expandAncestors(activeModel(), ctrlState.selectedIdx);
-      renderTree({ scrollToSelected: true });
-    } else {
-      renderTree();
-    }
+    const next = els.searchInput.value;
+    if (els.searchClear) els.searchClear.classList.toggle("hidden", !next);
+    if (ctrlState.searchDebounceTimer) clearTimeout(ctrlState.searchDebounceTimer);
+    ctrlState.searchDebounceTimer = setTimeout(() => {
+      ctrlState.searchDebounceTimer = null;
+      ctrlState.searchQuery = next;
+      if (prev && !next && ctrlState.selectedIdx !== null) {
+        expandAncestors(activeModel(), ctrlState.selectedIdx);
+        renderTree({ scrollToSelected: true });
+      } else {
+        renderTree();
+      }
+    }, next ? SEARCH_DEBOUNCE_MS : 0);
   });
+
   els.searchInput?.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
       clearSearchFilter();
@@ -778,10 +1199,12 @@ export function createInspectorTreeController({
 
   els.btnExpandToggle?.addEventListener("click", () => {
     const model = activeModel();
-    const expandableCount = Array.from(model.childrenMap.values()).filter((k) => k.length > 0).length;
+    let expandableCount = 0;
+    for (const kids of model.childrenMap.values()) {
+      if (kids.length > 0) expandableCount++;
+    }
     if (ctrlState.expanded.size >= Math.max(1, Math.floor(expandableCount * 0.7))) {
       ctrlState.expanded.clear();
-      // Keep top roots visible
       for (const r of model.roots) ctrlState.expanded.add(r);
     } else {
       for (const [idx, kids] of model.childrenMap.entries()) {
@@ -793,45 +1216,40 @@ export function createInspectorTreeController({
 
   els.btnRefresh?.addEventListener("click", () => onRefresh?.());
 
-  els.treeList?.addEventListener("pointerleave", () => {
-    if (ctrlState.hoveredIdx !== null) {
-      ctrlState.hoveredIdx = null;
-      updateRowHoverClasses();
-      onHoverNode?.(null);
-    }
-  });
-
   // WAI-ARIA Tree Keyboard Navigation (↑ ↓ ← → Enter)
   els.treeList?.addEventListener("keydown", (e) => {
     const order = ctrlState.visibleOrder;
     if (!order.length) return;
     const model = activeModel();
-    const curPos = ctrlState.selectedIdx !== null ? order.indexOf(ctrlState.selectedIdx) : -1;
+    const curPos = ctrlState.selectedIdx !== null ? ctrlState.rowPosByIdx.get(ctrlState.selectedIdx) ?? -1 : -1;
 
     if (e.key === "ArrowDown") {
       e.preventDefault();
+      const prevIdx = ctrlState.selectedIdx;
       const nextIdx = order[Math.min(order.length - 1, curPos + 1)];
       ctrlState.selectedIdx = nextIdx;
-      renderTree({ scrollToSelected: true, focusSelected: true });
+      updateSelectionInPlace(prevIdx, nextIdx, { scrollToSelected: true, focusSelected: true });
       renderProperties();
       onSelectNode?.(unwrapNode(model.byIndex.get(nextIdx)));
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
-      const prevIdx = order[Math.max(0, curPos <= 0 ? 0 : curPos - 1)];
-      ctrlState.selectedIdx = prevIdx;
-      renderTree({ scrollToSelected: true, focusSelected: true });
+      const prevIdx = ctrlState.selectedIdx;
+      const prevNodeIdx = order[Math.max(0, curPos <= 0 ? 0 : curPos - 1)];
+      ctrlState.selectedIdx = prevNodeIdx;
+      updateSelectionInPlace(prevIdx, prevNodeIdx, { scrollToSelected: true, focusSelected: true });
       renderProperties();
-      onSelectNode?.(unwrapNode(model.byIndex.get(prevIdx)));
+      onSelectNode?.(unwrapNode(model.byIndex.get(prevNodeIdx)));
     } else if (e.key === "ArrowRight" && ctrlState.selectedIdx !== null) {
       e.preventDefault();
       const kids = model.childrenMap.get(ctrlState.selectedIdx) || [];
       if (kids.length > 0) {
         if (!ctrlState.expanded.has(ctrlState.selectedIdx)) {
           ctrlState.expanded.add(ctrlState.selectedIdx);
-          renderTree({ focusSelected: true });
+          renderTree({ preserveScrollTop: els.treeList.scrollTop, focusSelected: true });
         } else {
+          const prevIdx = ctrlState.selectedIdx;
           ctrlState.selectedIdx = kids[0];
-          renderTree({ scrollToSelected: true, focusSelected: true });
+          updateSelectionInPlace(prevIdx, kids[0], { scrollToSelected: true, focusSelected: true });
           renderProperties();
           onSelectNode?.(unwrapNode(model.byIndex.get(kids[0])));
         }
@@ -841,12 +1259,13 @@ export function createInspectorTreeController({
       const kids = model.childrenMap.get(ctrlState.selectedIdx) || [];
       if (kids.length > 0 && ctrlState.expanded.has(ctrlState.selectedIdx)) {
         ctrlState.expanded.delete(ctrlState.selectedIdx);
-        renderTree({ focusSelected: true });
+        renderTree({ preserveScrollTop: els.treeList.scrollTop, focusSelected: true });
       } else {
         const parentIdx = model.parentMap.get(ctrlState.selectedIdx);
         if (parentIdx !== null && parentIdx !== undefined) {
+          const prevIdx = ctrlState.selectedIdx;
           ctrlState.selectedIdx = parentIdx;
-          renderTree({ scrollToSelected: true, focusSelected: true });
+          updateSelectionInPlace(prevIdx, parentIdx, { scrollToSelected: true, focusSelected: true });
           renderProperties();
           onSelectNode?.(unwrapNode(model.byIndex.get(parentIdx)));
         }
@@ -917,7 +1336,8 @@ export function createInspectorTreeController({
   function setMode(nextMode) {
     const normalized = nextMode === "full" ? "full" : "smart";
     if (ctrlState.mode === normalized) return;
-    const prevNode = ctrlState.selectedIdx !== null ? unwrapNode(activeModel().byIndex.get(ctrlState.selectedIdx)) : null;
+    const prevNode =
+      ctrlState.selectedIdx !== null ? unwrapNode(activeModel().byIndex.get(ctrlState.selectedIdx)) : null;
     ctrlState.mode = normalized;
     const model = activeModel();
     expandDefaultDepth(model, normalized === "full" ? 4 : 3);
@@ -948,23 +1368,72 @@ export function createInspectorTreeController({
     renderProperties();
   }
 
-  function setData({ rawNodes = [], smartNodes = null, display = null, appLabel = "", screenTitle = "" } = {}) {
-    const prevSelected = ctrlState.selectedIdx !== null ? unwrapNode(activeModel().byIndex.get(ctrlState.selectedIdx)) : null;
+  function setData({
+    rawNodes = [],
+    smartNodes = null,
+    display = null,
+    appLabel = "",
+    screenTitle = "",
+    inspectMeta = null,
+    preserveView = false,
+  } = {}) {
+    const prevModel = activeModel();
+    const prevSelected =
+      ctrlState.selectedIdx !== null ? unwrapNode(prevModel.byIndex.get(ctrlState.selectedIdx)) : null;
+    const prevScrollTop = preserveView && els.treeList ? els.treeList.scrollTop : null;
+
+    // Remember expanded node keys when preserving view (e.g. seamless Stage 2 background enrichment)
+    let prevExpandedKeys = null;
+    if (preserveView && ctrlState.expanded.size > 0) {
+      prevExpandedKeys = new Set();
+      for (const idx of ctrlState.expanded) {
+        const n = prevModel.byIndex.get(idx);
+        if (n) prevExpandedKeys.add(nodeKey(unwrapNode(n)));
+      }
+    }
+
     ctrlState.loading = false;
     ctrlState.error = null;
     ctrlState.display = display;
     ctrlState.appLabel = appLabel || "";
     ctrlState.screenTitle = screenTitle || "";
+    ctrlState.inspectMeta = inspectMeta || null;
     ctrlState.models = buildInspectorModels({ platform, rawNodes, smartNodes });
 
     const model = activeModel();
-    expandDefaultDepth(model, ctrlState.mode === "full" ? 4 : 3);
+    if (preserveView && prevExpandedKeys && prevExpandedKeys.size > 0) {
+      ctrlState.expanded.clear();
+      let restored = 0;
+      for (const [k, idx] of model.keyToIdx.entries()) {
+        if (prevExpandedKeys.has(k)) {
+          ctrlState.expanded.add(idx);
+          restored++;
+        }
+      }
+      if (restored === 0) {
+        expandDefaultDepth(model, ctrlState.mode === "full" ? 4 : 3);
+      } else {
+        // Still keep WebView hosts expanded
+        for (const [idx, node] of model.byIndex.entries()) {
+          if (node.hasWebViewDom) {
+            expandAncestors(model, idx);
+            ctrlState.expanded.add(idx);
+          }
+        }
+      }
+    } else {
+      expandDefaultDepth(model, ctrlState.mode === "full" ? 4 : 3);
+    }
+
     ctrlState.selectedIdx = findIndexInModel(model, prevSelected);
     if (ctrlState.selectedIdx !== null) expandAncestors(model, ctrlState.selectedIdx);
     ctrlState.hoveredIdx = null;
 
     if (els.btnRefresh) els.btnRefresh.classList.remove("spinning");
-    renderTree({ scrollToSelected: ctrlState.selectedIdx !== null });
+    renderTree({
+      scrollToSelected: !preserveView && ctrlState.selectedIdx !== null,
+      preserveScrollTop: preserveView ? prevScrollTop : null,
+    });
     renderProperties();
     return getActiveElements();
   }
@@ -972,11 +1441,11 @@ export function createInspectorTreeController({
   function selectExternalNode(origNode, { scrollTree = true } = {}) {
     const model = activeModel();
     let idx = findIndexInModel(model, origNode);
-    // If user selected a raw node that was hidden in Smart mode, find nearest kept ancestor or keep null
+    // If user selected a raw node hidden in Smart mode, walk up to nearest kept ancestor
     if (idx === null && origNode && ctrlState.mode === "smart" && typeof origNode.parentIndex === "number") {
       let p = origNode.parentIndex;
       let g = 0;
-      while (p !== null && p !== undefined && g++ < 64) {
+      while (p !== null && p !== undefined && g++ < 128) {
         if (model.byIndex.has(p)) {
           idx = p;
           break;
@@ -984,9 +1453,14 @@ export function createInspectorTreeController({
         p = ctrlState.models.full.byIndex.get(p)?.parentIndex ?? null;
       }
     }
+    const prevIdx = ctrlState.selectedIdx;
     ctrlState.selectedIdx = idx;
-    if (idx !== null) expandAncestors(model, idx);
-    renderTree({ scrollToSelected: scrollTree && idx !== null });
+    const expandedChanged = idx !== null ? expandAncestors(model, idx) : false;
+    if (expandedChanged) {
+      renderTree({ scrollToSelected: scrollTree && idx !== null });
+    } else {
+      updateSelectionInPlace(prevIdx, idx, { scrollToSelected: scrollTree && idx !== null });
+    }
     renderProperties();
   }
 
@@ -994,12 +1468,13 @@ export function createInspectorTreeController({
     const model = activeModel();
     const nextIdx = findIndexInModel(model, origNode);
     if (nextIdx === ctrlState.hoveredIdx) return;
+    const prevIdx = ctrlState.hoveredIdx;
     ctrlState.hoveredIdx = nextIdx;
-    updateRowHoverClasses();
+    updateRowHoverClasses(prevIdx, nextIdx);
   }
 
   function syncAttached() {
-    renderTree();
+    renderVirtualWindow({ force: true });
     renderProperties();
   }
 
