@@ -144,6 +144,27 @@ function normalizeWsUrl(rawWs, host, port) {
   return `ws://${host}:${port}/${s}`;
 }
 
+function deriveHttpOrigin(wsUrl) {
+  try {
+    const u = new URL(String(wsUrl || ""));
+    if (u.protocol !== "ws:" && u.protocol !== "wss:") return null;
+    const httpProto = u.protocol === "wss:" ? "https:" : "http:";
+    // RN @react-native/dev-middleware allows localhost / 127.0.0.1 / 0.0.0.0 / [::] (not [::1])
+    if (u.hostname === "[::1]" || u.hostname === "::1") {
+      return `${httpProto}//localhost${u.port ? `:${u.port}` : ""}`;
+    }
+    return `${httpProto}//${u.host}`;
+  } catch {
+    return null;
+  }
+}
+
+function shouldSendOriginInitially(wsUrl, target) {
+  if (target?.kind === "metro") return true;
+  if (/\/inspector\/debug\b/i.test(String(wsUrl || ""))) return true;
+  return false;
+}
+
 /**
  * Probe local React Native / Expo Metro DevTools endpoints (/json/list).
  */
@@ -181,7 +202,12 @@ export async function discoverMetroTargets({ ports = DEFAULT_METRO_PORTS, host =
         const title = String(item.title || "React Native").trim();
         const appId = String(item.appId || item.description || "").trim();
         const deviceName = String(item.deviceName || "").trim();
-        const isFusebox = Boolean(item?.reactNative?.capabilities?.prefersFuseboxFrontend);
+        const isFusebox = Boolean(
+          item?.reactNative?.capabilities?.prefersFuseboxFrontend ||
+            /rn_fusebox/i.test(String(item?.devtoolsFrontendUrl || "")) ||
+            item?.reactNative?.capabilities?.supportsMultipleDebuggers ||
+            item?.reactNative?.logicalDeviceId
+        );
         const shortDev = deviceName.split(" - ")[0]?.trim() || deviceName;
         const displayApp = appId && appId !== "don't use" ? appId : title;
         const label = [displayApp, shortDev ? `(${shortDev})` : null, `:${port}`].filter(Boolean).join(" ");
@@ -225,15 +251,30 @@ export async function discoverAndroidWebViewTargets({ serial, adb, forwardCache 
 
   let unixOut = "";
   let psOut = "";
+  let fwdListOut = "";
   try {
-    const [uRes, pRes] = await Promise.all([
+    const [uRes, pRes, fRes] = await Promise.all([
       adb(serial, ["shell", "grep -a devtools_remote /proc/net/unix 2>/dev/null || true"], { timeout: 3500 }),
       adb(serial, ["shell", "ps -A -o PID,NAME 2>/dev/null || ps -o PID,NAME 2>/dev/null || true"], { timeout: 3500 }),
+      adb(serial, ["forward", "--list"], { timeout: 2500 }).catch(() => ({ stdout: "" })),
     ]);
     unixOut = uRes?.stdout || "";
     psOut = pRes?.stdout || "";
+    fwdListOut = fRes?.stdout || "";
   } catch {
     return [];
+  }
+
+  // Index existing adb forwards for this serial so we reuse them instead of leaking duplicates
+  const existingForwardsBySocket = new Map(); // socketName -> [port, ...]
+  for (const line of fwdListOut.split(/\r?\n/)) {
+    const m = line.trim().match(/^(\S+)\s+tcp:(\d+)\s+localabstract:(\S+)$/);
+    if (!m || m[1] !== serial) continue;
+    const port = Number.parseInt(m[2], 10);
+    const sock = m[3];
+    if (!Number.isFinite(port) || port <= 0) continue;
+    if (!existingForwardsBySocket.has(sock)) existingForwardsBySocket.set(sock, []);
+    existingForwardsBySocket.get(sock).push(port);
   }
 
   const pidToPkg = new Map();
@@ -252,7 +293,22 @@ export async function discoverAndroidWebViewTargets({ serial, adb, forwardCache 
   const sockets = Array.from(socketNames).slice(0, 6);
   for (const socketName of sockets) {
     const cacheKey = `${serial}:${socketName}`;
+    const existingPorts = existingForwardsBySocket.get(socketName) || [];
     let localPort = forwardCache?.get(cacheKey)?.localPort || null;
+
+    if (localPort && existingPorts.length > 0 && !existingPorts.includes(localPort)) {
+      forwardCache?.delete(cacheKey);
+      localPort = null;
+    }
+
+    if (!localPort && existingPorts.length > 0) {
+      localPort = existingPorts[0];
+      forwardCache?.set(cacheKey, { serial, socketName, localPort });
+      // Clean up any leftover duplicate forwards for the same socket
+      for (const dupPort of existingPorts.slice(1)) {
+        await adb(serial, ["forward", "--remove", `tcp:${dupPort}`], { timeout: 2000 }).catch(() => {});
+      }
+    }
 
     if (!localPort) {
       try {
@@ -272,8 +328,9 @@ export async function discoverAndroidWebViewTargets({ serial, adb, forwardCache 
     try {
       pages = await httpGetJson(`http://127.0.0.1:${localPort}/json/list`, 1000);
     } catch {
-      // Stale forward — recreate once
+      // Remove stale/unresponsive forward immediately so ports never leak
       forwardCache?.delete(cacheKey);
+      await adb(serial, ["forward", "--remove", `tcp:${localPort}`], { timeout: 2000 }).catch(() => {});
       continue;
     }
     if (!Array.isArray(pages)) continue;
@@ -671,26 +728,56 @@ export class CdpNetworkInspector {
     this.onCleanup = onCleanup;
     this.lastError = null;
 
-    await this._openSocket(target.wsUrl);
+    try {
+      await this._openSocket(target.wsUrl);
+    } catch (err) {
+      this.running = false;
+      this.connectionState = "disconnected";
+      this._clearReconnectTimer();
+      this.rediscoverFn = null;
+      this.lastError = err?.message || String(err);
+      throw err;
+    }
     return this.getStatus();
   }
 
-  async _openSocket(wsUrl) {
-    this._clearReconnectTimer();
-    this.entryByReqId.clear();
-    this.orphanExtraReqHeaders.clear();
-    this.connectionState = "connecting";
-
-    await new Promise((resolve, reject) => {
+  _openSingleSocket(wsUrl, { origin = null } = {}) {
+    return new Promise((resolve, reject) => {
       let settled = false;
-      const ws = new WebSocket(wsUrl, { handshakeTimeout: 5000 });
+      const wsOpts = { handshakeTimeout: 5000 };
+      if (origin) wsOpts.origin = origin;
+      const ws = new WebSocket(wsUrl, wsOpts);
       this.ws = ws;
 
       const fail = (err) => {
         if (settled) return;
         settled = true;
+        if (this.ws === ws) this.ws = null;
+        try { ws.terminate(); } catch {}
         reject(err);
       };
+
+      ws.once("unexpected-response", (_req, res) => {
+        const status = res?.statusCode || 0;
+        const statusText = res?.statusMessage || "";
+        const chunks = [];
+        res.on("data", (c) => {
+          if (chunks.length < 8) chunks.push(c);
+        });
+        res.on("end", () => {
+          const body = Buffer.concat(chunks).toString("utf8").trim().slice(0, 160);
+          const err = new Error(
+            `Unexpected server response: ${status}${statusText ? ` ${statusText}` : ""}${body && body !== statusText ? ` (${body})` : ""}`
+          );
+          err.statusCode = status;
+          fail(err);
+        });
+        res.on("error", () => {
+          const err = new Error(`Unexpected server response: ${status}`);
+          err.statusCode = status;
+          fail(err);
+        });
+      });
 
       ws.once("open", () => {
         if (this.ws !== ws) {
@@ -700,11 +787,10 @@ export class CdpNetworkInspector {
         this.connectionState = "connected";
         this.lastError = null;
         settled = true;
-        resolve();
+        resolve(ws);
       });
 
       ws.once("error", (err) => {
-        this.lastError = err?.message || String(err);
         fail(err);
       });
 
@@ -716,7 +802,7 @@ export class CdpNetworkInspector {
         if (this.ws === ws) {
           this.ws = null;
           this._rejectAllPending("CDP socket closed");
-          if (this.running) {
+          if (this.running && settled) {
             this.connectionState = "reconnecting";
             this._scheduleReconnect();
           } else {
@@ -725,6 +811,40 @@ export class CdpNetworkInspector {
         }
       });
     });
+  }
+
+  async _openSocket(wsUrl) {
+    this._clearReconnectTimer();
+    this.entryByReqId.clear();
+    this.orphanExtraReqHeaders.clear();
+    this.connectionState = "connecting";
+
+    const httpOrigin = deriveHttpOrigin(wsUrl);
+    const preferOrigin = shouldSendOriginInitially(wsUrl, this.target);
+    const firstOrigin = preferOrigin ? httpOrigin : null;
+
+    try {
+      await this._openSingleSocket(wsUrl, { origin: firstOrigin });
+    } catch (err) {
+      const code = err?.statusCode;
+      // Auto-negotiate Origin header across React Native dev-middleware (requires local Origin,
+      // returning 401 when omitted) and Chromium WebView/Chrome (rejects Origin with 403).
+      const canRetryWithOrigin = !firstOrigin && httpOrigin && (code === 401 || code === 403);
+      const canRetryWithoutOrigin = Boolean(firstOrigin) && code === 403;
+      if (canRetryWithOrigin || canRetryWithoutOrigin) {
+        try {
+          await this._openSingleSocket(wsUrl, {
+            origin: canRetryWithOrigin ? httpOrigin : null,
+          });
+        } catch (retryErr) {
+          this.lastError = retryErr?.message || String(retryErr);
+          throw retryErr;
+        }
+      } else {
+        this.lastError = err?.message || String(err);
+        throw err;
+      }
+    }
 
     // Enable Network domain first (native in Chromium WebView & React Native 0.76+ Fusebox)
     let nativeNetworkOk = false;
