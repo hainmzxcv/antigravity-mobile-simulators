@@ -1309,6 +1309,12 @@ done
       }
     });
 
+    child.on("error", () => {
+      if (this.streamProc === child) {
+        this.streamProc = null;
+      }
+    });
+
     child.on("close", () => {
       if (this.streamProc === child) {
         this.streamProc = null;

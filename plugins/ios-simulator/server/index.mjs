@@ -1883,7 +1883,38 @@ export const pluginRuntime = {
   },
 };
 
+function recordServerError(kind, err) {
+  const detail = err?.stack || err?.message || String(err);
+  const line = `[${new Date().toISOString()}] [${kind}] ${detail}\n`;
+  try {
+    process.stderr.write(`[ios-simulator-mcp] ${line}`);
+  } catch {}
+  try {
+    fsSync.mkdirSync(activeDataDir, { recursive: true });
+    const logPath = path.join(activeDataDir, "server-error.log");
+    try {
+      const st = fsSync.statSync(logPath);
+      if (st.size > 256 * 1024) {
+        fsSync.writeFileSync(logPath, line, "utf8");
+        return;
+      }
+    } catch {}
+    fsSync.appendFileSync(logPath, line, "utf8");
+  } catch {}
+}
+
 async function main() {
+  // Prevent transient background socket/WebSocket/stream errors from terminating the MCP server process
+  process.on("uncaughtException", (err) => {
+    recordServerError("uncaughtException", err);
+    if (err?.code === "EPIPE" && err?.syscall === "write" && err?.fd === 1) {
+      process.exit(0);
+    }
+  });
+  process.on("unhandledRejection", (reason) => {
+    recordServerError("unhandledRejection", reason);
+  });
+
   try {
     await streamServer.start();
   } catch (err) {
@@ -1912,7 +1943,7 @@ async function main() {
 
 if (isDirectCliEntry()) {
   main().catch((err) => {
-    console.error("[ios-simulator-mcp] fatal:", err);
+    recordServerError("fatal", err);
     process.exit(1);
   });
 }

@@ -716,8 +716,13 @@ export class CdpNetworkInspector {
         resolve(ws);
       });
 
-      ws.once("error", (err) => {
-        fail(err);
+      ws.on("error", (err) => {
+        if (!settled) {
+          fail(err);
+        } else {
+          this.lastError = err?.message || String(err);
+          try { ws.terminate(); } catch {}
+        }
       });
 
       ws.on("message", (raw) => {

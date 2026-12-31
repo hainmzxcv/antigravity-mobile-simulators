@@ -410,7 +410,13 @@ class ScrcpyH264Stream {
   broadcastJson(obj) {
     const payload = JSON.stringify(obj);
     for (const ws of this.clients) {
-      if (ws.readyState === 1) ws.send(payload);
+      if (ws.readyState === 1) {
+        try {
+          ws.send(payload);
+        } catch {
+          // client socket closed mid-broadcast
+        }
+      }
     }
   }
 
@@ -531,6 +537,12 @@ class ScrcpyH264Stream {
     proc.stdout.on("data", (d) => {
       stderrBuf = (stderrBuf + d.toString("utf8")).slice(-1200);
     });
+    proc.on("error", (err) => {
+      stderrBuf = (stderrBuf + `\nspawn error: ${err?.message || err}`).slice(-1200);
+      if (this.proc === proc) {
+        this.proc = null;
+      }
+    });
     proc.on("close", () => {
       if (this.proc === proc) {
         this.proc = null;
@@ -546,6 +558,8 @@ class ScrcpyH264Stream {
       () => proc.exitCode !== null || isStale(),
       () => stderrBuf
     );
+    // Guard videoSock immediately before awaiting control socket so an abrupt emulator crash cannot emit an unhandled socket error
+    videoSock.on("error", () => {});
     if (isStale()) {
       videoSock.destroy();
       try { proc.kill("SIGTERM"); } catch {}
@@ -557,6 +571,7 @@ class ScrcpyH264Stream {
 
     // Immediately connect control socket
     const ctrlSock = await this._connectRaw(port);
+    ctrlSock.on("error", () => {});
     if (isStale()) {
       ctrlSock.destroy();
       videoSock.destroy();
@@ -567,7 +582,6 @@ class ScrcpyH264Stream {
     ctrlSock.on("data", () => {
       // Drain device clipboard/ack messages cleanly
     });
-    ctrlSock.on("error", () => {});
     ctrlSock.on("close", () => {
       if (this.controlSocket === ctrlSock) this.controlSocket = null;
     });
@@ -575,7 +589,6 @@ class ScrcpyH264Stream {
 
     // Attach ongoing video stream handler
     videoSock.on("data", (chunk) => this._onVideoData(chunk));
-    videoSock.on("error", () => {});
     videoSock.on("close", () => {
       if (this.videoSocket === videoSock) {
         this.videoSocket = null;
@@ -769,9 +782,13 @@ class ScrcpyH264Stream {
         this.lastKeyframePacket = null;
         for (const ws of this.clients) {
           if (ws.readyState === 1) {
-            ws.send(cfgPkt, { binary: true });
-            ws._sentConfig = true;
-            ws._awaitingKeyframe = true;
+            try {
+              ws.send(cfgPkt, { binary: true });
+              ws._sentConfig = true;
+              ws._awaitingKeyframe = true;
+            } catch {
+              // ignore closing socket
+            }
           }
         }
       }
@@ -803,8 +820,12 @@ class ScrcpyH264Stream {
       if (ws.readyState !== 1) continue;
       if (!ws._sentConfig) {
         if (this.lastConfigPacket) {
-          ws.send(this.lastConfigPacket, { binary: true });
-          ws._sentConfig = true;
+          try {
+            ws.send(this.lastConfigPacket, { binary: true });
+            ws._sentConfig = true;
+          } catch {
+            continue;
+          }
         } else {
           continue;
         }
@@ -819,7 +840,11 @@ class ScrcpyH264Stream {
         ws._awaitingKeyframe = true;
         continue;
       }
-      ws.send(framePkt, { binary: true });
+      try {
+        ws.send(framePkt, { binary: true });
+      } catch {
+        // ignore closing socket
+      }
     }
   }
 
@@ -1160,6 +1185,9 @@ export class AndroidStreamServer {
     // Bind the HTTP port BEFORE attaching WebSocketServer so EADDRINUSE retries on
     // 47821..47839 do not trigger an unhandled 'error' event on `this.wss`.
     await this._listenPreferredPort();
+    this.httpServer.on("error", () => {
+      // Keep server process alive on transient socket/server errors
+    });
 
     this.wss = new WebSocketServer({ server: this.httpServer, perMessageDeflate: false });
     this.wss.on("error", () => {
@@ -1167,12 +1195,14 @@ export class AndroidStreamServer {
     });
 
     this.wss.on("connection", async (ws, req) => {
+      // Always attach error listener immediately before any await so abrupt client resets never crash Node
+      ws.on("error", () => {});
       try {
         const url = new URL(req.url || "/", "http://127.0.0.1");
         const params = Object.fromEntries(url.searchParams.entries());
         await this.attachClient(ws, params);
       } catch (err) {
-        ws.close(1011, err.message);
+        try { ws.close(1011, err.message); } catch {}
       }
     });
 
@@ -1359,7 +1389,7 @@ export class AndroidStreamServer {
         }
       });
 
-      ws.on("close", () => {
+      const releaseClient = () => {
         // Release any held touch contacts on disconnect
         for (const pid of ws._downPointers || []) {
           stream.sendTouch("u", pid, 0.5, 0.5);
@@ -1367,9 +1397,11 @@ export class AndroidStreamServer {
         ws._downPointers?.clear();
         stream.removeClient(ws);
         this._updateWatcher();
-      });
+      };
+      ws.on("close", releaseClient);
+      ws.on("error", releaseClient);
     } catch (err) {
-      ws.close(1011, err.message);
+      try { ws.close(1011, err.message); } catch {}
     }
   }
 

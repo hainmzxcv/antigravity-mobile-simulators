@@ -1853,6 +1853,11 @@ export class AndroidManager {
       env: EXEC_ENV,
       stdio: "ignore",
     });
+    proc.on("error", () => {
+      if (this.recordings.get(serial)?.proc === proc) {
+        this.recordings.delete(serial);
+      }
+    });
     proc.on("close", () => {
       if (this.recordings.get(serial)?.proc === proc) {
         this.recordings.delete(serial);

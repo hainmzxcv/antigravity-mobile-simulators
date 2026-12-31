@@ -547,8 +547,10 @@ export class LocalStreamServer {
       server: this.httpServer,
       perMessageDeflate: false, // H.264 is already compressed; skip deflate CPU overhead!
     });
+    this.wss.on("error", () => {});
 
     this.wss.on("connection", (ws, req) => {
+      ws.on("error", () => {});
       try {
         if (ws._socket && typeof ws._socket.setNoDelay === "function") {
           ws._socket.setNoDelay(true);
@@ -557,18 +559,26 @@ export class LocalStreamServer {
         const params = Object.fromEntries(url.searchParams.entries());
         this.attachClient(ws, params, { skipAuth: false });
       } catch (err) {
-        ws.close(1011, err.message);
+        try { ws.close(1011, err.message); } catch {}
       }
     });
 
     await new Promise((resolve, reject) => {
-      this.httpServer.once("error", reject);
-      this.httpServer.listen(0, "127.0.0.1", () => {
+      const onErr = (err) => {
+        this.httpServer?.off("listening", onListen);
+        reject(err);
+      };
+      const onListen = () => {
+        this.httpServer?.off("error", onErr);
         const addr = this.httpServer.address();
         this.port = addr.port;
         resolve();
-      });
+      };
+      this.httpServer.once("error", onErr);
+      this.httpServer.once("listening", onListen);
+      this.httpServer.listen(0, "127.0.0.1");
     });
+    this.httpServer.on("error", () => {});
 
     const cleanup = () => this.dispose();
     process.once("SIGINT", cleanup);
@@ -743,7 +753,7 @@ export class LocalStreamServer {
         }
       });
 
-      ws.on("close", () => {
+      const releaseClient = () => {
         // Never leave a dangling touch contact or pressed hardware key down on disconnect
         if (ws._downKeys && ws._downKeys.size > 0) {
           for (const code of ws._downKeys) {
@@ -761,9 +771,11 @@ export class LocalStreamServer {
           }
         }
         stream.removeClient(ws);
-      });
+      };
+      ws.on("close", releaseClient);
+      ws.on("error", releaseClient);
     } catch (err) {
-      ws.close(1011, err.message);
+      try { ws.close(1011, err.message); } catch {}
     }
   }
 

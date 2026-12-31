@@ -1025,6 +1025,7 @@ export class NetworkProxyServer {
       });
     });
 
+    this.mitmServer.on("error", () => {});
     this.mitmServer.on("clientError", (_err, socket) => {
       try {
         socket.destroy();
@@ -1062,6 +1063,7 @@ export class NetworkProxyServer {
 
     this.server.on("connection", (sock) => {
       this.activeSockets.add(sock);
+      sock.on("error", () => {});
       sock.on("close", () => this.activeSockets.delete(sock));
     });
 
@@ -1085,6 +1087,7 @@ export class NetworkProxyServer {
       this.server.listen(preferredPort, "127.0.0.1");
     });
 
+    this.server.on("error", () => {});
     this.port = this.server.address().port;
     this.running = true;
     return this.getStatus();
@@ -1324,6 +1327,9 @@ export class NetworkProxyServer {
     });
 
     clientReq.on("error", () => {
+      upstreamReq.destroy();
+    });
+    clientRes.on("error", () => {
       upstreamReq.destroy();
     });
 
