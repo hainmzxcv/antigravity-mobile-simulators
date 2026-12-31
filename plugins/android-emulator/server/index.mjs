@@ -14,7 +14,7 @@ import {
   RESOURCE_MIME_TYPE,
 } from "@modelcontextprotocol/ext-apps/server";
 import { z } from "zod";
-import { AndroidManager } from "./android.mjs";
+import { AndroidManager, formatCompactUi } from "./android.mjs";
 import { AndroidStreamServer } from "./stream_ws.mjs";
 import { AndroidProfiler } from "./profiler.mjs";
 import { AndroidDataInspector } from "./data_inspector.mjs";
@@ -279,6 +279,7 @@ async function deleteGpsPreset(id) {
 
 const android = new AndroidManager();
 const streamServer = new AndroidStreamServer(android);
+android.streamServer = streamServer;
 const profiler = new AndroidProfiler(android, activeDataDir);
 const dataInspector = new AndroidDataInspector(android);
 const layoutInspector = new AndroidLayoutInspector(android, {
@@ -621,14 +622,18 @@ server.registerTool(
   {
     title: "List Android Emulators & Devices",
     description:
-      "List all running Android Emulators, connected physical Android devices, and available AVDs with API levels, resolutions, and states.",
+      "List all running Android Emulators, connected physical Android devices, and available AVDs with API levels, resolutions, and states. Pass includeState=true for a multi-device runtime summary (screenOn, keyguardLocked, foregroundPackage, foregroundActivity) in one call.",
     inputSchema: {
       onlyRunning: z.boolean().optional().describe("If true, only return running/connected devices."),
+      includeState: z
+        .boolean()
+        .optional()
+        .describe("If true, also query screenOn, keyguardLocked, and foregroundActivity in parallel for every running device."),
     },
   },
-  async ({ onlyRunning = false } = {}) => {
+  async ({ onlyRunning = false, includeState = false } = {}) => {
     try {
-      const devices = await android.listDevices({ onlyRunning });
+      const devices = await android.listDevices({ onlyRunning, includeState });
       return {
         content: [
           {
@@ -721,17 +726,37 @@ server.registerTool(
   {
     title: "Android Screenshot",
     description:
-      "Capture a live screenshot from the active Android Emulator or device and return it as an image with display dimensions.",
+      "Capture a live screenshot from the active Android Emulator or device and return it inline with display dimensions and runtime state (screenOn, keyguardLocked, foregroundPackage, foregroundActivity). Defaults to JPEG scaled to maxWidth=640 (quality=70) so captures fit inline without disk offload; pass savePath to also save full-resolution capture.",
     inputSchema: {
       device: z.string().optional().describe("Device serial or AVD name."),
-      format: z.enum(["png", "jpeg"]).optional().describe("Image format (default 'jpeg' for smaller payloads)."),
+      format: z.enum(["png", "jpeg"]).optional().describe("Image format (default 'jpeg' for compact inline payloads)."),
+      maxWidth: z
+        .number()
+        .int()
+        .min(0)
+        .max(2400)
+        .optional()
+        .describe("Max longest-edge pixels for inline image (default 640; pass 0 for full native resolution)."),
+      quality: z
+        .number()
+        .int()
+        .min(10)
+        .max(100)
+        .optional()
+        .describe("JPEG quality 10–100 (default 70)."),
       savePath: z.string().optional().describe("Optional absolute file path to also save full-resolution capture."),
     },
   },
-  async ({ device, format = "jpeg", savePath } = {}) => {
+  async ({ device, format = "jpeg", maxWidth = 640, quality = 70, savePath } = {}) => {
     try {
       const target = await android.resolveDevice(device);
-      const shot = await android.captureScreenshot(target.serial, { format, savePath });
+      const shot = await android.captureScreenshot(target.serial, {
+        format,
+        maxWidth,
+        quality,
+        savePath,
+        includeState: true,
+      });
       return {
         content: [
           { type: "image", data: shot.base64, mimeType: shot.mimeType },
@@ -745,6 +770,16 @@ server.registerTool(
               density: shot.display.density,
               orientation: shot.display.orientation,
               rotation: shot.display.rotation,
+              byteLength: shot.byteLength,
+              ...(shot.runtimeState
+                ? {
+                    screenOn: shot.runtimeState.screenOn,
+                    keyguardLocked: shot.runtimeState.keyguardLocked,
+                    wakefulness: shot.runtimeState.wakefulness,
+                    foregroundPackage: shot.runtimeState.foregroundPackage,
+                    foregroundActivity: shot.runtimeState.foregroundActivity,
+                  }
+                : {}),
               savedPath: shot.savedPath,
             }),
           },
@@ -761,13 +796,32 @@ server.registerTool(
   {
     title: "Inspect Android UI Hierarchy",
     description:
-      "Inspect the Android UI hierarchy (Native + live WebView CDP DOM for hybrid apps) to discover views, HTML elements, resource-ids, text, content-desc, states, and exact pixel coordinates (x, y, width, height, cx, cy).",
+      "Inspect the Android UI hierarchy (Native + live WebView CDP DOM for hybrid apps) to discover views, HTML elements, resource-ids, text, content-desc, EditText hint/placeholder, states, and exact pixel coordinates. In 'compact' mode (default), prunes empty wrappers & false booleans and outputs a concise 1-line-per-node tree (<6 KB inline) by default.",
     inputSchema: {
       device: z.string().optional().describe("Device serial or AVD name."),
       mode: z
         .enum(["compact", "full", "point", "raw"])
         .optional()
         .describe("'compact' (default): meaningful views; 'full': all nodes; 'point': deepest view at (x,y); 'raw': XML."),
+      format: z
+        .enum(["tree", "json"])
+        .optional()
+        .describe("Output format for mode='compact': 'tree' (default, 1 concise line per node) or 'json' (minimal JSON omitting false booleans)."),
+      interactiveOnly: z
+        .boolean()
+        .optional()
+        .describe("If true (in compact mode), only return clickable/editable/scrollable/checkable/focused elements."),
+      query: z
+        .string()
+        .optional()
+        .describe("Filter compact elements by regex/substring across id, text, desc, hint, role, and className."),
+      maxNodes: z
+        .number()
+        .int()
+        .min(10)
+        .max(500)
+        .optional()
+        .describe("Max elements to return in compact mode (default 150)."),
       x: z.number().optional().describe("Pixel X coordinate (for mode='point')."),
       y: z.number().optional().describe("Pixel Y coordinate (for mode='point')."),
       fast: z
@@ -776,19 +830,66 @@ server.registerTool(
         .describe("If true, returns instant hybrid dumpsys + WebView CDP hierarchy (~50ms) without blocking on uiautomator."),
     },
   },
-  async ({ device, mode = "compact", x, y, fast = false } = {}) => {
+  async ({
+    device,
+    mode = "compact",
+    format,
+    interactiveOnly = false,
+    query,
+    maxNodes = 150,
+    x,
+    y,
+    fast = false,
+  } = {}) => {
     try {
       const target = await android.resolveDevice(device);
-      const res = await layoutInspector.inspect(target.serial, {
-        mode,
-        strategy: fast ? "hybrid" : "full_wait",
-        x,
-        y,
-      });
+      const inspectMode = mode === "compact" ? "full" : mode;
+      const [res, runtimeState] = await Promise.all([
+        layoutInspector.inspect(target.serial, {
+          mode: inspectMode,
+          strategy: fast ? "hybrid" : "full_wait",
+          x,
+          y,
+        }),
+        android.getDeviceRuntimeState(target.serial).catch(() => null),
+      ]);
+
+      if (mode === "compact") {
+        const text = formatCompactUi(res, {
+          deviceName: target.name,
+          serial: target.serial,
+          format: format || "tree",
+          interactiveOnly,
+          query,
+          maxNodes,
+          runtimeState,
+        });
+        return { content: [{ type: "text", text }] };
+      }
+
       return {
-        content: [{ type: "text", text: jsonText({ device: target.name, serial: target.serial, ...res }) }],
+        content: [
+          {
+            type: "text",
+            text: jsonText({
+              device: target.name,
+              serial: target.serial,
+              ...(runtimeState ? { runtimeState } : {}),
+              ...res,
+            }),
+          },
+        ],
       };
     } catch (err) {
+      const target = await android.resolveDevice(device).catch(() => null);
+      const st = target?.serial ? await android.getDeviceRuntimeState(target.serial).catch(() => null) : null;
+      if (st) {
+        return errorResult(
+          new Error(
+            `${err?.message || err} [screenOn=${st.screenOn}, keyguardLocked=${st.keyguardLocked}, foreground=${st.foregroundActivity || st.foregroundPackage || "unknown"}]`
+          )
+        );
+      }
       return errorResult(err);
     }
   }
@@ -799,14 +900,18 @@ server.registerTool(
   {
     title: "Tap Android Screen",
     description:
-      "Tap the Android screen by pixel coordinates (x, y) or by selector (resource-id, text, or content-desc). Supports multi-tap and long-press.",
+      "Tap the Android screen by pixel coordinates (x, y) or by selector (id, text, desc, hint). Selector matching strictly prefers exact matches first (case-sensitive then case-insensitive), checks EditText hint/placeholder as fallback for text, and only falls back to substring when exact is not true. Returns full matched node details (id, text, desc, hint, bounds), matchCount, ambiguity candidates, and overlay occlusion warnings.",
     inputSchema: {
       device: z.string().optional().describe("Device serial or AVD name."),
       x: z.number().optional().describe("Pixel X coordinate."),
       y: z.number().optional().describe("Pixel Y coordinate."),
-      id: z.string().optional().describe("Android resource-id (full or short ID)."),
-      text: z.string().optional().describe("Visible text selector."),
-      desc: z.string().optional().describe("Accessibility content-desc selector."),
+      id: z.string().optional().describe("Android resource-id (full or short ID after ':id/'). Exact match preferred."),
+      text: z.string().optional().describe("Visible text selector (exact preferred; falls back to EditText hint/placeholder if no text matches)."),
+      desc: z.string().optional().describe("Accessibility content-desc selector (exact preferred)."),
+      hint: z.string().optional().describe("Explicit EditText hint / WebView placeholder selector."),
+      exact: z.boolean().optional().describe("If true, disable substring fallback and require an exact match."),
+      index: z.number().int().min(0).optional().describe("0-based match index when multiple elements match (matchCount > 1)."),
+      strict: z.boolean().optional().describe("If true, fail with candidates instead of tapping index 0 when matchCount > 1."),
       count: z.number().int().min(1).max(5).optional().describe("Tap count (e.g. 2 for double-tap)."),
       hold: z.number().min(0).max(5).optional().describe("Long-press duration in seconds."),
     },
@@ -827,7 +932,7 @@ server.registerTool(
   {
     title: "Swipe / Scroll Android Screen",
     description:
-      "Perform a swipe or gesture between pixel coordinates (startX, startY) -> (endX, endY), or use a preset ('up', 'down', 'left', 'right', 'back-edge', 'home-bar', 'notifications').",
+      "Perform a swipe or gesture between pixel coordinates (startX, startY) -> (endX, endY), or use a gesture preset ('up', 'down', 'left', 'right', 'back-edge', 'home-bar', 'notifications').",
     inputSchema: {
       device: z.string().optional().describe("Device serial or AVD name."),
       gesture: z
@@ -857,10 +962,14 @@ server.registerTool(
   {
     title: "Type Text / Android Key",
     description:
-      "Type text into the focused Android input (supports ASCII and Unicode/Vietnamese via clipboard paste) and/or send an Android key name or keycode.",
+      "Type text into the focused Android input and/or send an Android key name or keycode. By default (method='auto'), multi-character and Unicode strings use deterministic IME-bypass clipboard paste (scrcpy control channel / cmd clipboard) so Vietnamese Telex/VNI IMEs never corrupt ASCII or Unicode text.",
     inputSchema: {
       device: z.string().optional().describe("Device serial or AVD name."),
-      text: z.string().optional().describe("Text to type."),
+      text: z.string().optional().describe("Text to input."),
+      method: z
+        .enum(["auto", "paste", "keys"])
+        .optional()
+        .describe("Input method: 'auto' (default, deterministic paste for multi-char/Unicode to bypass Telex/VNI IME), 'paste' (strict clipboard paste), or 'keys' (raw ASCII key events)."),
       key: z
         .string()
         .optional()
@@ -873,13 +982,6 @@ server.registerTool(
   async (args = {}) => {
     try {
       const target = await android.resolveDevice(args.device);
-      const activeStream = streamServer.streams.get(target.serial);
-      if (activeStream && args.text && !args.clearFirst && !args.key && args.keycode === undefined) {
-        if (activeStream.sendText(args.text)) {
-          if (args.pressEnter) activeStream.sendKeyPress(66);
-          return { content: [{ type: "text", text: jsonText({ ok: true, device: target.name, nativeScrcpy: true }) }] };
-        }
-      }
       const res = await android.typeText(target.serial, args);
       return { content: [{ type: "text", text: jsonText({ device: target.name, ...res }) }] };
     } catch (err) {
@@ -893,7 +995,7 @@ server.registerTool(
   {
     title: "Android Hardware Button / Rotate",
     description:
-      "Press an Android hardware/navigation button (back, home, recents, power, volume-up, volume-down, mute, camera, menu, notifications, quick-settings, collapse) or rotate device orientation.",
+      "Press an Android hardware/navigation button (back, home, recents, power, wake, sleep, unlock, volume-up, volume-down, mute, camera, menu, notifications, quick-settings, collapse) or rotate device orientation. Prefer 'wake'/'unlock' over 'power' to wake screen idempotently without toggling it off.",
     inputSchema: {
       device: z.string().optional().describe("Device serial or AVD name."),
       button: z
@@ -902,6 +1004,9 @@ server.registerTool(
           "home",
           "recents",
           "power",
+          "wake",
+          "sleep",
+          "unlock",
           "volume-up",
           "volume-down",
           "mute",
@@ -939,7 +1044,20 @@ server.registerTool(
         return { content: [{ type: "text", text: jsonText({ device: target.name, ...res }) }] };
       }
       if (button) {
-        if (activeStream && !longPress && activeStream.sendHardwareButton(button)) {
+        const b = String(button).toLowerCase();
+        if (b === "notifications" || b === "quick-settings") {
+          const res = await android.toggleNotificationShade(target.serial, {
+            quickSettings: b === "quick-settings",
+            stream: activeStream,
+          });
+          return { content: [{ type: "text", text: jsonText({ device: target.name, ...res }) }] };
+        }
+        if (
+          activeStream &&
+          !longPress &&
+          !["wake", "sleep", "unlock"].includes(b) &&
+          activeStream.sendHardwareButton(button)
+        ) {
           return {
             content: [{ type: "text", text: jsonText({ ok: true, device: target.name, button, nativeScrcpy: true }) }],
           };
@@ -959,7 +1077,7 @@ server.registerTool(
   {
     title: "Manage Android Apps",
     description:
-      "List installed packages, install an APK, uninstall, launch an app/activity, force-stop, clear app data, open a deep link URL, or grant/revoke runtime permissions.",
+      "List installed packages, install an APK, uninstall, launch an app/activity, force-stop (sets STOPPED state), kill (am kill background process while preserving notifications & FCM wakeability), top_activity (fast foreground package/activity + screen state), clear app data, open a deep link URL, or grant/revoke runtime permissions.",
     inputSchema: {
       device: z.string().optional().describe("Device serial or AVD name."),
       action: z.enum([
@@ -968,6 +1086,8 @@ server.registerTool(
         "uninstall",
         "launch",
         "force-stop",
+        "kill",
+        "top_activity",
         "clear-data",
         "open_url",
         "grant-permission",
@@ -997,7 +1117,7 @@ server.registerTool(
   {
     title: "Android Studio Extended Controls",
     description:
-      "Control Android Studio Extended Controls: dark/light theme, GPS location, battery level & charging, cellular/network speed & airplane mode, incoming phone call, simulated SMS, fingerprint touch, AVD snapshots, Show Layout Bounds, Demo status bar, clipboard, and animation scale.",
+      "Control Android Studio Extended Controls & device power state: dark/light theme, GPS location, battery level & charging, cellular/network speed & airplane mode, incoming phone call, simulated SMS, fingerprint touch, AVD snapshots, Show Layout Bounds, Demo status bar, clipboard, animation scale, idempotent wake, and stayAwake (svc power stayon).",
     inputSchema: {
       device: z.string().optional().describe("Device serial or AVD name."),
       appearance: z.enum(["dark", "light"]).optional().describe("Set Android Dark/Light mode."),
@@ -1060,15 +1180,16 @@ server.registerTool(
       demoStatusBar: z.enum(["demo", "clear"]).optional().describe("Clean 12:00 / 100% status bar for screenshots."),
       animationScale: z.number().min(0).max(5).optional().describe("Set system animation scale (0 disables animations)."),
       clipboardText: z.string().optional().describe("Set Android clipboard text."),
+      wake: z.boolean().optional().describe("Idempotently wake the screen and dismiss keyguard without toggling screen off."),
+      stayAwake: z
+        .union([z.boolean(), z.enum(["usb", "ac", "wireless", "true", "false"])])
+        .optional()
+        .describe("Keep screen awake while plugged in via `svc power stayon` (true='usb', false='false', or explicit mode)."),
     },
   },
   async (args = {}) => {
     try {
       const target = await android.resolveDevice(args.device);
-      const activeStream = streamServer.streams.get(target.serial);
-      if (typeof args.clipboardText === "string" && activeStream) {
-        activeStream.setClipboard(args.clipboardText, false);
-      }
       const res = await android.deviceSettings(target.serial, args);
       return { content: [{ type: "text", text: jsonText({ device: target.name, serial: target.serial, ...res }) }] };
     } catch (err) {
@@ -1082,32 +1203,225 @@ server.registerTool(
   {
     title: "Read Android Logcat",
     description:
-      "Read recent Android logcat output filtered by packageName, tag, log level (V/D/I/W/E/F), or grep substring; or clear logcat buffer.",
+      "Read Android logcat from any buffer (main, events, system, crash, radio, all). Filters across the FULL buffer first (by packageName via UID/PID tracking, tag, excludeTag, level/exactLevel, regex/literal grep, excludeGrep, sinceSeconds/since) before taking the last `lines` matches — preventing false negatives on high-volume OEM ROMs. Returns scan/match/truncation and PID metadata.",
     inputSchema: {
       device: z.string().optional().describe("Device serial or AVD name."),
-      packageName: z.string().optional().describe("Filter by running app PID for this package, or '__foreground__' for the currently active app."),
-      tag: z.string().optional().describe("Filter by specific Logcat tag."),
-      level: z.enum(["V", "D", "I", "W", "E", "F"]).optional().describe("Log priority level (default 'I')."),
+      buffer: z
+        .enum(["main", "events", "system", "crash", "radio", "all"])
+        .optional()
+        .describe("Logcat ring buffer (default 'main'; use 'events' for notification_enqueue/wm_finish_activity, 'crash' for native/Java crashes, 'all' for all buffers)."),
+      packageName: z
+        .string()
+        .optional()
+        .describe("Filter by app UID (captures logs across PID restarts/crashes/FCM wakeups) or '__foreground__' for the active app. On 'events' buffer, filters lines referencing this package."),
+      tag: z.string().optional().describe("Filter by exact Logcat tag(s), comma-separated (case-insensitive)."),
+      excludeTag: z
+        .union([z.string(), z.array(z.string())])
+        .optional()
+        .describe("Exclude noisy tag(s) (e.g. ['Reanimated', 'InputMethodManager'] or comma-separated string)."),
+      level: z.enum(["V", "D", "I", "W", "E", "F"]).optional().describe("Minimum log priority (default 'I' on main, 'V' on other buffers)."),
       exactLevel: z.boolean().optional().describe("If true, return ONLY entries matching 'level' instead of >= 'level'."),
-      grep: z.string().optional().describe("Case-insensitive text filter."),
-      lines: z.number().int().min(10).max(600).optional().describe("Max log lines (default 120)."),
-      clear: z.boolean().optional().describe("Clear logcat buffer instead of reading."),
+      grep: z
+        .string()
+        .optional()
+        .describe("Case-insensitive regex filter by default (e.g. 'FCM|firebase'); set regex=false for literal substring."),
+      excludeGrep: z
+        .string()
+        .optional()
+        .describe("Case-insensitive regex (or literal when regex=false) to exclude matching lines."),
+      regex: z
+        .boolean()
+        .optional()
+        .describe("Force regex (true, strict validation) or literal substring (false) for grep/excludeGrep. Defaults to smart regex."),
+      sinceSeconds: z
+        .number()
+        .min(1)
+        .max(86400)
+        .optional()
+        .describe("Only include logs from the last N seconds (relative to device clock)."),
+      since: z
+        .string()
+        .optional()
+        .describe("Only include logs at or after timestamp ('MM-DD HH:MM:SS.mmm' or 'HH:MM:SS')."),
+      lines: z.number().int().min(1).max(1000).optional().describe("Max matched lines returned from the tail (default 120)."),
+      clear: z.boolean().optional().describe("Clear the selected logcat buffer instead of reading."),
     },
   },
   async (args = {}) => {
     try {
       const target = await android.resolveDevice(args.device);
-      const res = await android.readLogs(target.serial, args);
+      const res = await android.readLogs(target.serial, { ...args, lines: args.lines ?? 120 });
+      if (res.cleared) {
+        return { content: [{ type: "text", text: `Cleared logcat buffer '${res.buffer}' on ${target.name}.` }] };
+      }
+      const metaParts = [
+        `buffer=${res.buffer}`,
+        `matched=${res.totalMatched}/${res.totalScanned}`,
+        `returned=${res.lineCount}`,
+        res.truncated ? "truncated=true" : null,
+        res.resolvedPackage ? `pkg=${res.resolvedPackage}` : null,
+        res.resolvedUid ? `uid=${res.resolvedUid}` : null,
+        res.matchedPids?.length ? `matchedPids=${res.matchedPids.join(",")}` : null,
+        res.pidChanged ? "pidChanged=true" : null,
+        res.appNotRunning ? "appNotRunning=true" : null,
+      ].filter(Boolean);
+      const noteLine = res.note ? `\nNote: ${res.note}` : "";
       return {
         content: [
           {
             type: "text",
-            text: res.cleared
-              ? `Cleared logcat on ${target.name}.`
-              : `Logcat for ${target.name} (${res.lineCount} lines):\n\n${res.logs || "(no matching logs)"}`,
+            text: `Logcat for ${target.name} [${metaParts.join(", ")}]:${noteLine}\n\n${res.logs || "(no matching logs)"}`,
           },
         ],
       };
+    } catch (err) {
+      return errorResult(err);
+    }
+  }
+);
+
+server.registerTool(
+  "inspect_system",
+  {
+    title: "Inspect Android System State (Allowlisted dumpsys)",
+    description:
+      "Inspect structured Android system service diagnostics via allowlisted `dumpsys` commands (notification --noredact, systemui / SystemUIService buffers, activity, window, package, jobscheduler, alarm, connectivity, power, battery, input_method, deviceidle, usagestats) with block-preserving package filtering and regex/context grep.",
+    inputSchema: {
+      device: z.string().optional().describe("Device serial or AVD name."),
+      service: z
+        .enum([
+          "notification",
+          "systemui",
+          "activity",
+          "window",
+          "package",
+          "jobscheduler",
+          "alarm",
+          "connectivity",
+          "power",
+          "battery",
+          "input_method",
+          "deviceidle",
+          "usagestats",
+        ])
+        .describe("Android system service to inspect."),
+      section: z
+        .string()
+        .optional()
+        .describe("Optional section/sub-argument (e.g. 'buffers'/'bubbles'/'notifications' for systemui; 'bubbles'/'channels'/'records' for notification; 'activities'/'top'/'services'/'processes'/'service' for activity; 'displays'/'windows'/'policy' for window)."),
+      component: z
+        .string()
+        .optional()
+        .describe("Service component (pkg/cls) when service='activity' and section='service'."),
+      noredact: z
+        .boolean()
+        .optional()
+        .describe("For service='notification', pass --noredact to show full NotificationRecord metadata (default true)."),
+      packageName: z
+        .string()
+        .optional()
+        .describe("Filter output to blocks referencing this package (preserves indented NotificationRecord/Bubble fields; passed directly to `dumpsys package <pkg>`)."),
+      grep: z.string().optional().describe("Case-insensitive regex filter (or literal with regex=false)."),
+      regex: z.boolean().optional().describe("Force regex (true) or literal substring (false) for grep."),
+      contextLines: z
+        .number()
+        .int()
+        .min(0)
+        .max(20)
+        .optional()
+        .describe("Include N lines before and after each grep match (default 0)."),
+      maxLines: z.number().int().min(10).max(800).optional().describe("Max lines returned (default 200)."),
+      tail: z.boolean().optional().describe("If true, return the last maxLines instead of the first maxLines."),
+    },
+  },
+  async (args = {}) => {
+    try {
+      const target = await android.resolveDevice(args.device);
+      const res = await android.inspectSystem(target.serial, args);
+      return {
+        content: [
+          {
+            type: "text",
+            text: jsonText({ device: target.name, serial: target.serial, ...res }),
+          },
+        ],
+      };
+    } catch (err) {
+      return errorResult(err);
+    }
+  }
+);
+
+server.registerTool(
+  "wait_for_ui",
+  {
+    title: "Wait for Android UI Element",
+    description:
+      "Server-side polling until a UI element matching (id, text, desc, or hint) becomes 'present' (default) or 'gone', avoiding multi-turn screenshot/describe_ui loops during E2E flows.",
+    inputSchema: {
+      device: z.string().optional().describe("Device serial or AVD name."),
+      id: z.string().optional().describe("Resource-id (full or short ID)."),
+      text: z.string().optional().describe("Visible text selector (falls back to EditText hint)."),
+      desc: z.string().optional().describe("Accessibility content-desc selector."),
+      hint: z.string().optional().describe("EditText hint / placeholder selector."),
+      exact: z.boolean().optional().describe("Require exact match (disable substring fallback)."),
+      state: z.enum(["present", "gone"]).optional().describe("Condition to wait for (default 'present')."),
+      timeoutMs: z.number().int().min(500).max(60000).optional().describe("Timeout in milliseconds (default 10000)."),
+      intervalMs: z.number().int().min(150).max(5000).optional().describe("Polling interval in milliseconds (default 500)."),
+      fast: z.boolean().optional().describe("Use fast hybrid dumpsys+CDP strategy per poll tick (default false)."),
+    },
+  },
+  async (args = {}) => {
+    try {
+      const target = await android.resolveDevice(args.device);
+      const res = await android.waitForUi(target.serial, args);
+      return { content: [{ type: "text", text: jsonText({ device: target.name, serial: target.serial, ...res }) }] };
+    } catch (err) {
+      return errorResult(err);
+    }
+  }
+);
+
+server.registerTool(
+  "wait_for_log",
+  {
+    title: "Wait for Android Logcat Match",
+    description:
+      "Server-side polling on any logcat buffer (main, events, system, crash, radio, all) until a log line matching grep/tag arrives within timeoutMs. Ideal for waiting on FCM push delivery, notification_enqueue, or activity transitions across devices.",
+    inputSchema: {
+      device: z.string().optional().describe("Device serial or AVD name."),
+      buffer: z
+        .enum(["main", "events", "system", "crash", "radio", "all"])
+        .optional()
+        .describe("Logcat ring buffer (default 'main')."),
+      packageName: z.string().optional().describe("Optional package filter (UID on main/system/crash, text on events)."),
+      tag: z.string().optional().describe("Optional exact tag filter (comma-separated)."),
+      level: z.enum(["V", "D", "I", "W", "E", "F"]).optional().describe("Minimum log priority (default 'V')."),
+      exactLevel: z.boolean().optional().describe("Match only exact priority level."),
+      grep: z.string().optional().describe("Regex filter by default (or literal with regex=false)."),
+      regex: z.boolean().optional().describe("Force regex (true) or literal substring (false)."),
+      excludeTag: z.union([z.string(), z.array(z.string())]).optional().describe("Exclude noisy tags."),
+      excludeGrep: z.string().optional().describe("Exclude matching lines."),
+      sinceSeconds: z
+        .number()
+        .min(1)
+        .max(86400)
+        .optional()
+        .describe("Look back N seconds instead of only logs after wait starts."),
+      fromNow: z
+        .boolean()
+        .optional()
+        .describe("If true (default when sinceSeconds is omitted), only match logs emitted after wait_for_log begins."),
+      timeoutMs: z.number().int().min(500).max(60000).optional().describe("Timeout in milliseconds (default 10000)."),
+      intervalMs: z.number().int().min(200).max(5000).optional().describe("Polling interval in milliseconds (default 500)."),
+      maxMatches: z.number().int().min(1).max(100).optional().describe("Max matched lines to return (default 20)."),
+    },
+  },
+  async (args = {}) => {
+    try {
+      const target = await android.resolveDevice(args.device);
+      const res = await android.waitForLog(target.serial, args);
+      return { content: [{ type: "text", text: jsonText({ device: target.name, serial: target.serial, ...res }) }] };
     } catch (err) {
       return errorResult(err);
     }
@@ -2102,11 +2416,16 @@ registerAppTool(
     description: "App-only: read filtered logcat lines for the side pane Logcat drawer.",
     inputSchema: {
       device: z.string().optional(),
+      buffer: z.enum(["main", "events", "system", "crash", "radio", "all"]).optional(),
       packageName: z.string().optional(),
       tag: z.string().optional(),
+      excludeTag: z.union([z.string(), z.array(z.string())]).optional(),
       level: z.enum(["V", "D", "I", "W", "E", "F"]).optional(),
       exactLevel: z.boolean().optional(),
       grep: z.string().optional(),
+      excludeGrep: z.string().optional(),
+      regex: z.boolean().optional(),
+      sinceSeconds: z.number().optional(),
       lines: z.number().optional(),
       clear: z.boolean().optional(),
     },
@@ -2434,6 +2753,17 @@ export const pluginRuntime = {
     return activeDataDir;
   },
   getToolNames: () => Array.from(registeredTools.keys()),
+  getToolSchemas: () => {
+    const out = {};
+    for (const [name, entry] of registeredTools.entries()) {
+      const vis = entry.config?._meta?.ui?.visibility;
+      const isAppOnly = Array.isArray(vis) && vis.length > 0 && !vis.includes("model");
+      const raw = entry.config?.inputSchema;
+      const keys = raw && typeof raw === "object" ? Object.keys(raw.shape || raw) : [];
+      out[name] = { isAppOnly, params: keys };
+    }
+    return out;
+  },
   async invokeTool(name, rawArgs = {}) {
     const entry = registeredTools.get(String(name || ""));
     if (!entry) {

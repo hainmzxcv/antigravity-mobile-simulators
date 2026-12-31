@@ -662,6 +662,7 @@ export function stitchWebViewsIntoNativeTree(nativeNodes, webViewSnapshots) {
             ariaRole: wn.ariaRole || undefined,
             href: wn.href || undefined,
             src: wn.src || undefined,
+            hint: wn.placeholder || undefined,
             placeholder: wn.placeholder || undefined,
             value: wn.value || undefined,
             inputType: wn.inputType || undefined,
@@ -1336,6 +1337,8 @@ export class AndroidLayoutInspector {
       (n) =>
         n.text ||
         n.contentDesc ||
+        n.hint ||
+        n.placeholder ||
         n.id ||
         n.testId ||
         n.href ||

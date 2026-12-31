@@ -233,6 +233,745 @@ function escapeAdbInputText(str) {
   return String(str).replace(/ /g, "%s").replace(/([\\"'`$&|;<>()!*?[\]#~{}])/g, "\\$1");
 }
 
+// =============================================================================
+// Pure Helpers (exported for unit tests & reuse across MCP handlers)
+// =============================================================================
+export const LOGCAT_TIME_LINE_RE =
+  /^(\d{2}-\d{2})\s+(\d{2}:\d{2}:\d{2}\.\d{3})\s+([VDIWEFA])\/([^(]+?)\s*\(\s*(\d+)\):\s?(.*)$/;
+
+const LOG_PRIORITY_RANK = { V: 0, D: 1, I: 2, W: 3, E: 4, F: 5, A: 5 };
+
+const GENERIC_LAYOUT_ROLES = new Set([
+  "FrameLayout",
+  "LinearLayout",
+  "RelativeLayout",
+  "ConstraintLayout",
+  "CoordinatorLayout",
+  "ViewGroup",
+  "View",
+  "DecorView",
+  "ContentFrameLayout",
+  "ActionBarOverlayLayout",
+  "FitWindowsLinearLayout",
+  "FitWindowsFrameLayout",
+  "ReactRootView",
+  "ReactViewGroup",
+  "Screen",
+  "ScreenStack",
+  "ScreenContainer",
+  "DrawerLayout",
+  "SwipeRefreshLayout",
+  "NestedScrollView",
+]);
+
+const GENERIC_FRAMEWORK_IDS = new Set([
+  "android:id/content",
+  "content",
+  "action_bar_root",
+  "navigationBarBackground",
+  "statusBarBackground",
+  "decor_content_parent",
+  "action_bar_container",
+  "custom",
+  "parentPanel",
+  "contentPanel",
+  "topPanel",
+  "customPanel",
+]);
+
+const INTERACTIVE_ROLE_RE =
+  /EditText|Button|ImageButton|Switch|CheckBox|RadioButton|ToggleButton|Tab|WebView|SeekBar|Spinner|FloatingActionButton|^<(input|button|a|select|textarea|summary|option)>$/i;
+
+export function compileSearchMatcher(pattern, { regex } = {}) {
+  if (pattern === undefined || pattern === null) return null;
+  const raw = String(pattern);
+  if (!raw) return null;
+  if (regex === false) {
+    const needle = raw.toLowerCase();
+    return {
+      mode: "literal",
+      test: (line) => String(line).toLowerCase().includes(needle),
+    };
+  }
+  try {
+    const re = new RegExp(raw, "i");
+    return {
+      mode: "regex",
+      test: (line) => re.test(String(line)),
+    };
+  } catch (err) {
+    if (regex === true) {
+      throw new Error(`Invalid regex pattern "${raw}": ${err?.message || err}`);
+    }
+    const needle = raw.toLowerCase();
+    return {
+      mode: "literal-fallback",
+      test: (line) => String(line).toLowerCase().includes(needle),
+    };
+  }
+}
+
+export function parseLogcatTimestampMs(dateStr, timeStr, refYear = new Date().getFullYear()) {
+  const dm = /^(\d{2})-(\d{2})$/.exec(String(dateStr || "").trim());
+  const tm = /^(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,3}))?$/.exec(String(timeStr || "").trim());
+  if (!dm || !tm) return null;
+  const month = Number(dm[1]) - 1;
+  const day = Number(dm[2]);
+  const hour = Number(tm[1]);
+  const min = Number(tm[2]);
+  const sec = Number(tm[3]);
+  const ms = tm[4] ? Number(tm[4].padEnd(3, "0")) : 0;
+  return Date.UTC(refYear, month, day, hour, min, sec, ms);
+}
+
+function normalizeTagList(input) {
+  if (!input) return [];
+  const raw = Array.isArray(input) ? input : String(input).split(",");
+  return raw
+    .map((t) => String(t || "").trim().toLowerCase())
+    .filter(Boolean);
+}
+
+export function filterLogcatLines(rawText, opts = {}) {
+  const {
+    level = "I",
+    exactLevel = false,
+    tag = null,
+    excludeTag = null,
+    grep = null,
+    regex = undefined,
+    excludeGrep = null,
+    since = null,
+    sinceSeconds = null,
+    referenceNowMs = null,
+    refYear = new Date().getUTCFullYear(),
+    allowedPids = null,
+    packageMention = null,
+    lines = 220,
+  } = opts;
+
+  const maxLines = Math.max(1, Math.min(1000, Math.round(Number(lines) || 220)));
+  const lvl = /^[VDIWEF]$/i.test(String(level || "")) ? String(level).toUpperCase() : "I";
+  const minRank = LOG_PRIORITY_RANK[lvl] ?? 2;
+  const isExact = Boolean(exactLevel);
+
+  const includeTags = normalizeTagList(tag);
+  const excludeTags = normalizeTagList(excludeTag);
+  const grepMatcher = compileSearchMatcher(grep, { regex });
+  const excludeMatcher = compileSearchMatcher(excludeGrep, { regex });
+  const pidSet = allowedPids && allowedPids.length > 0 ? new Set(allowedPids.map(String)) : null;
+  const pkgNeedle = packageMention ? String(packageMention).toLowerCase() : null;
+
+  const rawRows = String(rawText || "")
+    .split(/\r?\n/)
+    .filter((r) => r.trim().length > 0 && !r.startsWith("--------- beginning of"));
+
+  const totalScanned = rawRows.length;
+
+  // Parse headers once (carrying header context to multiline continuation lines)
+  let newestTsMs = null;
+  let newestDateStr = null;
+  const parsedRows = [];
+  let prevMeta = null;
+
+  for (const r of rawRows) {
+    const m = LOGCAT_TIME_LINE_RE.exec(r);
+    if (m) {
+      const tsMs = parseLogcatTimestampMs(m[1], m[2], refYear);
+      if (tsMs !== null && (newestTsMs === null || tsMs > newestTsMs)) {
+        newestTsMs = tsMs;
+        newestDateStr = m[1];
+      }
+      const meta = {
+        raw: r,
+        date: m[1],
+        time: m[2],
+        tsMs,
+        level: m[3] === "A" ? "F" : m[3],
+        tag: m[4].trim(),
+        tagLower: m[4].trim().toLowerCase(),
+        pid: m[5],
+        msg: m[6],
+        structured: true,
+      };
+      prevMeta = meta;
+      parsedRows.push(meta);
+    } else {
+      parsedRows.push({
+        raw: r,
+        date: prevMeta?.date || null,
+        time: prevMeta?.time || null,
+        tsMs: prevMeta?.tsMs ?? null,
+        level: prevMeta?.level || "I",
+        tag: prevMeta?.tag || "",
+        tagLower: prevMeta?.tagLower || "",
+        pid: prevMeta?.pid || null,
+        msg: r,
+        structured: false,
+      });
+    }
+  }
+
+  // Resolve time cutoff (device-local clock or newest buffer timestamp)
+  let cutoffMs = null;
+  if (typeof sinceSeconds === "number" && Number.isFinite(sinceSeconds) && sinceSeconds > 0) {
+    const anchor = referenceNowMs ?? newestTsMs;
+    if (anchor !== null) cutoffMs = anchor - sinceSeconds * 1000;
+  } else if (since && String(since).trim()) {
+    const s = String(since).trim();
+    const fullM = /^(\d{2}-\d{2})\s+(\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?)$/.exec(s);
+    const timeOnlyM = /^(\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?)$/.exec(s);
+    if (fullM) {
+      cutoffMs = parseLogcatTimestampMs(fullM[1], fullM[2], refYear);
+    } else if (timeOnlyM && newestDateStr) {
+      cutoffMs = parseLogcatTimestampMs(newestDateStr, timeOnlyM[1], refYear);
+    }
+  }
+
+  // Apply all non-level filters first, then track levelCounts before exact/min level filtering
+  let filtered = [];
+  let captureStack = 0;
+
+  for (const row of parsedRows) {
+    if (cutoffMs !== null && row.tsMs !== null) {
+      // Handle year rollover gracefully (e.g. Dec 31 vs Jan 1 > 180d gap)
+      let rowTs = row.tsMs;
+      if (cutoffMs - rowTs > 180 * 86400 * 1000) rowTs += 365 * 86400 * 1000;
+      else if (rowTs - cutoffMs > 180 * 86400 * 1000) rowTs -= 365 * 86400 * 1000;
+      if (rowTs < cutoffMs) continue;
+    }
+
+    if (pidSet || pkgNeedle) {
+      if (row.tagLower === "adbd" && /adbd service requested 'shell,v2/i.test(row.msg)) continue;
+      const pidMatch = pidSet ? row.pid !== null && pidSet.has(row.pid) : false;
+      const textMatch = pkgNeedle ? row.raw.toLowerCase().includes(pkgNeedle) : false;
+      if (pidMatch || textMatch) {
+        if (textMatch) captureStack = 12;
+        else captureStack = 0;
+      } else if (
+        pkgNeedle &&
+        captureStack > 0 &&
+        /AndroidRuntime|FATAL EXCEPTION|\sat\s+|Caused by:/i.test(row.raw)
+      ) {
+        captureStack--;
+      } else {
+        captureStack = 0;
+        continue;
+      }
+    }
+
+    if (includeTags.length > 0 && !includeTags.includes(row.tagLower)) continue;
+    if (excludeTags.length > 0 && excludeTags.includes(row.tagLower)) continue;
+    if (excludeMatcher && excludeMatcher.test(row.raw)) continue;
+    if (grepMatcher && !grepMatcher.test(row.raw)) continue;
+
+    filtered.push(row);
+  }
+
+  const levelCounts = { V: 0, D: 0, I: 0, W: 0, E: 0 };
+  for (const row of filtered) {
+    if (!row.structured) continue;
+    const lv = row.level === "F" ? "E" : row.level;
+    if (levelCounts[lv] !== undefined) levelCounts[lv]++;
+  }
+
+  // Apply level / exactLevel filter AFTER grep/tag/exclude/time
+  const levelFiltered = filtered.filter((row) => {
+    const rank = LOG_PRIORITY_RANK[row.level] ?? 2;
+    if (isExact) {
+      if (lvl === "E" || lvl === "F") return row.level === "E" || row.level === "F";
+      return row.level === lvl;
+    }
+    return rank >= minRank;
+  });
+
+  const totalMatched = levelFiltered.length;
+  const sliced = levelFiltered.slice(-maxLines);
+  const truncated = totalMatched > sliced.length;
+
+  const matchedPidSet = new Set();
+  for (const row of levelFiltered) {
+    if (row.pid) matchedPidSet.add(row.pid);
+  }
+
+  const text = sliced.map((r) => r.raw).join("\n").trim();
+  return {
+    totalScanned,
+    totalMatched,
+    lineCount: sliced.length,
+    truncated,
+    matchedPids: Array.from(matchedPidSet),
+    levelCounts,
+    logs: text,
+  };
+}
+
+export function summarizeUiNode(el) {
+  if (!el) return null;
+  const out = {
+    role: el.role,
+    className: el.className,
+    id: el.id,
+    shortId: el.shortId,
+    text: el.text,
+    desc: el.contentDesc,
+    hint: el.hint || el.placeholder,
+    bounds: { x: el.x, y: el.y, width: el.width, height: el.height },
+    x: el.cx,
+    y: el.cy,
+  };
+  if (el.clickable) out.clickable = true;
+  if (el.focused) out.focused = true;
+  // Strip undefined properties cleanly
+  for (const k of Object.keys(out)) {
+    if (out[k] === undefined) delete out[k];
+  }
+  return out;
+}
+
+export function matchUiElements(elements, { id, text, desc, hint, exact } = {}) {
+  const list = Array.isArray(elements) ? elements : [];
+  const hasId = id !== undefined && id !== null && String(id) !== "";
+  const hasText = text !== undefined && text !== null && String(text) !== "";
+  const hasDesc = desc !== undefined && desc !== null && String(desc) !== "";
+  const hasHint = hint !== undefined && hint !== null && String(hint) !== "";
+
+  if (!hasId && !hasText && !hasDesc && !hasHint) {
+    return { matches: [], tier: "none", matchedBy: null };
+  }
+
+  const sId = hasId ? String(id) : null;
+  const sText = hasText ? String(text) : null;
+  const sDesc = hasDesc ? String(desc) : null;
+  const sHint = hasHint ? String(hint) : null;
+
+  const lId = sId ? sId.toLowerCase() : null;
+  const lText = sText ? sText.toLowerCase() : null;
+  const lDesc = sDesc ? sDesc.toLowerCase() : null;
+  const lHint = sHint ? sHint.toLowerCase() : null;
+
+  const getHint = (el) => String(el.hint || el.placeholder || "");
+  const isInputLike = (el) =>
+    Boolean(el.hint || el.placeholder) || /EditText|AutoCompleteTextView|^<(input|textarea)>$/i.test(el.role || "");
+
+  const matchOne = (el, field, rawQ, lowerQ, mode) => {
+    if (field === "id") {
+      const fid = String(el.id || "");
+      const sid = String(el.shortId || (fid.includes(":id/") ? fid.split(":id/")[1] : fid));
+      if (mode === "exact_cs") return fid === rawQ || sid === rawQ;
+      if (mode === "exact_ci") return fid.toLowerCase() === lowerQ || sid.toLowerCase() === lowerQ;
+      return fid.toLowerCase().includes(lowerQ) || sid.toLowerCase().includes(lowerQ);
+    }
+    if (field === "text") {
+      const val = String(el.text || "");
+      if (mode === "exact_cs") return val === rawQ;
+      if (mode === "exact_ci") return val.toLowerCase() === lowerQ;
+      return val.toLowerCase().includes(lowerQ);
+    }
+    if (field === "desc") {
+      const val = String(el.contentDesc || "");
+      if (mode === "exact_cs") return val === rawQ;
+      if (mode === "exact_ci") return val.toLowerCase() === lowerQ;
+      return val.toLowerCase().includes(lowerQ);
+    }
+    if (field === "hint") {
+      const val = getHint(el);
+      if (!val) return false;
+      if (mode === "exact_cs") return val === rawQ;
+      if (mode === "exact_ci") return val.toLowerCase() === lowerQ;
+      return val.toLowerCase().includes(lowerQ);
+    }
+    return false;
+  };
+
+  const matchAll = (el, mode, textAgainstHint = false) => {
+    if (hasId && !matchOne(el, "id", sId, lId, mode)) return false;
+    if (hasDesc && !matchOne(el, "desc", sDesc, lDesc, mode)) return false;
+    if (hasHint && !matchOne(el, "hint", sHint, lHint, mode)) return false;
+    if (hasText) {
+      if (textAgainstHint) {
+        if (!isInputLike(el) || !matchOne(el, "hint", sText, lText, mode)) return false;
+      } else if (!matchOne(el, "text", sText, lText, mode)) {
+        return false;
+      }
+    }
+    return true;
+  };
+
+  const activeFields = [hasId && "id", hasText && "text", hasDesc && "desc", hasHint && "hint"].filter(Boolean);
+  const labelFor = (suffix, viaHint = false) =>
+    viaHint
+      ? `${activeFields.map((f) => (f === "text" ? "hint" : f)).join("+")}:${suffix}`
+      : `${activeFields.join("+")}:${suffix}`;
+
+  // Tier 1: Case-sensitive exact
+  let hits = list.filter((el) => matchAll(el, "exact_cs", false));
+  if (hits.length > 0) return { matches: hits, tier: "exact", matchedBy: labelFor("exact") };
+
+  // Tier 2: Case-insensitive exact
+  hits = list.filter((el) => matchAll(el, "exact_ci", false));
+  if (hits.length > 0) return { matches: hits, tier: "exact_ci", matchedBy: labelFor("exact_ci") };
+
+  // Tier 3: EditText / input `hint` exact fallback when caller passed `text` without `hint`
+  if (hasText && !hasHint) {
+    hits = list.filter((el) => matchAll(el, "exact_cs", true));
+    if (hits.length > 0) return { matches: hits, tier: "hint_exact", matchedBy: labelFor("exact", true) };
+    hits = list.filter((el) => matchAll(el, "exact_ci", true));
+    if (hits.length > 0) return { matches: hits, tier: "hint_exact_ci", matchedBy: labelFor("exact_ci", true) };
+  }
+
+  // Tier 4: Substring fallback (disabled when exact === true)
+  if (exact !== true) {
+    hits = list.filter((el) => matchAll(el, "substr", false));
+    if (hits.length > 0) return { matches: hits, tier: "substring", matchedBy: labelFor("substring") };
+
+    if (hasText && !hasHint) {
+      hits = list.filter((el) => matchAll(el, "substr", true));
+      if (hits.length > 0) return { matches: hits, tier: "hint_substring", matchedBy: labelFor("substring", true) };
+    }
+  }
+
+  return { matches: [], tier: "none", matchedBy: null };
+}
+
+export function detectTapOcclusion(allNodes, targetNode, tx, ty, display = null) {
+  if (!Array.isArray(allNodes) || !targetNode || targetNode.index === undefined) return null;
+  const byIdx = new Map();
+  for (const n of allNodes) byIdx.set(n.index, n);
+
+  const isDescendantOf = (node, ancestorIdx) => {
+    let p = node.parentIndex;
+    let guard = 0;
+    while (p !== null && p !== undefined && guard++ < 80) {
+      if (p === ancestorIdx) return true;
+      p = byIdx.get(p)?.parentIndex;
+    }
+    return false;
+  };
+
+  const displayArea =
+    display && display.width > 0 && display.height > 0 ? display.width * display.height : 1080 * 2400;
+
+  const blockers = [];
+  for (const other of allNodes) {
+    if (other.index <= targetNode.index) continue;
+    if (tx < other.x || tx > other.x + other.width || ty < other.y || ty > other.y + other.height) continue;
+    if (isDescendantOf(other, targetNode.index)) continue;
+    if (isDescendantOf(targetNode, other.index)) continue;
+    const area = other.width * other.height;
+    if (area <= 0 || area >= displayArea * 0.85) continue;
+    const looksOverlay =
+      other.clickable ||
+      Boolean(other.text || other.contentDesc) ||
+      /Banner|Toast|Snackbar|Overlay|Dialog|Popup|StatusBar|Alert|Diagnostic/i.test(
+        `${other.id || ""} ${other.className || ""} ${other.role || ""}`
+      );
+    if (!looksOverlay) continue;
+    blockers.push(other);
+  }
+
+  if (blockers.length === 0) return null;
+  // Pick the topmost (highest index, then smallest specific bounding box)
+  blockers.sort((a, b) => b.index - a.index || a.width * a.height - b.width * b.height);
+  return summarizeUiNode(blockers[0]);
+}
+
+function isMeaningfulCompactNode(n) {
+  if (!n) return false;
+  const hasContent = Boolean(n.text || n.contentDesc || n.hint || n.placeholder || n.href || n.testId);
+  const hasInteractiveState = Boolean(
+    n.clickable || n.longClickable || n.scrollable || n.checkable || n.checked || n.focused || n.selected
+  );
+  if (hasContent || hasInteractiveState) return true;
+  if (INTERACTIVE_ROLE_RE.test(n.role || "")) return true;
+  // Keep nodes with app-specific resource-id, drop meaningless generic layout wrappers with framework IDs
+  const sid = n.shortId || "";
+  const fid = n.id || "";
+  if (fid && !GENERIC_FRAMEWORK_IDS.has(fid) && !GENERIC_FRAMEWORK_IDS.has(sid) && !GENERIC_LAYOUT_ROLES.has(n.role)) {
+    return true;
+  }
+  return false;
+}
+
+function isInteractiveUiNode(n) {
+  return Boolean(
+    n.clickable ||
+      n.longClickable ||
+      n.scrollable ||
+      n.checkable ||
+      n.focused ||
+      INTERACTIVE_ROLE_RE.test(n.role || "")
+  );
+}
+
+function escQuote(s, maxLen = 100) {
+  const clean = String(s || "").replace(/\r?\n/g, "\\n").trim();
+  const clipped = clean.length > maxLen ? `${clean.slice(0, maxLen)}…` : clean;
+  return JSON.stringify(clipped);
+}
+
+export function formatCompactUi(
+  res,
+  { deviceName, serial, format = "tree", interactiveOnly = false, query = null, maxNodes = 150, runtimeState = null } = {}
+) {
+  const sourceNodes = Array.isArray(res?.allNodes) ? res.allNodes : Array.isArray(res?.elements) ? res.elements : [];
+  let filtered = sourceNodes.filter(isMeaningfulCompactNode);
+  if (filtered.length === 0 && sourceNodes.length > 0 && !interactiveOnly && !query) {
+    filtered = sourceNodes;
+  }
+
+  if (interactiveOnly) {
+    filtered = filtered.filter(isInteractiveUiNode);
+  }
+
+  if (query && String(query).trim()) {
+    const matcher = compileSearchMatcher(String(query).trim());
+    filtered = filtered.filter((n) => {
+      const hay = [n.id, n.shortId, n.text, n.contentDesc, n.hint, n.placeholder, n.role, n.className, n.testId]
+        .filter(Boolean)
+        .join(" ");
+      return matcher.test(hay);
+    });
+  }
+
+  const limit = Math.max(10, Math.min(500, Math.round(Number(maxNodes) || 150)));
+  const totalMatched = filtered.length;
+  const shown = filtered.slice(0, limit);
+  const truncated = totalMatched > shown.length;
+
+  const display = res?.display || {};
+  const meta = res?.inspectMeta || {};
+
+  if (format === "json") {
+    const compactEls = shown.map((n) => {
+      const item = { role: n.role };
+      if (n.shortId || n.id) item.id = n.shortId || n.id;
+      if (n.id && n.shortId && n.id !== n.shortId) item.fullId = n.id;
+      if (n.text) item.text = n.text;
+      if (n.contentDesc) item.desc = n.contentDesc;
+      if (n.hint || n.placeholder) item.hint = n.hint || n.placeholder;
+      if (n.testId) item.testId = n.testId;
+      item.b = [n.x, n.y, n.width, n.height];
+      item.c = [n.cx, n.cy];
+      if (n.clickable) item.clickable = true;
+      if (n.longClickable) item.longClickable = true;
+      if (n.scrollable) item.scrollable = true;
+      if (n.checkable) item.checkable = true;
+      if (n.checked) item.checked = true;
+      if (n.focused) item.focused = true;
+      if (n.selected) item.selected = true;
+      if (n.enabled === false) item.disabled = true;
+      if (n.source === "webview") item.source = "webview";
+      return item;
+    });
+    const envelope = {
+      device: deviceName,
+      serial,
+      appPackage: res?.appPackage || runtimeState?.foregroundPackage || null,
+      display: {
+        width: display.width,
+        height: display.height,
+        density: display.density,
+        orientation: display.orientation,
+      },
+      ...(runtimeState
+        ? {
+            screenOn: runtimeState.screenOn,
+            keyguardLocked: runtimeState.keyguardLocked,
+            foregroundActivity: runtimeState.foregroundActivity,
+          }
+        : {}),
+      elementCount: shown.length,
+      totalMatched,
+      truncated,
+      ...(meta.source ? { source: meta.source, elapsedMs: meta.elapsedMs } : {}),
+    };
+    // Single-line per element keeps JSON compact (~85 lines for 80 nodes instead of 1,850+ lines)
+    const headerJson = JSON.stringify(envelope);
+    const elLines = compactEls.map((el) => `  ${JSON.stringify(el)}`).join(",\n");
+    return `${headerJson.slice(0, -1)},\n"elements": [\n${elLines}\n]}`;
+  }
+
+  // format === "tree" (default for compact): ultra-readable 1 line per node
+  const headerParts = [
+    `Device: ${deviceName || serial || "Android"}${serial ? ` (${serial})` : ""}`,
+    display.width && display.height ? `${display.width}x${display.height} ${display.orientation || "portrait"}` : null,
+    `pkg=${res?.appPackage || runtimeState?.foregroundPackage || "unknown"}`,
+    runtimeState ? `screenOn=${runtimeState.screenOn} locked=${runtimeState.keyguardLocked}` : null,
+    `nodes=${shown.length}/${totalMatched}${truncated ? " (truncated)" : ""}`,
+    meta.source ? `${meta.source} ${meta.elapsedMs ?? 0}ms` : null,
+  ].filter(Boolean);
+
+  const lines = [headerParts.join(" | ")];
+  if (runtimeState?.foregroundActivity) {
+    lines.push(`Activity: ${runtimeState.foregroundActivity}`);
+  }
+  if (shown.length === 0) {
+    lines.push("(no matching UI elements)");
+    return lines.join("\n");
+  }
+
+  for (let i = 0; i < shown.length; i++) {
+    const n = shown[i];
+    const parts = [`[${i}]`, n.role || "View"];
+    if (n.shortId || n.id) parts.push(`id=${n.shortId || n.id}`);
+    if (n.text) parts.push(`text=${escQuote(n.text)}`);
+    if (n.contentDesc) parts.push(`desc=${escQuote(n.contentDesc)}`);
+    if (n.hint || n.placeholder) parts.push(`hint=${escQuote(n.hint || n.placeholder)}`);
+    if (n.testId) parts.push(`testId=${escQuote(n.testId, 60)}`);
+    parts.push(`@(${n.cx},${n.cy})`);
+    parts.push(`[${n.x},${n.y},${n.width},${n.height}]`);
+    const flags = [];
+    if (n.clickable) flags.push("clickable");
+    if (n.longClickable) flags.push("longClick");
+    if (n.scrollable) flags.push("scrollable");
+    if (n.checkable) flags.push(n.checked ? "checked" : "checkable");
+    if (n.focused) flags.push("focused");
+    if (n.selected) flags.push("selected");
+    if (n.enabled === false) flags.push("disabled");
+    if (n.source === "webview") flags.push("web");
+    if (flags.length > 0) parts.push(flags.join(","));
+    lines.push(parts.join(" "));
+  }
+  return lines.join("\n");
+}
+
+export function parseDeviceRuntimeState(stdout) {
+  const text = String(stdout || "");
+  let wakefulness = "Unknown";
+  const wakeM = /mWakefulness=([A-Za-z]+)/.exec(text);
+  if (wakeM) wakefulness = wakeM[1];
+  const dispM = /Display Power:\s*state=([A-Z_]+)/.exec(text);
+
+  let screenOn = true;
+  if (wakeM) {
+    screenOn = wakefulness === "Awake";
+  } else if (dispM) {
+    screenOn = dispM[1] === "ON";
+    wakefulness = screenOn ? "Awake" : dispM[1];
+  }
+
+  let keyguardLocked = false;
+  const kgBoolPatterns = [
+    /isStatusBarKeyguard=(true|false)/i,
+    /mShowingLockscreen=(true|false)/i,
+    /mDreamingLockscreen=(true|false)/i,
+    /keyguardShowing=(true|false)/i,
+    /KeyguardServiceDelegate[\s\S]{0,180}?\bshowing=(true|false)/i,
+  ];
+  for (const re of kgBoolPatterns) {
+    const m = re.exec(text);
+    if (m && m[1].toLowerCase() === "true") {
+      keyguardLocked = true;
+      break;
+    }
+  }
+
+  let foregroundPackage = null;
+  let foregroundActivity = null;
+  const actPatterns = [
+    /topResumedActivity=ActivityRecord\{[^\n]*?\s+([a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)+\/[^\s}]+)/,
+    /mResumedActivity:\s*ActivityRecord\{[^\n]*?\s+([a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)+\/[^\s}]+)/,
+    /ResumedActivity:\s*ActivityRecord\{[^\n]*?\s+([a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)+\/[^\s}]+)/,
+    /mCurrentFocus=Window\{[^\n]*?\s+([a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)+\/[^\s}]+)/,
+    /mFocusedApp=ActivityRecord\{[^\n]*?\s+([a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)+\/[^\s}]+)/,
+  ];
+  for (const re of actPatterns) {
+    const m = re.exec(text);
+    if (m?.[1] && !m[1].startsWith("NotificationShade")) {
+      foregroundActivity = m[1];
+      foregroundPackage = m[1].split("/")[0];
+      break;
+    }
+  }
+
+  if (!keyguardLocked && /mCurrentFocus=Window\{[^\n]*(?:Keyguard|Bouncer)/i.test(text)) {
+    keyguardLocked = true;
+  }
+
+  return {
+    wakefulness,
+    screenOn,
+    keyguardLocked,
+    foregroundPackage,
+    foregroundActivity,
+  };
+}
+
+export function filterDumpsysOutput(
+  stdout,
+  { packageName = null, grep = null, regex = undefined, contextLines = 0, maxLines = 200, tail = false } = {}
+) {
+  const allLines = String(stdout || "").split(/\r?\n/);
+  const totalLines = allLines.length;
+  let working = allLines;
+
+  // Package filter preserves indented child fields of matched blocks (critical for NotificationRecord / BubbleController!)
+  if (packageName && String(packageName).trim()) {
+    const pkgNeedle = String(packageName).trim().toLowerCase();
+    const kept = [];
+    let blockIndent = null;
+    let remainingChildLines = 0;
+
+    for (let i = 0; i < working.length; i++) {
+      const line = working[i];
+      const indent = line.length - line.trimStart().length;
+      if (line.toLowerCase().includes(pkgNeedle)) {
+        kept.push(line);
+        // If we are already inside an outer matched block, preserve the outer indent
+        // so sibling fields after a nested package mention (e.g. groupKey=...) are still kept!
+        if (blockIndent === null || indent <= blockIndent) {
+          blockIndent = indent;
+        }
+        remainingChildLines = 60;
+      } else if (blockIndent !== null && remainingChildLines > 0) {
+        if (line.trim().length > 0 && indent > blockIndent) {
+          kept.push(line);
+          remainingChildLines--;
+        } else {
+          blockIndent = null;
+          remainingChildLines = 0;
+        }
+      }
+    }
+    working = kept;
+  }
+
+  // Optional grep / regex with contextLines (like grep -C N)
+  if (grep && String(grep).trim()) {
+    const matcher = compileSearchMatcher(String(grep).trim(), { regex });
+    const ctx = Math.max(0, Math.min(20, Math.round(Number(contextLines) || 0)));
+    const includeIdx = new Set();
+    for (let i = 0; i < working.length; i++) {
+      if (matcher.test(working[i])) {
+        const start = Math.max(0, i - ctx);
+        const end = Math.min(working.length - 1, i + ctx);
+        for (let j = start; j <= end; j++) includeIdx.add(j);
+      }
+    }
+    const sorted = Array.from(includeIdx).sort((a, b) => a - b);
+    const out = [];
+    let prev = -2;
+    for (const idx of sorted) {
+      if (ctx > 0 && prev >= 0 && idx > prev + 1) out.push("--");
+      out.push(working[idx]);
+      prev = idx;
+    }
+    working = out;
+  }
+
+  const limit = Math.max(10, Math.min(800, Math.round(Number(maxLines) || 200)));
+  const matchedLines = working.length;
+  const sliced = tail ? working.slice(-limit) : working.slice(0, limit);
+  return {
+    totalLines,
+    matchedLines,
+    returnedLines: sliced.length,
+    truncated: matchedLines > sliced.length,
+    output: sliced.join("\n").trim(),
+  };
+}
+
 function buildChromeProfile({ name = "", width = 1080, height = 2400, density = 420 } = {}) {
   const lower = String(name).toLowerCase();
   const minDim = Math.min(width, height);
@@ -259,6 +998,7 @@ function buildChromeProfile({ name = "", width = 1080, height = 2400, density = 
 export class AndroidManager {
   constructor() {
     this.activeId = null; // serial (when running) or "avd:<name>" (when stopped)
+    this.streamServer = null;
     this.displayCache = new Map();
     this.recordings = new Map(); // serial -> { proc, remotePath, localPath, startedAt }
     this.notifShadeState = new Map(); // serial -> boolean fallback
@@ -554,7 +1294,7 @@ export class AndroidManager {
     );
   }
 
-  async listDevices({ onlyRunning = false } = {}) {
+  async listDevices({ onlyRunning = false, includeState = false } = {}) {
     const [avds, running] = await Promise.all([this.listAvds(), this.listAdbDevices()]);
     const avdByName = new Map(avds.map((a) => [a.avdName, a]));
     const matchedAvds = new Set();
@@ -639,6 +1379,25 @@ export class AndroidManager {
         devices[0] ||
         null;
       this.activeId = preferred ? preferred.id : null;
+    }
+
+    if (includeState) {
+      await Promise.all(
+        devices
+          .filter((d) => d.serial && d.isRunning)
+          .map(async (d) => {
+            try {
+              const st = await this.getDeviceRuntimeState(d.serial);
+              d.screenOn = st.screenOn;
+              d.keyguardLocked = st.keyguardLocked;
+              d.wakefulness = st.wakefulness;
+              d.foregroundPackage = st.foregroundPackage;
+              d.foregroundActivity = st.foregroundActivity;
+            } catch {
+              // keep device entry even if runtime probe fails
+            }
+          })
+      );
     }
 
     return devices;
@@ -965,9 +1724,16 @@ export class AndroidManager {
     return info;
   }
 
-  async captureScreenshot(serial, { format = "png", savePath, maxWidth = 820 } = {}) {
-    const display = await this.getDisplayInfo(serial, { forceRefresh: true });
+  async captureScreenshot(
+    serial,
+    { format = "png", savePath, maxWidth = 820, quality = 75, includeState = false } = {}
+  ) {
+    const [display, runtimeState] = await Promise.all([
+      this.getDisplayInfo(serial, { forceRefresh: true }),
+      includeState ? this.getDeviceRuntimeState(serial).catch(() => null) : Promise.resolve(null),
+    ]);
     const fmt = format === "jpeg" ? "jpeg" : "png";
+    const q = Math.max(10, Math.min(100, Math.round(Number(quality) || 75)));
     const tmpPng = path.join(
       os.tmpdir(),
       `agy-android-shot-${Date.now()}-${Math.random().toString(36).slice(2)}.png`
@@ -987,32 +1753,57 @@ export class AndroidManager {
       if (savePath) {
         await fs.mkdir(path.dirname(savePath), { recursive: true });
         if (savePath.toLowerCase().endsWith(".jpg") || savePath.toLowerCase().endsWith(".jpeg")) {
-          await runCmd("sips", ["-s", "format", "jpeg", tmpPng, "--out", savePath], { timeout: 10_000 });
+          await runCmd("sips", ["-s", "format", "jpeg", "-s", "formatOptions", String(q), tmpPng, "--out", savePath], {
+            timeout: 10_000,
+          }).catch(async () => {
+            await fs.copyFile(tmpPng, savePath);
+          });
         } else {
           await fs.copyFile(tmpPng, savePath);
         }
       }
 
       let readPath = tmpPng;
+      let actualMime = "image/png";
       if ((maxWidth && maxWidth > 0) || fmt === "jpeg") {
         const sipsArgs = [];
-        if (fmt === "jpeg") sipsArgs.push("-s", "format", "jpeg", "-s", "formatOptions", "82");
-        if (maxWidth && maxWidth > 0) sipsArgs.push("-Z", String(maxWidth));
+        if (fmt === "jpeg") sipsArgs.push("-s", "format", "jpeg", "-s", "formatOptions", String(q));
+        if (maxWidth && maxWidth > 0) sipsArgs.push("-Z", String(Math.round(maxWidth)));
         sipsArgs.push(tmpPng, "--out", outTmp);
         try {
           await runCmd("sips", sipsArgs, { timeout: 10_000 });
           readPath = outTmp;
+          actualMime = fmt === "jpeg" ? "image/jpeg" : "image/png";
         } catch {
-          readPath = tmpPng;
+          // Cross-platform fallback via ffmpeg when sips isn't installed
+          try {
+            const ffArgs = ["-y", "-i", tmpPng];
+            if (maxWidth && maxWidth > 0) {
+              const mw = Math.round(maxWidth);
+              ffArgs.push("-vf", `scale='min(${mw},iw)':'min(${mw},ih)':force_original_aspect_ratio=decrease`);
+            }
+            if (fmt === "jpeg") {
+              const qScale = Math.max(2, Math.min(31, Math.round(31 - (q / 100) * 29)));
+              ffArgs.push("-q:v", String(qScale));
+            }
+            ffArgs.push(outTmp);
+            await runCmd("ffmpeg", ffArgs, { timeout: 10_000 });
+            readPath = outTmp;
+            actualMime = fmt === "jpeg" ? "image/jpeg" : "image/png";
+          } catch {
+            readPath = tmpPng;
+            actualMime = "image/png";
+          }
         }
       }
 
       const data = await fs.readFile(readPath);
       return {
         base64: data.toString("base64"),
-        mimeType: readPath === outTmp && fmt === "jpeg" ? "image/jpeg" : "image/png",
+        mimeType: actualMime,
         byteLength: data.length,
         display,
+        runtimeState,
         savedPath: savePath || null,
       };
     } finally {
@@ -1055,6 +1846,7 @@ export class AndroidManager {
         const shortId = resourceId.includes(":id/") ? resourceId.split(":id/")[1] : resourceId;
         const text = attrs.text || "";
         const contentDesc = attrs["content-desc"] || "";
+        const hint = attrs.hint || "";
         const cls = attrs.class || "";
         const role = shortClassName(cls);
         const clickable = attrs.clickable === "true";
@@ -1075,9 +1867,10 @@ export class AndroidManager {
           className: cls,
           id: resourceId || undefined,
           shortId: shortId || undefined,
-          label: text || contentDesc || undefined,
+          label: text || contentDesc || hint || undefined,
           text: text || undefined,
           contentDesc: contentDesc || undefined,
+          hint: hint || undefined,
           packageName: attrs.package || undefined,
           clickable,
           longClickable,
@@ -1108,18 +1901,8 @@ export class AndroidManager {
       nodes[0]?.packageName ||
       undefined;
 
-    // Compact filter: keep meaningful nodes (interactive, text/desc, resource-id, or non-trivial containers)
-    const compact = nodes.filter(
-      (n) =>
-        n.text ||
-        n.contentDesc ||
-        n.id ||
-        n.clickable ||
-        n.scrollable ||
-        n.checkable ||
-        n.focused ||
-        /EditText|Button|ImageButton|Switch|CheckBox|RadioButton|Tab|WebView/i.test(n.role)
-    );
+    // Compact filter: keep meaningful nodes (interactive, text/desc/hint, non-wrapper resource-id, or controls)
+    const compact = nodes.filter(isMeaningfulCompactNode);
 
     const effectiveList = compact.length > 0 ? compact : nodes;
     return {
@@ -1194,43 +1977,82 @@ export class AndroidManager {
     };
   }
 
-  async tap(serial, { x, y, id, text, desc, count = 1, hold = 0 } = {}) {
+  async tap(
+    serial,
+    { x, y, id, text, desc, hint, exact, index, strict = false, count = 1, hold = 0 } = {}
+  ) {
     let tx = x;
     let ty = y;
     let matched = null;
+    let matchCount = undefined;
+    let matchedBy = undefined;
+    let ambiguous = undefined;
+    let candidates = undefined;
+    let occludedBy = undefined;
+    const warnings = [];
 
     if (tx === undefined || ty === undefined) {
-      if (!id && !text && !desc) {
-        throw new Error("tap requires either (x, y) coordinates or one of id, text, desc");
+      if (!id && !text && !desc && !hint) {
+        throw new Error("tap requires either (x, y) coordinates or one of id, text, desc, hint");
       }
       const ui = this.layoutInspector
-        ? await this.layoutInspector.inspect(serial, { mode: "compact", strategy: "full_wait" })
-        : await this.describeUI(serial, { mode: "compact" });
-      const qId = id ? String(id).toLowerCase() : null;
-      const qText = text ? String(text).toLowerCase() : null;
-      const qDesc = desc ? String(desc).toLowerCase() : null;
+        ? await this.layoutInspector.inspect(serial, { mode: "full", strategy: "full_wait" })
+        : await this.describeUI(serial, { mode: "full" });
+      const allNodes = Array.isArray(ui.elements) ? ui.elements : [];
 
-      matched =
-        ui.elements.find((el) => {
-          if (qId && !(el.id?.toLowerCase() === qId || el.shortId?.toLowerCase() === qId || el.id?.toLowerCase().includes(qId))) {
-            return false;
-          }
-          if (qText && !(el.text?.toLowerCase() === qText || el.text?.toLowerCase().includes(qText))) {
-            return false;
-          }
-          if (qDesc && !(el.contentDesc?.toLowerCase() === qDesc || el.contentDesc?.toLowerCase().includes(qDesc))) {
-            return false;
-          }
-          return true;
-        }) || null;
+      const { matches, matchedBy: mBy } = matchUiElements(allNodes, { id, text, desc, hint, exact });
+      matchCount = matches.length;
+      matchedBy = mBy;
 
-      if (!matched) {
+      if (matchCount === 0) {
+        const state = await this.getDeviceRuntimeState(serial).catch(() => null);
+        const stateHint = state
+          ? ` [screenOn=${state.screenOn}, keyguardLocked=${state.keyguardLocked}, foreground=${state.foregroundActivity || state.foregroundPackage || "unknown"}]`
+          : "";
         throw new Error(
-          `No UI element found matching ${JSON.stringify({ id, text, desc })}`
+          `No UI element found matching ${JSON.stringify({ id, text, desc, hint, exact })}${stateHint}`
         );
       }
+
+      if (index !== undefined && index !== null) {
+        const idx = Math.trunc(Number(index));
+        if (!Number.isInteger(idx) || idx < 0 || idx >= matchCount) {
+          throw new Error(
+            `Selector index ${index} out of range (matchCount=${matchCount}). Candidates: ${JSON.stringify(
+              matches.slice(0, 6).map(summarizeUiNode)
+            )}`
+          );
+        }
+        matched = matches[idx];
+      } else if (matchCount > 1) {
+        ambiguous = true;
+        candidates = matches.slice(0, 6).map(summarizeUiNode);
+        if (strict) {
+          throw new Error(
+            `Ambiguous tap selector (matchCount=${matchCount}, matchedBy=${matchedBy}). Pass index, exact: true, or a more specific selector. Candidates: ${JSON.stringify(
+              candidates
+            )}`
+          );
+        }
+        matched = matches[0];
+        warnings.push(
+          `Multiple elements matched (${matchCount} via ${matchedBy}); tapped index 0. Pass index, exact: true, or strict: true to disambiguate.`
+        );
+      } else {
+        matched = matches[0];
+      }
+
       tx = matched.cx;
       ty = matched.cy;
+
+      // Best-effort z-order occlusion check against higher-index overlays/banners covering (tx, ty)
+      const blocker = detectTapOcclusion(allNodes, matched, tx, ty, ui.display);
+      if (blocker) {
+        occludedBy = blocker;
+        warnings.push(
+          `Tap point (${tx}, ${ty}) may be covered by an overlapping element (${blocker.role}${blocker.id ? ` id=${blocker.id}` : ""}${blocker.text ? ` text=${JSON.stringify(blocker.text)}` : ""}).`
+        );
+      }
     }
 
     const rx = Math.round(Number(tx));
@@ -1246,7 +2068,16 @@ export class AndroidManager {
       }
     }
 
-    return { ok: true, x: rx, y: ry, matched: matched ? { role: matched.role, id: matched.id, text: matched.text } : undefined };
+    const out = { ok: true, x: rx, y: ry };
+    if (matchCount !== undefined) out.matchCount = matchCount;
+    if (matched) {
+      out.matched = { ...summarizeUiNode(matched), matchedBy };
+    }
+    if (ambiguous) out.ambiguous = true;
+    if (candidates) out.candidates = candidates;
+    if (occludedBy) out.occludedBy = occludedBy;
+    if (warnings.length > 0) out.warning = warnings.join(" ");
+    return out;
   }
 
   async swipe(serial, opts = {}) {
@@ -1307,7 +2138,50 @@ export class AndroidManager {
     return { ok: true, startX: Math.round(sx), startY: Math.round(sy), endX: Math.round(ex), endY: Math.round(ey), durationMs: ms };
   }
 
-  async typeText(serial, { text, key, keycode, clearFirst = false, pressEnter = false } = {}) {
+  async _tryAdbCmdClipboard(serial, text) {
+    const safe = String(text ?? "");
+    // Android 13+/OEM shells may support `cmd clipboard set text ...`; verify stdout/stderr for real acceptance
+    const variants = [
+      ["shell", "cmd", "clipboard", "set", "text", safe],
+      ["shell", "cmd", "clipboard", "set-text", safe],
+    ];
+    for (const args of variants) {
+      try {
+        const { stdout, stderr } = await this.adb(serial, args, { timeout: 5000 });
+        const combined = `${stdout || ""}\n${stderr || ""}`;
+        if (!/Unknown command|No shell command|Can't find service|Exception|Error|Usage:/i.test(combined)) {
+          return true;
+        }
+      } catch {
+        // try next variant
+      }
+    }
+    return false;
+  }
+
+  async _tryAdbKeyboardInput(serial, text) {
+    try {
+      const { stdout } = await this.adb(serial, ["shell", "settings", "get", "secure", "default_input_method"], {
+        timeout: 3000,
+      });
+      if (!/adbkeyboard/i.test(stdout || "")) return false;
+      const b64 = Buffer.from(String(text ?? ""), "utf8").toString("base64");
+      await this.adb(serial, ["shell", "am", "broadcast", "-a", "ADB_INPUT_B64", "--es", "msg", b64], {
+        timeout: 5000,
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async typeText(
+    serial,
+    { text, key, keycode, clearFirst = false, pressEnter = false, method = "auto" } = {}
+  ) {
+    let methodUsed = null;
+    let warning = undefined;
+
     if (clearFirst) {
       // Ctrl+A + Del (works across Android EditText / WebView)
       await this.adb(serial, ["shell", "input", "keycombination", "113", "29"]).catch(() => {});
@@ -1316,13 +2190,60 @@ export class AndroidManager {
 
     if (text !== undefined && text !== "") {
       const s = String(text);
-      if (/^[\x20-\x7e]+$/.test(s)) {
-        await this.adb(serial, ["shell", "input", "text", escapeAdbInputText(s)]);
+      const isAscii = /^[\x20-\x7e]+$/.test(s);
+      const preferPaste = method === "paste" || (method !== "keys" && (s.length > 1 || !isAscii));
+
+      if (preferPaste) {
+        let pasted = false;
+        // 1. Primary IME-bypass path: scrcpy control channel SET_CLIPBOARD + paste=true
+        // Works deterministically on Android 7–16 (MIUI/HyperOS/Pixel/Emulator) even with Telex/VNI IME active!
+        if (this.streamServer) {
+          try {
+            const r = await this.streamServer.setClipboard(serial, s, true);
+            methodUsed = r.method || "scrcpy-paste";
+            pasted = true;
+          } catch {
+            // fall through to ADB clipboard / ADBKeyBoard
+          }
+        }
+
+        // 2. Fallback: verified `cmd clipboard` + KEYCODE_PASTE (279)
+        if (!pasted && (await this._tryAdbCmdClipboard(serial, s))) {
+          await sleep(60);
+          await this.adb(serial, ["shell", "input", "keyevent", "279"]);
+          methodUsed = "cmd-clipboard-paste";
+          pasted = true;
+        }
+
+        // 3. Fallback: ADBKeyBoard broadcast if enabled as active IME
+        if (!pasted && (await this._tryAdbKeyboardInput(serial, s))) {
+          methodUsed = "adbkeyboard";
+          pasted = true;
+        }
+
+        if (!pasted) {
+          if (method === "paste" || !isAscii) {
+            throw new Error(
+              "Deterministic clipboard paste failed (scrcpy-server and `cmd clipboard` unavailable). Install scrcpy (`brew install scrcpy`) or enable USB debugging (Security settings) on the device, or pass method='keys' for raw ASCII key events."
+            );
+          }
+          // Last-resort fallback for ASCII in `auto` mode — explicitly warn caller about IME risk
+          await this.adb(serial, ["shell", "input", "text", escapeAdbInputText(s)]);
+          methodUsed = "keys-fallback";
+          warning =
+            "Clipboard paste transport unavailable; fell back to `input text` key events (active Telex/VNI IME may transform ASCII sequences).";
+        }
       } else {
-        // Unicode / Vietnamese fallback via clipboard + KEYCODE_PASTE (279)
-        await this.setClipboard(serial, s);
-        await sleep(60);
-        await this.adb(serial, ["shell", "input", "keyevent", "279"]);
+        if (!isAscii) {
+          throw new Error("method='keys' only supports printable ASCII. Use method='auto' or method='paste' for Unicode text.");
+        }
+        const activeStream = this.streamServer?.streams?.get(serial);
+        if (activeStream && activeStream.sendText(s, { method: "keys" })) {
+          methodUsed = "scrcpy-keys";
+        } else {
+          await this.adb(serial, ["shell", "input", "text", escapeAdbInputText(s)]);
+          methodUsed = "adb-keys";
+        }
       }
     }
 
@@ -1335,31 +2256,38 @@ export class AndroidManager {
         throw new Error(`Unknown Android key "${key}".`);
       }
       await this.adb(serial, ["shell", "input", "keyevent", String(code)]);
+      if (!methodUsed) methodUsed = "keyevent";
     }
 
     if (pressEnter) {
       await this.adb(serial, ["shell", "input", "keyevent", "66"]);
     }
 
-    return { ok: true };
+    const res = { ok: true };
+    if (methodUsed) res.methodUsed = methodUsed;
+    if (warning) res.warning = warning;
+    return res;
   }
 
   async setClipboard(serial, text) {
     const safe = String(text ?? "");
-    // Android 10+ supports `cmd clipboard set text ...` on API 33+ or via base64/shell
-    try {
-      await this.adb(serial, ["shell", "cmd", "clipboard", "set", "text", safe], { timeout: 5000 });
-      return { ok: true, method: "cmd-clipboard" };
-    } catch {
-      // Fallback: Android Emulator gRPC/console doesn't have CLI clipboard; try service call or broadcast
-      const escaped = safe.replace(/'/g, "'\\''");
-      await this.adb(
-        serial,
-        ["shell", `am broadcast -a clipper.set -e text '${escaped}' >/dev/null 2>&1 || true`],
-        { timeout: 5000 }
-      ).catch(() => {});
-      return { ok: true, method: "fallback" };
+    if (this.streamServer) {
+      try {
+        return await this.streamServer.setClipboard(serial, safe, false);
+      } catch {
+        // fall through
+      }
     }
+    if (await this._tryAdbCmdClipboard(serial, safe)) {
+      return { ok: true, method: "cmd-clipboard" };
+    }
+    const escaped = safe.replace(/'/g, "'\\''");
+    await this.adb(
+      serial,
+      ["shell", `am broadcast -a clipper.set -e text '${escaped}' >/dev/null 2>&1 || true`],
+      { timeout: 5000 }
+    ).catch(() => {});
+    return { ok: true, method: "fallback" };
   }
 
   async isNotificationShadeOpen(serial) {
@@ -1420,6 +2348,21 @@ export class AndroidManager {
       await this.adb(serial, ["shell", "cmd", "statusbar", "collapse"]);
       this.notifShadeState.set(serial, false);
       return { ok: true, button: b, expanded: false };
+    }
+    if (b === "wake" || b === "wakeup") {
+      await this.adb(serial, ["shell", "input", "keyevent", "224"]);
+      const state = await this.getDeviceRuntimeState(serial).catch(() => null);
+      return { ok: true, button: "wake", keycode: 224, idempotent: true, ...(state || {}) };
+    }
+    if (b === "unlock") {
+      await this.adb(serial, ["shell", "input keyevent 224; wm dismiss-keyguard 2>/dev/null || true"]);
+      const state = await this.getDeviceRuntimeState(serial).catch(() => null);
+      return { ok: true, button: "unlock", ...(state || {}) };
+    }
+    if (b === "sleep") {
+      await this.adb(serial, ["shell", "input", "keyevent", "223"]);
+      const state = await this.getDeviceRuntimeState(serial).catch(() => null);
+      return { ok: true, button: "sleep", keycode: 223, idempotent: true, ...(state || {}) };
     }
     const code = ANDROID_KEYCODES[b];
     if (code === undefined) {
@@ -1594,6 +2537,29 @@ export class AndroidManager {
         if (!packageName) throw new Error("packageName is required for force-stop");
         await this.adb(serial, ["shell", "am", "force-stop", packageName], { timeout: 10_000 });
         return { ok: true, action: "force-stop", packageName };
+      }
+      case "kill": {
+        if (!packageName) throw new Error("packageName is required for kill");
+        const pidsBefore = await this.getPackagePids(serial, packageName);
+        await this.adb(serial, ["shell", "am", "kill", packageName], { timeout: 10_000 });
+        await sleep(120);
+        const pidsAfter = await this.getPackagePids(serial, packageName);
+        return {
+          ok: true,
+          action: "kill",
+          packageName,
+          pidsBefore,
+          pidsAfter,
+          note:
+            pidsAfter.length > 0 && pidsBefore.length > 0
+              ? "Process is still running (am kill only kills background/cached processes; send app to background first or use force-stop)."
+              : "Killed background process without setting STOPPED state (preserves notifications & FCM wakeability).",
+        };
+      }
+      case "top_activity":
+      case "top-activity": {
+        const state = await this.getDeviceRuntimeState(serial);
+        return { ok: true, action: "top_activity", ...state };
       }
       case "clear-data": {
         if (!packageName) throw new Error("packageName is required for clear-data");
@@ -1822,6 +2788,27 @@ export class AndroidManager {
       results.clipboard = "updated";
     }
 
+    if (opts.wake === true) {
+      await this.adb(serial, ["shell", "input keyevent 224; wm dismiss-keyguard 2>/dev/null || true"], {
+        timeout: 5000,
+      });
+      const st = await this.getDeviceRuntimeState(serial).catch(() => null);
+      results.wake = { ok: true, idempotent: true, ...(st || {}) };
+    }
+
+    if (opts.stayAwake !== undefined) {
+      let mode = "false";
+      if (opts.stayAwake === true) mode = "usb";
+      else if (opts.stayAwake === false) mode = "false";
+      else if (["usb", "ac", "wireless", "true", "false"].includes(String(opts.stayAwake).toLowerCase())) {
+        mode = String(opts.stayAwake).toLowerCase();
+      } else {
+        throw new Error(`Invalid stayAwake mode: ${opts.stayAwake}`);
+      }
+      await this.adb(serial, ["shell", "svc", "power", "stayon", mode], { timeout: 5000 });
+      results.stayAwake = mode;
+    }
+
     return { ok: true, applied: results };
   }
 
@@ -1867,7 +2854,67 @@ export class AndroidManager {
     return { ok: true, recording: true, localPath };
   }
 
+  async getDeviceRuntimeState(serial) {
+    const cmd = [
+      "dumpsys power 2>/dev/null | grep -m2 -E 'mWakefulness=|Display Power: state='",
+      "dumpsys window policy 2>/dev/null | grep -m5 -E 'isStatusBarKeyguard=|mShowingLockscreen=|mDreamingLockscreen=|keyguardShowing=|KeyguardServiceDelegate|showing='",
+      "dumpsys activity activities 2>/dev/null | grep -m3 -E 'topResumedActivity=|mResumedActivity:|ResumedActivity:'",
+      "dumpsys window displays 2>/dev/null | grep -m2 -E 'mCurrentFocus=|mFocusedApp='",
+      "true",
+    ].join("; ");
+    const { stdout } = await this.adb(serial, ["shell", cmd], { timeout: 5000 });
+    return parseDeviceRuntimeState(stdout);
+  }
+
+  async getDeviceClock(serial) {
+    try {
+      const { stdout } = await this.adb(serial, ["shell", "date '+%Y %m-%d %H:%M:%S'"], { timeout: 3000 });
+      const m = /^(\d{4})\s+(\d{2}-\d{2})\s+(\d{2}:\d{2}:\d{2})/.exec(stdout.trim());
+      if (m) {
+        const refYear = Number(m[1]);
+        const ms = parseLogcatTimestampMs(m[2], `${m[3]}.999`, refYear);
+        return { refYear, nowMs: ms, formatted: `${m[2]} ${m[3]}.000` };
+      }
+    } catch {
+      // ignore
+    }
+    return { refYear: new Date().getUTCFullYear(), nowMs: null, formatted: null };
+  }
+
+  async getPackageUid(serial, packageName) {
+    if (!packageName || !/^[a-zA-Z0-9._-]+$/.test(packageName)) return null;
+    try {
+      const { stdout } = await this.adb(serial, ["shell", "pm", "list", "packages", "-U", packageName], {
+        timeout: 4000,
+      });
+      for (const line of stdout.split(/\r?\n/)) {
+        const m = /^package:([^\s]+)\s+uid:(\d+)/.exec(line.trim());
+        if (m && m[1] === packageName) return m[2];
+      }
+    } catch {
+      // fallback below
+    }
+    try {
+      const { stdout } = await this.adb(
+        serial,
+        ["shell", `dumpsys package ${packageName} 2>/dev/null | grep -m1 -E 'userId=|appId='`],
+        { timeout: 4500 }
+      );
+      const m = /(?:userId|appId)=(\d+)/.exec(stdout);
+      if (m) return m[1];
+    } catch {
+      // ignore
+    }
+    return null;
+  }
+
   async getForegroundPackage(serial) {
+    try {
+      const st = await this.getDeviceRuntimeState(serial);
+      if (st.foregroundPackage) return st.foregroundPackage;
+    } catch {
+      // fallback below
+    }
     // Try ActivityManager first (Android 10–16), then WindowManager fallback
     const probes = [
       ["shell", "dumpsys", "activity", "activities"],
@@ -1975,14 +3022,44 @@ export class AndroidManager {
     return { ok: true, foregroundPackage, apps: enriched };
   }
 
-  async readLogs(serial, { packageName, tag, level = "I", exactLevel = false, grep, lines = 220, clear = false } = {}) {
+  async readLogs(
+    serial,
+    {
+      buffer = "main",
+      packageName,
+      tag,
+      level,
+      exactLevel = false,
+      grep,
+      regex,
+      excludeTag,
+      excludeGrep,
+      sinceSeconds,
+      since,
+      lines = 220,
+      clear = false,
+    } = {}
+  ) {
+    const validBuffers = new Set(["main", "events", "system", "crash", "radio", "all"]);
+    const buf = validBuffers.has(String(buffer || "main").toLowerCase())
+      ? String(buffer || "main").toLowerCase()
+      : "main";
+
     if (clear) {
-      await this.adb(serial, ["logcat", "-c"], { timeout: 5000 });
-      return { ok: true, cleared: true, lineCount: 0, logs: "" };
+      const clearArgs = buf === "all" ? ["logcat", "-b", "all", "-c"] : ["logcat", "-b", buf, "-c"];
+      await this.adb(serial, clearArgs, { timeout: 5000 });
+      return { ok: true, cleared: true, buffer: buf, lineCount: 0, totalScanned: 0, totalMatched: 0, logs: "" };
     }
-    const maxLines = Math.max(10, Math.min(600, Math.round(Number(lines) || 220)));
-    const lvl = /^[VDIWEF]$/i.test(String(level || "")) ? String(level).toUpperCase() : "I";
+
+    const maxLines = Math.max(1, Math.min(1000, Math.round(Number(lines) || 220)));
+    // Events buffer entries are almost all 'I'; default to 'V' when buffer !== 'main' and caller didn't restrict level
+    const defaultLvl = buf === "main" ? "I" : "V";
+    const lvl = /^[VDIWEF]$/i.test(String(level || "")) ? String(level).toUpperCase() : defaultLvl;
     const isExact = Boolean(exactLevel);
+
+    // Pre-validate explicit regex so invalid patterns fail fast before shelling out to adb
+    if (grep) compileSearchMatcher(grep, { regex });
+    if (excludeGrep) compileSearchMatcher(excludeGrep, { regex });
 
     let resolvedPackage = packageName ? String(packageName).trim() : null;
     if (resolvedPackage === "__foreground__") {
@@ -1990,113 +3067,476 @@ export class AndroidManager {
       if (!resolvedPackage) {
         return {
           ok: true,
+          buffer: buf,
           lineCount: 0,
+          totalScanned: 0,
+          totalMatched: 0,
+          truncated: false,
           logs: "",
           resolvedPackage: null,
+          resolvedUid: null,
           pids: [],
+          matchedPids: [],
+          pidChanged: false,
           appNotRunning: false,
           note: "No foreground app detected on screen.",
         };
       }
     }
 
-    let pids = [];
+    let runningPids = [];
+    let resolvedUid = null;
     let appNotRunning = false;
     if (resolvedPackage) {
-      pids = await this.getPackagePids(serial, resolvedPackage);
-      if (pids.length === 0) {
+      [runningPids, resolvedUid] = await Promise.all([
+        this.getPackagePids(serial, resolvedPackage),
+        this.getPackageUid(serial, resolvedPackage),
+      ]);
+      if (runningPids.length === 0) {
         appNotRunning = true;
       }
     }
 
-    // Pull a deeper slice when exact-level or app-crash-mention filtering so matching lines aren't crowded out
-    const fetchLines = isExact || appNotRunning ? Math.min(1500, maxLines * 4) : maxLines;
+    const hasFilter = Boolean(
+      grep ||
+        tag ||
+        excludeTag ||
+        excludeGrep ||
+        isExact ||
+        sinceSeconds ||
+        since ||
+        resolvedPackage ||
+        buf !== "main"
+    );
 
-    const runLogcat = async (pidList) => {
-      const args = ["logcat", "-d", "-v", "time", "-t", String(fetchLines)];
-      for (const pid of pidList) {
-        args.push("--pid", pid);
+    const clockPromise =
+      sinceSeconds || since
+        ? this.getDeviceClock(serial)
+        : Promise.resolve({ refYear: new Date().getUTCFullYear(), nowMs: null, formatted: null });
+
+    // Pull FULL requested buffer whenever ANY filter is active so noisy OEM ROMs (MIUI/HyperOS)
+    // NEVER truncate target logs before grep/tag/exclude/package filtering runs!
+    const dumpLogcat = async ({ uid = null, pidList = [], tailLimit = null } = {}) => {
+      const args = ["logcat", "-d", "-v", "time", "-b", buf];
+      if (tailLimit) args.push("-t", String(tailLimit));
+      if (uid) {
+        args.push(`--uid=${uid}`);
+      } else if (pidList.length > 0) {
+        for (const pid of pidList) args.push("--pid", pid);
       }
-      if (tag) {
-        args.push("-s", `${tag}:${lvl}`);
-      } else {
+      // Keep fast unfiltered main polling lightweight; when filtering, dump full buffer and filter in JS
+      if (!hasFilter) {
         args.push(`*:${lvl}`);
       }
-      const { stdout } = await this.adb(serial, args, { timeout: 12_000, maxBuffer: 12 * 1024 * 1024 });
+      const { stdout } = await this.adb(serial, args, { timeout: 20_000, maxBuffer: 48 * 1024 * 1024 });
       return stdout;
     };
 
     let stdout = "";
-    if (pids.length > 1) {
+    let usedUidFilter = false;
+    let fallbackToPackageMention = false;
+    let note = null;
+
+    // Note: `events` buffer is logged by system_server (UID 1000) with package names in payload,
+    // so NEVER pass `--uid` or `--pid` for `events`; filter by package mention / PIDs in JS instead!
+    if (resolvedPackage && buf === "events") {
+      stdout = await dumpLogcat();
+      fallbackToPackageMention = true;
+    } else if (resolvedPackage && resolvedUid) {
       try {
-        stdout = await runLogcat(pids.slice(0, 6));
+        stdout = await dumpLogcat({ uid: resolvedUid });
+        usedUidFilter = true;
       } catch {
-        // Fallback for older/OEM logcat binaries accepting only a single --pid
-        stdout = await runLogcat([pids[0]]);
+        // Older/custom OEM logcat without --uid support -> scan full buffer & match PIDs + package mentions
+        stdout = await dumpLogcat();
+        fallbackToPackageMention = true;
+        note = "Device logcat does not support --uid; filtered by running PIDs and package mentions.";
+      }
+      // If app is stopped/crashed and UID dump returned empty (e.g. crash logged by system_server), also scan full buffer for package mentions
+      if (usedUidFilter && appNotRunning && stdout.trim().length === 0) {
+        stdout = await dumpLogcat();
+        usedUidFilter = false;
+        fallbackToPackageMention = true;
+        note = "App is not currently running; scanned full buffer for recent crash/system mentions.";
+      }
+    } else if (resolvedPackage) {
+      stdout = await dumpLogcat();
+      fallbackToPackageMention = true;
+      if (appNotRunning) {
+        note = "App is not running and UID could not be resolved; filtered by package mentions.";
       }
     } else {
-      stdout = await runLogcat(pids);
+      stdout = await dumpLogcat({ tailLimit: hasFilter ? null : Math.max(maxLines * 2, 600) });
     }
 
-    let rows = stdout
-      .split(/\r?\n/)
-      .filter((r) => r.trim().length > 0 && !r.startsWith("--------- beginning of"));
+    const clock = await clockPromise;
+    const filtered = filterLogcatLines(stdout, {
+      level: lvl,
+      exactLevel: isExact,
+      tag,
+      excludeTag,
+      grep,
+      regex,
+      excludeGrep,
+      since,
+      sinceSeconds,
+      referenceNowMs: clock.nowMs,
+      refYear: clock.refYear,
+      allowedPids: fallbackToPackageMention && runningPids.length > 0 ? runningPids : null,
+      packageMention: fallbackToPackageMention ? resolvedPackage : null,
+      lines: maxLines,
+    });
 
-    // If filtering by a stopped/crashed app, keep ONLY lines mentioning that package (e.g. FATAL EXCEPTION / Process:)
-    if (resolvedPackage && appNotRunning) {
-      const pkgNeedle = resolvedPackage.toLowerCase();
-      const matched = [];
-      let captureStack = 0;
-      for (const r of rows) {
-        if (/adbd\s*\(\s*\d+\):\s*adbd service requested 'shell,v2/i.test(r)) continue;
-        const lower = r.toLowerCase();
-        if (lower.includes(pkgNeedle)) {
-          matched.push(r);
-          captureStack = 12; // capture subsequent stacktrace lines from AndroidRuntime
-        } else if (captureStack > 0 && /AndroidRuntime|FATAL EXCEPTION|\sat\s+|Caused by:/i.test(r)) {
-          matched.push(r);
-          captureStack--;
-        } else {
-          captureStack = 0;
-        }
-      }
-      rows = matched;
+    const runningPidSet = new Set(runningPids.map(String));
+    const previousPids =
+      resolvedPackage && usedUidFilter
+        ? filtered.matchedPids.filter((p) => !runningPidSet.has(String(p)))
+        : [];
+    const pidChanged = previousPids.length > 0;
+    if (pidChanged && !note) {
+      note = `Included logs from previous/restarted PID(s): ${previousPids.join(", ")} (current PIDs: ${runningPids.join(", ") || "none"}) via UID ${resolvedUid}.`;
     }
 
-    if (grep) {
-      const needle = String(grep).toLowerCase();
-      rows = rows.filter((r) => r.toLowerCase().includes(needle));
-    }
-
-    // Count levels in the matched batch before exact-level slicing
-    const lineLevelRe = /^\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d{3}\s+([VDIWEFA])\//;
-    const levelCounts = { V: 0, D: 0, I: 0, W: 0, E: 0 };
-    for (const r of rows) {
-      const m = lineLevelRe.exec(r);
-      if (!m) continue;
-      const lv = m[1] === "A" || m[1] === "F" ? "E" : m[1];
-      if (levelCounts[lv] !== undefined) levelCounts[lv]++;
-    }
-
-    if (isExact) {
-      rows = rows.filter((r) => {
-        const m = lineLevelRe.exec(r);
-        if (!m) return false;
-        const lv = m[1] === "A" ? "F" : m[1];
-        if (lvl === "E" || lvl === "F") return lv === "E" || lv === "F";
-        return lv === lvl;
-      });
-    }
-
-    const text = rows.slice(-maxLines).join("\n").trim();
     return {
       ok: true,
-      lineCount: text ? text.split("\n").length : 0,
-      logs: text,
+      buffer: buf,
+      lineCount: filtered.lineCount,
+      totalScanned: filtered.totalScanned,
+      totalMatched: filtered.totalMatched,
+      truncated: filtered.truncated,
+      logs: filtered.logs,
       resolvedPackage,
-      pids,
+      resolvedUid,
+      pids: runningPids,
+      matchedPids: filtered.matchedPids,
+      pidChanged,
       appNotRunning,
-      levelCounts,
+      levelCounts: filtered.levelCounts,
+      note,
+    };
+  }
+
+  async inspectSystem(
+    serial,
+    {
+      service,
+      section,
+      component,
+      noredact,
+      packageName,
+      grep,
+      regex,
+      contextLines = 0,
+      maxLines = 200,
+      tail = false,
+    } = {}
+  ) {
+    const ALLOWED_SERVICES = new Set([
+      "notification",
+      "systemui",
+      "activity",
+      "window",
+      "package",
+      "jobscheduler",
+      "alarm",
+      "connectivity",
+      "power",
+      "battery",
+      "input_method",
+      "deviceidle",
+      "usagestats",
+    ]);
+    const svc = String(service || "").toLowerCase().trim();
+    if (!ALLOWED_SERVICES.has(svc)) {
+      throw new Error(
+        `Unsupported inspect_system service "${service}". Allowed: ${Array.from(ALLOWED_SERVICES).join(", ")}`
+      );
+    }
+
+    const safeToken = (val, label) => {
+      const s = String(val || "").trim();
+      if (!s) return null;
+      if (!/^[a-zA-Z0-9._:/$-]{1,120}$/.test(s)) {
+        throw new Error(`Invalid ${label}: "${val}"`);
+      }
+      return s;
+    };
+
+    const sec = safeToken(section, "section");
+    const pkg = safeToken(packageName, "packageName");
+    const comp = safeToken(component, "component");
+
+    // Pre-validate explicit regex
+    if (grep) compileSearchMatcher(grep, { regex });
+
+    let args;
+    let implicitGrep = null;
+    let filterPkgInJs = Boolean(pkg);
+
+    switch (svc) {
+      case "notification": {
+        args = ["shell", "dumpsys", "notification"];
+        if (noredact !== false) args.push("--noredact");
+        if (sec && sec !== "all" && sec !== "noredact") {
+          if (["bubbles", "channels", "records", "ranking", "snoozed"].includes(sec.toLowerCase())) {
+            implicitGrep =
+              sec.toLowerCase() === "bubbles"
+                ? "bubble|mAllowBubble|isBubble|BubbleMetadata|NotificationRecord"
+                : sec.toLowerCase() === "channels"
+                  ? "NotificationChannel|AppSettings|mImportance|mAllowBubbles"
+                  : sec.toLowerCase() === "records"
+                    ? "NotificationRecord|groupKey|groupAlertBehavior|flags=|mBuzzBeepBlinkCode"
+                    : sec;
+          } else {
+            args.push(sec);
+          }
+        }
+        break;
+      }
+      case "systemui": {
+        args = ["shell", "dumpsys", "activity", "service", "com.android.systemui/.SystemUIService"];
+        if (sec && sec.toLowerCase() === "buffers") {
+          args.push("buffers");
+        } else if (sec && sec.toLowerCase() !== "all") {
+          implicitGrep =
+            sec.toLowerCase() === "bubbles"
+              ? "BubbleController|BubbleData|BubbleStack|Bubble|InterruptionStateProvider"
+              : sec.toLowerCase() === "notifications"
+                ? "Notification|InterruptionStateProvider|NotifPipeline|Shade"
+                : sec.toLowerCase() === "keyguard"
+                  ? "Keyguard|Bouncer|Lockscreen"
+                  : sec;
+        }
+        break;
+      }
+      case "activity": {
+        args = ["shell", "dumpsys", "activity"];
+        if (sec === "service" && comp) {
+          args.push("service", comp);
+        } else {
+          args.push(sec || "activities");
+        }
+        break;
+      }
+      case "window": {
+        args = ["shell", "dumpsys", "window", sec || "displays"];
+        break;
+      }
+      case "package": {
+        args = ["shell", "dumpsys", "package"];
+        if (pkg) {
+          args.push(pkg);
+          filterPkgInJs = false;
+        } else if (sec) {
+          args.push(sec);
+        }
+        break;
+      }
+      default: {
+        args = ["shell", "dumpsys", svc];
+        if (sec) args.push(sec);
+        break;
+      }
+    }
+
+    const { stdout } = await this.adb(serial, args, { timeout: 20_000, maxBuffer: 48 * 1024 * 1024 });
+    let effectiveOutput = stdout;
+    if (implicitGrep) {
+      const secFiltered = filterDumpsysOutput(effectiveOutput, {
+        grep: implicitGrep,
+        regex: true,
+        contextLines: Math.max(contextLines || 0, 3),
+        maxLines: 4000,
+      });
+      effectiveOutput = secFiltered.output;
+    }
+
+    const filtered = filterDumpsysOutput(effectiveOutput, {
+      packageName: filterPkgInJs ? pkg : null,
+      grep,
+      regex,
+      contextLines,
+      maxLines,
+      tail,
+    });
+
+    return {
+      ok: true,
+      service: svc,
+      section: sec || null,
+      command: `adb ${args.join(" ")}`,
+      ...filtered,
+    };
+  }
+
+  async waitForUi(
+    serial,
+    {
+      id,
+      text,
+      desc,
+      hint,
+      exact,
+      state = "present",
+      timeoutMs = 10_000,
+      intervalMs = 500,
+      fast = false,
+    } = {}
+  ) {
+    if (!id && !text && !desc && !hint) {
+      throw new Error("wait_for_ui requires at least one selector: id, text, desc, or hint");
+    }
+    const targetState = state === "gone" ? "gone" : "present";
+    const timeout = Math.max(500, Math.min(60_000, Math.round(Number(timeoutMs) || 10_000)));
+    const interval = Math.max(150, Math.min(5000, Math.round(Number(intervalMs) || 500)));
+    const startedAt = Date.now();
+    const deadline = startedAt + timeout;
+    let attempts = 0;
+    let lastMatchCount = 0;
+    let lastMatches = [];
+    let lastMatchedBy = null;
+
+    while (true) {
+      attempts++;
+      try {
+        const ui = this.layoutInspector
+          ? await this.layoutInspector.inspect(serial, {
+              mode: "full",
+              strategy: fast ? "hybrid" : "full_wait",
+            })
+          : await this.describeUI(serial, { mode: "full" });
+        const allNodes = Array.isArray(ui.elements) ? ui.elements : [];
+        const res = matchUiElements(allNodes, { id, text, desc, hint, exact });
+        lastMatchCount = res.matches.length;
+        lastMatches = res.matches;
+        lastMatchedBy = res.matchedBy;
+
+        const satisfied = targetState === "present" ? lastMatchCount > 0 : lastMatchCount === 0;
+        if (satisfied) {
+          const runtimeState = await this.getDeviceRuntimeState(serial).catch(() => null);
+          return {
+            ok: true,
+            satisfied: true,
+            state: targetState,
+            elapsedMs: Date.now() - startedAt,
+            attempts,
+            matchCount: lastMatchCount,
+            matched: lastMatches[0] ? { ...summarizeUiNode(lastMatches[0]), matchedBy: lastMatchedBy } : null,
+            candidates: lastMatchCount > 1 ? lastMatches.slice(0, 5).map(summarizeUiNode) : undefined,
+            runtimeState,
+          };
+        }
+      } catch {
+        // Transient UI dump error during screen transition — retry until timeout
+      }
+
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) break;
+      await sleep(Math.min(interval, remaining));
+    }
+
+    const runtimeState = await this.getDeviceRuntimeState(serial).catch(() => null);
+    return {
+      ok: false,
+      satisfied: false,
+      timedOut: true,
+      state: targetState,
+      elapsedMs: Date.now() - startedAt,
+      attempts,
+      matchCount: lastMatchCount,
+      runtimeState,
+    };
+  }
+
+  async waitForLog(
+    serial,
+    {
+      buffer = "main",
+      packageName,
+      tag,
+      level = "V",
+      exactLevel = false,
+      grep,
+      regex,
+      excludeTag,
+      excludeGrep,
+      sinceSeconds,
+      fromNow = true,
+      timeoutMs = 10_000,
+      intervalMs = 500,
+      maxMatches = 20,
+    } = {}
+  ) {
+    if (!grep && !tag) {
+      throw new Error("wait_for_log requires at least grep or tag");
+    }
+    if (grep) compileSearchMatcher(grep, { regex });
+    if (excludeGrep) compileSearchMatcher(excludeGrep, { regex });
+
+    const timeout = Math.max(500, Math.min(60_000, Math.round(Number(timeoutMs) || 10_000)));
+    const interval = Math.max(200, Math.min(5000, Math.round(Number(intervalMs) || 500)));
+    const limit = Math.max(1, Math.min(100, Math.round(Number(maxMatches) || 20)));
+    const startedAt = Date.now();
+    const deadline = startedAt + timeout;
+
+    let sinceStr = undefined;
+    if (sinceSeconds === undefined && fromNow) {
+      const clk = await this.getDeviceClock(serial);
+      if (clk.formatted) sinceStr = clk.formatted;
+    }
+
+    let attempts = 0;
+    let lastMeta = null;
+
+    while (true) {
+      attempts++;
+      const res = await this.readLogs(serial, {
+        buffer,
+        packageName,
+        tag,
+        level,
+        exactLevel,
+        grep,
+        regex,
+        excludeTag,
+        excludeGrep,
+        sinceSeconds,
+        since: sinceStr,
+        lines: limit,
+      });
+      lastMeta = res;
+      if (res.lineCount > 0) {
+        return {
+          ok: true,
+          matched: true,
+          elapsedMs: Date.now() - startedAt,
+          attempts,
+          buffer: res.buffer,
+          matchCount: res.totalMatched,
+          returnedLines: res.lineCount,
+          resolvedPackage: res.resolvedPackage,
+          resolvedUid: res.resolvedUid,
+          matchedPids: res.matchedPids,
+          logs: res.logs,
+        };
+      }
+
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) break;
+      await sleep(Math.min(interval, remaining));
+    }
+
+    return {
+      ok: false,
+      matched: false,
+      timedOut: true,
+      elapsedMs: Date.now() - startedAt,
+      attempts,
+      buffer: lastMeta?.buffer || buffer,
+      totalScanned: lastMeta?.totalScanned ?? 0,
+      resolvedPackage: lastMeta?.resolvedPackage ?? null,
+      resolvedUid: lastMeta?.resolvedUid ?? null,
+      logs: "",
     };
   }
 

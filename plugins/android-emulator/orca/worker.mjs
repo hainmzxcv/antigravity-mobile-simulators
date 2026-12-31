@@ -36024,6 +36024,625 @@ function sleep(ms) {
 function escapeAdbInputText(str) {
   return String(str).replace(/ /g, "%s").replace(/([\\"'`$&|;<>()!*?[\]#~{}])/g, "\\$1");
 }
+var LOGCAT_TIME_LINE_RE = /^(\d{2}-\d{2})\s+(\d{2}:\d{2}:\d{2}\.\d{3})\s+([VDIWEFA])\/([^(]+?)\s*\(\s*(\d+)\):\s?(.*)$/;
+var LOG_PRIORITY_RANK = { V: 0, D: 1, I: 2, W: 3, E: 4, F: 5, A: 5 };
+var GENERIC_LAYOUT_ROLES = /* @__PURE__ */ new Set([
+  "FrameLayout",
+  "LinearLayout",
+  "RelativeLayout",
+  "ConstraintLayout",
+  "CoordinatorLayout",
+  "ViewGroup",
+  "View",
+  "DecorView",
+  "ContentFrameLayout",
+  "ActionBarOverlayLayout",
+  "FitWindowsLinearLayout",
+  "FitWindowsFrameLayout",
+  "ReactRootView",
+  "ReactViewGroup",
+  "Screen",
+  "ScreenStack",
+  "ScreenContainer",
+  "DrawerLayout",
+  "SwipeRefreshLayout",
+  "NestedScrollView"
+]);
+var GENERIC_FRAMEWORK_IDS = /* @__PURE__ */ new Set([
+  "android:id/content",
+  "content",
+  "action_bar_root",
+  "navigationBarBackground",
+  "statusBarBackground",
+  "decor_content_parent",
+  "action_bar_container",
+  "custom",
+  "parentPanel",
+  "contentPanel",
+  "topPanel",
+  "customPanel"
+]);
+var INTERACTIVE_ROLE_RE = /EditText|Button|ImageButton|Switch|CheckBox|RadioButton|ToggleButton|Tab|WebView|SeekBar|Spinner|FloatingActionButton|^<(input|button|a|select|textarea|summary|option)>$/i;
+function compileSearchMatcher(pattern, { regex } = {}) {
+  if (pattern === void 0 || pattern === null) return null;
+  const raw = String(pattern);
+  if (!raw) return null;
+  if (regex === false) {
+    const needle = raw.toLowerCase();
+    return {
+      mode: "literal",
+      test: (line) => String(line).toLowerCase().includes(needle)
+    };
+  }
+  try {
+    const re = new RegExp(raw, "i");
+    return {
+      mode: "regex",
+      test: (line) => re.test(String(line))
+    };
+  } catch (err) {
+    if (regex === true) {
+      throw new Error(`Invalid regex pattern "${raw}": ${err?.message || err}`);
+    }
+    const needle = raw.toLowerCase();
+    return {
+      mode: "literal-fallback",
+      test: (line) => String(line).toLowerCase().includes(needle)
+    };
+  }
+}
+function parseLogcatTimestampMs(dateStr, timeStr, refYear = (/* @__PURE__ */ new Date()).getFullYear()) {
+  const dm = /^(\d{2})-(\d{2})$/.exec(String(dateStr || "").trim());
+  const tm = /^(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,3}))?$/.exec(String(timeStr || "").trim());
+  if (!dm || !tm) return null;
+  const month = Number(dm[1]) - 1;
+  const day = Number(dm[2]);
+  const hour = Number(tm[1]);
+  const min = Number(tm[2]);
+  const sec = Number(tm[3]);
+  const ms = tm[4] ? Number(tm[4].padEnd(3, "0")) : 0;
+  return Date.UTC(refYear, month, day, hour, min, sec, ms);
+}
+function normalizeTagList(input) {
+  if (!input) return [];
+  const raw = Array.isArray(input) ? input : String(input).split(",");
+  return raw.map((t) => String(t || "").trim().toLowerCase()).filter(Boolean);
+}
+function filterLogcatLines(rawText, opts = {}) {
+  const {
+    level = "I",
+    exactLevel = false,
+    tag = null,
+    excludeTag = null,
+    grep = null,
+    regex = void 0,
+    excludeGrep = null,
+    since = null,
+    sinceSeconds = null,
+    referenceNowMs = null,
+    refYear = (/* @__PURE__ */ new Date()).getUTCFullYear(),
+    allowedPids = null,
+    packageMention = null,
+    lines = 220
+  } = opts;
+  const maxLines = Math.max(1, Math.min(1e3, Math.round(Number(lines) || 220)));
+  const lvl = /^[VDIWEF]$/i.test(String(level || "")) ? String(level).toUpperCase() : "I";
+  const minRank = LOG_PRIORITY_RANK[lvl] ?? 2;
+  const isExact = Boolean(exactLevel);
+  const includeTags = normalizeTagList(tag);
+  const excludeTags = normalizeTagList(excludeTag);
+  const grepMatcher = compileSearchMatcher(grep, { regex });
+  const excludeMatcher = compileSearchMatcher(excludeGrep, { regex });
+  const pidSet = allowedPids && allowedPids.length > 0 ? new Set(allowedPids.map(String)) : null;
+  const pkgNeedle = packageMention ? String(packageMention).toLowerCase() : null;
+  const rawRows = String(rawText || "").split(/\r?\n/).filter((r2) => r2.trim().length > 0 && !r2.startsWith("--------- beginning of"));
+  const totalScanned = rawRows.length;
+  let newestTsMs = null;
+  let newestDateStr = null;
+  const parsedRows = [];
+  let prevMeta = null;
+  for (const r2 of rawRows) {
+    const m2 = LOGCAT_TIME_LINE_RE.exec(r2);
+    if (m2) {
+      const tsMs = parseLogcatTimestampMs(m2[1], m2[2], refYear);
+      if (tsMs !== null && (newestTsMs === null || tsMs > newestTsMs)) {
+        newestTsMs = tsMs;
+        newestDateStr = m2[1];
+      }
+      const meta = {
+        raw: r2,
+        date: m2[1],
+        time: m2[2],
+        tsMs,
+        level: m2[3] === "A" ? "F" : m2[3],
+        tag: m2[4].trim(),
+        tagLower: m2[4].trim().toLowerCase(),
+        pid: m2[5],
+        msg: m2[6],
+        structured: true
+      };
+      prevMeta = meta;
+      parsedRows.push(meta);
+    } else {
+      parsedRows.push({
+        raw: r2,
+        date: prevMeta?.date || null,
+        time: prevMeta?.time || null,
+        tsMs: prevMeta?.tsMs ?? null,
+        level: prevMeta?.level || "I",
+        tag: prevMeta?.tag || "",
+        tagLower: prevMeta?.tagLower || "",
+        pid: prevMeta?.pid || null,
+        msg: r2,
+        structured: false
+      });
+    }
+  }
+  let cutoffMs = null;
+  if (typeof sinceSeconds === "number" && Number.isFinite(sinceSeconds) && sinceSeconds > 0) {
+    const anchor = referenceNowMs ?? newestTsMs;
+    if (anchor !== null) cutoffMs = anchor - sinceSeconds * 1e3;
+  } else if (since && String(since).trim()) {
+    const s = String(since).trim();
+    const fullM = /^(\d{2}-\d{2})\s+(\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?)$/.exec(s);
+    const timeOnlyM = /^(\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?)$/.exec(s);
+    if (fullM) {
+      cutoffMs = parseLogcatTimestampMs(fullM[1], fullM[2], refYear);
+    } else if (timeOnlyM && newestDateStr) {
+      cutoffMs = parseLogcatTimestampMs(newestDateStr, timeOnlyM[1], refYear);
+    }
+  }
+  let filtered = [];
+  let captureStack = 0;
+  for (const row of parsedRows) {
+    if (cutoffMs !== null && row.tsMs !== null) {
+      let rowTs = row.tsMs;
+      if (cutoffMs - rowTs > 180 * 86400 * 1e3) rowTs += 365 * 86400 * 1e3;
+      else if (rowTs - cutoffMs > 180 * 86400 * 1e3) rowTs -= 365 * 86400 * 1e3;
+      if (rowTs < cutoffMs) continue;
+    }
+    if (pidSet || pkgNeedle) {
+      if (row.tagLower === "adbd" && /adbd service requested 'shell,v2/i.test(row.msg)) continue;
+      const pidMatch = pidSet ? row.pid !== null && pidSet.has(row.pid) : false;
+      const textMatch = pkgNeedle ? row.raw.toLowerCase().includes(pkgNeedle) : false;
+      if (pidMatch || textMatch) {
+        if (textMatch) captureStack = 12;
+        else captureStack = 0;
+      } else if (pkgNeedle && captureStack > 0 && /AndroidRuntime|FATAL EXCEPTION|\sat\s+|Caused by:/i.test(row.raw)) {
+        captureStack--;
+      } else {
+        captureStack = 0;
+        continue;
+      }
+    }
+    if (includeTags.length > 0 && !includeTags.includes(row.tagLower)) continue;
+    if (excludeTags.length > 0 && excludeTags.includes(row.tagLower)) continue;
+    if (excludeMatcher && excludeMatcher.test(row.raw)) continue;
+    if (grepMatcher && !grepMatcher.test(row.raw)) continue;
+    filtered.push(row);
+  }
+  const levelCounts = { V: 0, D: 0, I: 0, W: 0, E: 0 };
+  for (const row of filtered) {
+    if (!row.structured) continue;
+    const lv = row.level === "F" ? "E" : row.level;
+    if (levelCounts[lv] !== void 0) levelCounts[lv]++;
+  }
+  const levelFiltered = filtered.filter((row) => {
+    const rank = LOG_PRIORITY_RANK[row.level] ?? 2;
+    if (isExact) {
+      if (lvl === "E" || lvl === "F") return row.level === "E" || row.level === "F";
+      return row.level === lvl;
+    }
+    return rank >= minRank;
+  });
+  const totalMatched = levelFiltered.length;
+  const sliced = levelFiltered.slice(-maxLines);
+  const truncated = totalMatched > sliced.length;
+  const matchedPidSet = /* @__PURE__ */ new Set();
+  for (const row of levelFiltered) {
+    if (row.pid) matchedPidSet.add(row.pid);
+  }
+  const text = sliced.map((r2) => r2.raw).join("\n").trim();
+  return {
+    totalScanned,
+    totalMatched,
+    lineCount: sliced.length,
+    truncated,
+    matchedPids: Array.from(matchedPidSet),
+    levelCounts,
+    logs: text
+  };
+}
+function summarizeUiNode(el) {
+  if (!el) return null;
+  const out = {
+    role: el.role,
+    className: el.className,
+    id: el.id,
+    shortId: el.shortId,
+    text: el.text,
+    desc: el.contentDesc,
+    hint: el.hint || el.placeholder,
+    bounds: { x: el.x, y: el.y, width: el.width, height: el.height },
+    x: el.cx,
+    y: el.cy
+  };
+  if (el.clickable) out.clickable = true;
+  if (el.focused) out.focused = true;
+  for (const k2 of Object.keys(out)) {
+    if (out[k2] === void 0) delete out[k2];
+  }
+  return out;
+}
+function matchUiElements(elements, { id, text, desc, hint, exact } = {}) {
+  const list = Array.isArray(elements) ? elements : [];
+  const hasId = id !== void 0 && id !== null && String(id) !== "";
+  const hasText = text !== void 0 && text !== null && String(text) !== "";
+  const hasDesc = desc !== void 0 && desc !== null && String(desc) !== "";
+  const hasHint = hint !== void 0 && hint !== null && String(hint) !== "";
+  if (!hasId && !hasText && !hasDesc && !hasHint) {
+    return { matches: [], tier: "none", matchedBy: null };
+  }
+  const sId = hasId ? String(id) : null;
+  const sText = hasText ? String(text) : null;
+  const sDesc = hasDesc ? String(desc) : null;
+  const sHint = hasHint ? String(hint) : null;
+  const lId = sId ? sId.toLowerCase() : null;
+  const lText = sText ? sText.toLowerCase() : null;
+  const lDesc = sDesc ? sDesc.toLowerCase() : null;
+  const lHint = sHint ? sHint.toLowerCase() : null;
+  const getHint = (el) => String(el.hint || el.placeholder || "");
+  const isInputLike = (el) => Boolean(el.hint || el.placeholder) || /EditText|AutoCompleteTextView|^<(input|textarea)>$/i.test(el.role || "");
+  const matchOne = (el, field, rawQ, lowerQ, mode) => {
+    if (field === "id") {
+      const fid = String(el.id || "");
+      const sid = String(el.shortId || (fid.includes(":id/") ? fid.split(":id/")[1] : fid));
+      if (mode === "exact_cs") return fid === rawQ || sid === rawQ;
+      if (mode === "exact_ci") return fid.toLowerCase() === lowerQ || sid.toLowerCase() === lowerQ;
+      return fid.toLowerCase().includes(lowerQ) || sid.toLowerCase().includes(lowerQ);
+    }
+    if (field === "text") {
+      const val = String(el.text || "");
+      if (mode === "exact_cs") return val === rawQ;
+      if (mode === "exact_ci") return val.toLowerCase() === lowerQ;
+      return val.toLowerCase().includes(lowerQ);
+    }
+    if (field === "desc") {
+      const val = String(el.contentDesc || "");
+      if (mode === "exact_cs") return val === rawQ;
+      if (mode === "exact_ci") return val.toLowerCase() === lowerQ;
+      return val.toLowerCase().includes(lowerQ);
+    }
+    if (field === "hint") {
+      const val = getHint(el);
+      if (!val) return false;
+      if (mode === "exact_cs") return val === rawQ;
+      if (mode === "exact_ci") return val.toLowerCase() === lowerQ;
+      return val.toLowerCase().includes(lowerQ);
+    }
+    return false;
+  };
+  const matchAll = (el, mode, textAgainstHint = false) => {
+    if (hasId && !matchOne(el, "id", sId, lId, mode)) return false;
+    if (hasDesc && !matchOne(el, "desc", sDesc, lDesc, mode)) return false;
+    if (hasHint && !matchOne(el, "hint", sHint, lHint, mode)) return false;
+    if (hasText) {
+      if (textAgainstHint) {
+        if (!isInputLike(el) || !matchOne(el, "hint", sText, lText, mode)) return false;
+      } else if (!matchOne(el, "text", sText, lText, mode)) {
+        return false;
+      }
+    }
+    return true;
+  };
+  const activeFields = [hasId && "id", hasText && "text", hasDesc && "desc", hasHint && "hint"].filter(Boolean);
+  const labelFor = (suffix, viaHint = false) => viaHint ? `${activeFields.map((f2) => f2 === "text" ? "hint" : f2).join("+")}:${suffix}` : `${activeFields.join("+")}:${suffix}`;
+  let hits = list.filter((el) => matchAll(el, "exact_cs", false));
+  if (hits.length > 0) return { matches: hits, tier: "exact", matchedBy: labelFor("exact") };
+  hits = list.filter((el) => matchAll(el, "exact_ci", false));
+  if (hits.length > 0) return { matches: hits, tier: "exact_ci", matchedBy: labelFor("exact_ci") };
+  if (hasText && !hasHint) {
+    hits = list.filter((el) => matchAll(el, "exact_cs", true));
+    if (hits.length > 0) return { matches: hits, tier: "hint_exact", matchedBy: labelFor("exact", true) };
+    hits = list.filter((el) => matchAll(el, "exact_ci", true));
+    if (hits.length > 0) return { matches: hits, tier: "hint_exact_ci", matchedBy: labelFor("exact_ci", true) };
+  }
+  if (exact !== true) {
+    hits = list.filter((el) => matchAll(el, "substr", false));
+    if (hits.length > 0) return { matches: hits, tier: "substring", matchedBy: labelFor("substring") };
+    if (hasText && !hasHint) {
+      hits = list.filter((el) => matchAll(el, "substr", true));
+      if (hits.length > 0) return { matches: hits, tier: "hint_substring", matchedBy: labelFor("substring", true) };
+    }
+  }
+  return { matches: [], tier: "none", matchedBy: null };
+}
+function detectTapOcclusion(allNodes, targetNode, tx, ty, display = null) {
+  if (!Array.isArray(allNodes) || !targetNode || targetNode.index === void 0) return null;
+  const byIdx = /* @__PURE__ */ new Map();
+  for (const n of allNodes) byIdx.set(n.index, n);
+  const isDescendantOf = (node, ancestorIdx) => {
+    let p2 = node.parentIndex;
+    let guard = 0;
+    while (p2 !== null && p2 !== void 0 && guard++ < 80) {
+      if (p2 === ancestorIdx) return true;
+      p2 = byIdx.get(p2)?.parentIndex;
+    }
+    return false;
+  };
+  const displayArea = display && display.width > 0 && display.height > 0 ? display.width * display.height : 1080 * 2400;
+  const blockers = [];
+  for (const other of allNodes) {
+    if (other.index <= targetNode.index) continue;
+    if (tx < other.x || tx > other.x + other.width || ty < other.y || ty > other.y + other.height) continue;
+    if (isDescendantOf(other, targetNode.index)) continue;
+    if (isDescendantOf(targetNode, other.index)) continue;
+    const area = other.width * other.height;
+    if (area <= 0 || area >= displayArea * 0.85) continue;
+    const looksOverlay = other.clickable || Boolean(other.text || other.contentDesc) || /Banner|Toast|Snackbar|Overlay|Dialog|Popup|StatusBar|Alert|Diagnostic/i.test(
+      `${other.id || ""} ${other.className || ""} ${other.role || ""}`
+    );
+    if (!looksOverlay) continue;
+    blockers.push(other);
+  }
+  if (blockers.length === 0) return null;
+  blockers.sort((a, b) => b.index - a.index || a.width * a.height - b.width * b.height);
+  return summarizeUiNode(blockers[0]);
+}
+function isMeaningfulCompactNode(n) {
+  if (!n) return false;
+  const hasContent = Boolean(n.text || n.contentDesc || n.hint || n.placeholder || n.href || n.testId);
+  const hasInteractiveState = Boolean(
+    n.clickable || n.longClickable || n.scrollable || n.checkable || n.checked || n.focused || n.selected
+  );
+  if (hasContent || hasInteractiveState) return true;
+  if (INTERACTIVE_ROLE_RE.test(n.role || "")) return true;
+  const sid = n.shortId || "";
+  const fid = n.id || "";
+  if (fid && !GENERIC_FRAMEWORK_IDS.has(fid) && !GENERIC_FRAMEWORK_IDS.has(sid) && !GENERIC_LAYOUT_ROLES.has(n.role)) {
+    return true;
+  }
+  return false;
+}
+function isInteractiveUiNode(n) {
+  return Boolean(
+    n.clickable || n.longClickable || n.scrollable || n.checkable || n.focused || INTERACTIVE_ROLE_RE.test(n.role || "")
+  );
+}
+function escQuote(s, maxLen = 100) {
+  const clean = String(s || "").replace(/\r?\n/g, "\\n").trim();
+  const clipped = clean.length > maxLen ? `${clean.slice(0, maxLen)}\u2026` : clean;
+  return JSON.stringify(clipped);
+}
+function formatCompactUi(res, { deviceName, serial, format = "tree", interactiveOnly = false, query = null, maxNodes = 150, runtimeState = null } = {}) {
+  const sourceNodes = Array.isArray(res?.allNodes) ? res.allNodes : Array.isArray(res?.elements) ? res.elements : [];
+  let filtered = sourceNodes.filter(isMeaningfulCompactNode);
+  if (filtered.length === 0 && sourceNodes.length > 0 && !interactiveOnly && !query) {
+    filtered = sourceNodes;
+  }
+  if (interactiveOnly) {
+    filtered = filtered.filter(isInteractiveUiNode);
+  }
+  if (query && String(query).trim()) {
+    const matcher = compileSearchMatcher(String(query).trim());
+    filtered = filtered.filter((n) => {
+      const hay = [n.id, n.shortId, n.text, n.contentDesc, n.hint, n.placeholder, n.role, n.className, n.testId].filter(Boolean).join(" ");
+      return matcher.test(hay);
+    });
+  }
+  const limit = Math.max(10, Math.min(500, Math.round(Number(maxNodes) || 150)));
+  const totalMatched = filtered.length;
+  const shown = filtered.slice(0, limit);
+  const truncated = totalMatched > shown.length;
+  const display = res?.display || {};
+  const meta = res?.inspectMeta || {};
+  if (format === "json") {
+    const compactEls = shown.map((n) => {
+      const item = { role: n.role };
+      if (n.shortId || n.id) item.id = n.shortId || n.id;
+      if (n.id && n.shortId && n.id !== n.shortId) item.fullId = n.id;
+      if (n.text) item.text = n.text;
+      if (n.contentDesc) item.desc = n.contentDesc;
+      if (n.hint || n.placeholder) item.hint = n.hint || n.placeholder;
+      if (n.testId) item.testId = n.testId;
+      item.b = [n.x, n.y, n.width, n.height];
+      item.c = [n.cx, n.cy];
+      if (n.clickable) item.clickable = true;
+      if (n.longClickable) item.longClickable = true;
+      if (n.scrollable) item.scrollable = true;
+      if (n.checkable) item.checkable = true;
+      if (n.checked) item.checked = true;
+      if (n.focused) item.focused = true;
+      if (n.selected) item.selected = true;
+      if (n.enabled === false) item.disabled = true;
+      if (n.source === "webview") item.source = "webview";
+      return item;
+    });
+    const envelope = {
+      device: deviceName,
+      serial,
+      appPackage: res?.appPackage || runtimeState?.foregroundPackage || null,
+      display: {
+        width: display.width,
+        height: display.height,
+        density: display.density,
+        orientation: display.orientation
+      },
+      ...runtimeState ? {
+        screenOn: runtimeState.screenOn,
+        keyguardLocked: runtimeState.keyguardLocked,
+        foregroundActivity: runtimeState.foregroundActivity
+      } : {},
+      elementCount: shown.length,
+      totalMatched,
+      truncated,
+      ...meta.source ? { source: meta.source, elapsedMs: meta.elapsedMs } : {}
+    };
+    const headerJson = JSON.stringify(envelope);
+    const elLines = compactEls.map((el) => `  ${JSON.stringify(el)}`).join(",\n");
+    return `${headerJson.slice(0, -1)},
+"elements": [
+${elLines}
+]}`;
+  }
+  const headerParts = [
+    `Device: ${deviceName || serial || "Android"}${serial ? ` (${serial})` : ""}`,
+    display.width && display.height ? `${display.width}x${display.height} ${display.orientation || "portrait"}` : null,
+    `pkg=${res?.appPackage || runtimeState?.foregroundPackage || "unknown"}`,
+    runtimeState ? `screenOn=${runtimeState.screenOn} locked=${runtimeState.keyguardLocked}` : null,
+    `nodes=${shown.length}/${totalMatched}${truncated ? " (truncated)" : ""}`,
+    meta.source ? `${meta.source} ${meta.elapsedMs ?? 0}ms` : null
+  ].filter(Boolean);
+  const lines = [headerParts.join(" | ")];
+  if (runtimeState?.foregroundActivity) {
+    lines.push(`Activity: ${runtimeState.foregroundActivity}`);
+  }
+  if (shown.length === 0) {
+    lines.push("(no matching UI elements)");
+    return lines.join("\n");
+  }
+  for (let i = 0; i < shown.length; i++) {
+    const n = shown[i];
+    const parts = [`[${i}]`, n.role || "View"];
+    if (n.shortId || n.id) parts.push(`id=${n.shortId || n.id}`);
+    if (n.text) parts.push(`text=${escQuote(n.text)}`);
+    if (n.contentDesc) parts.push(`desc=${escQuote(n.contentDesc)}`);
+    if (n.hint || n.placeholder) parts.push(`hint=${escQuote(n.hint || n.placeholder)}`);
+    if (n.testId) parts.push(`testId=${escQuote(n.testId, 60)}`);
+    parts.push(`@(${n.cx},${n.cy})`);
+    parts.push(`[${n.x},${n.y},${n.width},${n.height}]`);
+    const flags = [];
+    if (n.clickable) flags.push("clickable");
+    if (n.longClickable) flags.push("longClick");
+    if (n.scrollable) flags.push("scrollable");
+    if (n.checkable) flags.push(n.checked ? "checked" : "checkable");
+    if (n.focused) flags.push("focused");
+    if (n.selected) flags.push("selected");
+    if (n.enabled === false) flags.push("disabled");
+    if (n.source === "webview") flags.push("web");
+    if (flags.length > 0) parts.push(flags.join(","));
+    lines.push(parts.join(" "));
+  }
+  return lines.join("\n");
+}
+function parseDeviceRuntimeState(stdout) {
+  const text = String(stdout || "");
+  let wakefulness = "Unknown";
+  const wakeM = /mWakefulness=([A-Za-z]+)/.exec(text);
+  if (wakeM) wakefulness = wakeM[1];
+  const dispM = /Display Power:\s*state=([A-Z_]+)/.exec(text);
+  let screenOn = true;
+  if (wakeM) {
+    screenOn = wakefulness === "Awake";
+  } else if (dispM) {
+    screenOn = dispM[1] === "ON";
+    wakefulness = screenOn ? "Awake" : dispM[1];
+  }
+  let keyguardLocked = false;
+  const kgBoolPatterns = [
+    /isStatusBarKeyguard=(true|false)/i,
+    /mShowingLockscreen=(true|false)/i,
+    /mDreamingLockscreen=(true|false)/i,
+    /keyguardShowing=(true|false)/i,
+    /KeyguardServiceDelegate[\s\S]{0,180}?\bshowing=(true|false)/i
+  ];
+  for (const re of kgBoolPatterns) {
+    const m2 = re.exec(text);
+    if (m2 && m2[1].toLowerCase() === "true") {
+      keyguardLocked = true;
+      break;
+    }
+  }
+  let foregroundPackage = null;
+  let foregroundActivity = null;
+  const actPatterns = [
+    /topResumedActivity=ActivityRecord\{[^\n]*?\s+([a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)+\/[^\s}]+)/,
+    /mResumedActivity:\s*ActivityRecord\{[^\n]*?\s+([a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)+\/[^\s}]+)/,
+    /ResumedActivity:\s*ActivityRecord\{[^\n]*?\s+([a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)+\/[^\s}]+)/,
+    /mCurrentFocus=Window\{[^\n]*?\s+([a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)+\/[^\s}]+)/,
+    /mFocusedApp=ActivityRecord\{[^\n]*?\s+([a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)+\/[^\s}]+)/
+  ];
+  for (const re of actPatterns) {
+    const m2 = re.exec(text);
+    if (m2?.[1] && !m2[1].startsWith("NotificationShade")) {
+      foregroundActivity = m2[1];
+      foregroundPackage = m2[1].split("/")[0];
+      break;
+    }
+  }
+  if (!keyguardLocked && /mCurrentFocus=Window\{[^\n]*(?:Keyguard|Bouncer)/i.test(text)) {
+    keyguardLocked = true;
+  }
+  return {
+    wakefulness,
+    screenOn,
+    keyguardLocked,
+    foregroundPackage,
+    foregroundActivity
+  };
+}
+function filterDumpsysOutput(stdout, { packageName = null, grep = null, regex = void 0, contextLines = 0, maxLines = 200, tail = false } = {}) {
+  const allLines = String(stdout || "").split(/\r?\n/);
+  const totalLines = allLines.length;
+  let working = allLines;
+  if (packageName && String(packageName).trim()) {
+    const pkgNeedle = String(packageName).trim().toLowerCase();
+    const kept = [];
+    let blockIndent = null;
+    let remainingChildLines = 0;
+    for (let i = 0; i < working.length; i++) {
+      const line = working[i];
+      const indent = line.length - line.trimStart().length;
+      if (line.toLowerCase().includes(pkgNeedle)) {
+        kept.push(line);
+        if (blockIndent === null || indent <= blockIndent) {
+          blockIndent = indent;
+        }
+        remainingChildLines = 60;
+      } else if (blockIndent !== null && remainingChildLines > 0) {
+        if (line.trim().length > 0 && indent > blockIndent) {
+          kept.push(line);
+          remainingChildLines--;
+        } else {
+          blockIndent = null;
+          remainingChildLines = 0;
+        }
+      }
+    }
+    working = kept;
+  }
+  if (grep && String(grep).trim()) {
+    const matcher = compileSearchMatcher(String(grep).trim(), { regex });
+    const ctx = Math.max(0, Math.min(20, Math.round(Number(contextLines) || 0)));
+    const includeIdx = /* @__PURE__ */ new Set();
+    for (let i = 0; i < working.length; i++) {
+      if (matcher.test(working[i])) {
+        const start = Math.max(0, i - ctx);
+        const end = Math.min(working.length - 1, i + ctx);
+        for (let j2 = start; j2 <= end; j2++) includeIdx.add(j2);
+      }
+    }
+    const sorted = Array.from(includeIdx).sort((a, b) => a - b);
+    const out = [];
+    let prev = -2;
+    for (const idx of sorted) {
+      if (ctx > 0 && prev >= 0 && idx > prev + 1) out.push("--");
+      out.push(working[idx]);
+      prev = idx;
+    }
+    working = out;
+  }
+  const limit = Math.max(10, Math.min(800, Math.round(Number(maxLines) || 200)));
+  const matchedLines = working.length;
+  const sliced = tail ? working.slice(-limit) : working.slice(0, limit);
+  return {
+    totalLines,
+    matchedLines,
+    returnedLines: sliced.length,
+    truncated: matchedLines > sliced.length,
+    output: sliced.join("\n").trim()
+  };
+}
 function buildChromeProfile({ name = "", width = 1080, height = 2400, density = 420 } = {}) {
   const lower = String(name).toLowerCase();
   const minDim = Math.min(width, height);
@@ -36048,6 +36667,7 @@ function buildChromeProfile({ name = "", width = 1080, height = 2400, density = 
 var AndroidManager = class {
   constructor() {
     this.activeId = null;
+    this.streamServer = null;
     this.displayCache = /* @__PURE__ */ new Map();
     this.recordings = /* @__PURE__ */ new Map();
     this.notifShadeState = /* @__PURE__ */ new Map();
@@ -36312,7 +36932,7 @@ var AndroidManager = class {
       })
     );
   }
-  async listDevices({ onlyRunning = false } = {}) {
+  async listDevices({ onlyRunning = false, includeState = false } = {}) {
     const [avds, running] = await Promise.all([this.listAvds(), this.listAdbDevices()]);
     const avdByName = new Map(avds.map((a) => [a.avdName, a]));
     const matchedAvds = /* @__PURE__ */ new Set();
@@ -36383,6 +37003,21 @@ var AndroidManager = class {
     if (!this.activeId || !devices.some((d2) => d2.id === this.activeId)) {
       const preferred = devices.find((d2) => d2.state === "Running") || devices.find((d2) => d2.isRunning) || devices.find((d2) => d2.isBooting) || devices[0] || null;
       this.activeId = preferred ? preferred.id : null;
+    }
+    if (includeState) {
+      await Promise.all(
+        devices.filter((d2) => d2.serial && d2.isRunning).map(async (d2) => {
+          try {
+            const st = await this.getDeviceRuntimeState(d2.serial);
+            d2.screenOn = st.screenOn;
+            d2.keyguardLocked = st.keyguardLocked;
+            d2.wakefulness = st.wakefulness;
+            d2.foregroundPackage = st.foregroundPackage;
+            d2.foregroundActivity = st.foregroundActivity;
+          } catch {
+          }
+        })
+      );
     }
     return devices;
   }
@@ -36647,9 +37282,13 @@ var AndroidManager = class {
     this.displayCache.set(serial, { ts: Date.now(), info });
     return info;
   }
-  async captureScreenshot(serial, { format = "png", savePath, maxWidth = 820 } = {}) {
-    const display = await this.getDisplayInfo(serial, { forceRefresh: true });
+  async captureScreenshot(serial, { format = "png", savePath, maxWidth = 820, quality = 75, includeState = false } = {}) {
+    const [display, runtimeState] = await Promise.all([
+      this.getDisplayInfo(serial, { forceRefresh: true }),
+      includeState ? this.getDeviceRuntimeState(serial).catch(() => null) : Promise.resolve(null)
+    ]);
     const fmt = format === "jpeg" ? "jpeg" : "png";
+    const q = Math.max(10, Math.min(100, Math.round(Number(quality) || 75)));
     const tmpPng = path2.join(
       os2.tmpdir(),
       `agy-android-shot-${Date.now()}-${Math.random().toString(36).slice(2)}.png`
@@ -36667,30 +37306,54 @@ var AndroidManager = class {
       if (savePath) {
         await fs2.mkdir(path2.dirname(savePath), { recursive: true });
         if (savePath.toLowerCase().endsWith(".jpg") || savePath.toLowerCase().endsWith(".jpeg")) {
-          await runCmd("sips", ["-s", "format", "jpeg", tmpPng, "--out", savePath], { timeout: 1e4 });
+          await runCmd("sips", ["-s", "format", "jpeg", "-s", "formatOptions", String(q), tmpPng, "--out", savePath], {
+            timeout: 1e4
+          }).catch(async () => {
+            await fs2.copyFile(tmpPng, savePath);
+          });
         } else {
           await fs2.copyFile(tmpPng, savePath);
         }
       }
       let readPath = tmpPng;
+      let actualMime = "image/png";
       if (maxWidth && maxWidth > 0 || fmt === "jpeg") {
         const sipsArgs = [];
-        if (fmt === "jpeg") sipsArgs.push("-s", "format", "jpeg", "-s", "formatOptions", "82");
-        if (maxWidth && maxWidth > 0) sipsArgs.push("-Z", String(maxWidth));
+        if (fmt === "jpeg") sipsArgs.push("-s", "format", "jpeg", "-s", "formatOptions", String(q));
+        if (maxWidth && maxWidth > 0) sipsArgs.push("-Z", String(Math.round(maxWidth)));
         sipsArgs.push(tmpPng, "--out", outTmp);
         try {
           await runCmd("sips", sipsArgs, { timeout: 1e4 });
           readPath = outTmp;
+          actualMime = fmt === "jpeg" ? "image/jpeg" : "image/png";
         } catch {
-          readPath = tmpPng;
+          try {
+            const ffArgs = ["-y", "-i", tmpPng];
+            if (maxWidth && maxWidth > 0) {
+              const mw = Math.round(maxWidth);
+              ffArgs.push("-vf", `scale='min(${mw},iw)':'min(${mw},ih)':force_original_aspect_ratio=decrease`);
+            }
+            if (fmt === "jpeg") {
+              const qScale = Math.max(2, Math.min(31, Math.round(31 - q / 100 * 29)));
+              ffArgs.push("-q:v", String(qScale));
+            }
+            ffArgs.push(outTmp);
+            await runCmd("ffmpeg", ffArgs, { timeout: 1e4 });
+            readPath = outTmp;
+            actualMime = fmt === "jpeg" ? "image/jpeg" : "image/png";
+          } catch {
+            readPath = tmpPng;
+            actualMime = "image/png";
+          }
         }
       }
       const data = await fs2.readFile(readPath);
       return {
         base64: data.toString("base64"),
-        mimeType: readPath === outTmp && fmt === "jpeg" ? "image/jpeg" : "image/png",
+        mimeType: actualMime,
         byteLength: data.length,
         display,
+        runtimeState,
         savedPath: savePath || null
       };
     } finally {
@@ -36729,6 +37392,7 @@ var AndroidManager = class {
         const shortId = resourceId.includes(":id/") ? resourceId.split(":id/")[1] : resourceId;
         const text = attrs.text || "";
         const contentDesc = attrs["content-desc"] || "";
+        const hint = attrs.hint || "";
         const cls = attrs.class || "";
         const role = shortClassName(cls);
         const clickable = attrs.clickable === "true";
@@ -36748,9 +37412,10 @@ var AndroidManager = class {
           className: cls,
           id: resourceId || void 0,
           shortId: shortId || void 0,
-          label: text || contentDesc || void 0,
+          label: text || contentDesc || hint || void 0,
           text: text || void 0,
           contentDesc: contentDesc || void 0,
+          hint: hint || void 0,
           packageName: attrs.package || void 0,
           clickable,
           longClickable,
@@ -36774,9 +37439,7 @@ var AndroidManager = class {
       }
     }
     const appPkg = nodes.find((n) => n.packageName && n.packageName !== "com.android.systemui")?.packageName || nodes[0]?.packageName || void 0;
-    const compact = nodes.filter(
-      (n) => n.text || n.contentDesc || n.id || n.clickable || n.scrollable || n.checkable || n.focused || /EditText|Button|ImageButton|Switch|CheckBox|RadioButton|Tab|WebView/i.test(n.role)
-    );
+    const compact = nodes.filter(isMeaningfulCompactNode);
     const effectiveList = compact.length > 0 ? compact : nodes;
     return {
       appPackage: appPkg,
@@ -36839,37 +37502,68 @@ var AndroidManager = class {
       elements: parsed.elements
     };
   }
-  async tap(serial, { x, y, id, text, desc, count = 1, hold = 0 } = {}) {
+  async tap(serial, { x, y, id, text, desc, hint, exact, index, strict = false, count = 1, hold = 0 } = {}) {
     let tx = x;
     let ty = y;
     let matched = null;
+    let matchCount = void 0;
+    let matchedBy = void 0;
+    let ambiguous = void 0;
+    let candidates = void 0;
+    let occludedBy = void 0;
+    const warnings = [];
     if (tx === void 0 || ty === void 0) {
-      if (!id && !text && !desc) {
-        throw new Error("tap requires either (x, y) coordinates or one of id, text, desc");
+      if (!id && !text && !desc && !hint) {
+        throw new Error("tap requires either (x, y) coordinates or one of id, text, desc, hint");
       }
-      const ui = this.layoutInspector ? await this.layoutInspector.inspect(serial, { mode: "compact", strategy: "full_wait" }) : await this.describeUI(serial, { mode: "compact" });
-      const qId = id ? String(id).toLowerCase() : null;
-      const qText = text ? String(text).toLowerCase() : null;
-      const qDesc = desc ? String(desc).toLowerCase() : null;
-      matched = ui.elements.find((el) => {
-        if (qId && !(el.id?.toLowerCase() === qId || el.shortId?.toLowerCase() === qId || el.id?.toLowerCase().includes(qId))) {
-          return false;
-        }
-        if (qText && !(el.text?.toLowerCase() === qText || el.text?.toLowerCase().includes(qText))) {
-          return false;
-        }
-        if (qDesc && !(el.contentDesc?.toLowerCase() === qDesc || el.contentDesc?.toLowerCase().includes(qDesc))) {
-          return false;
-        }
-        return true;
-      }) || null;
-      if (!matched) {
+      const ui = this.layoutInspector ? await this.layoutInspector.inspect(serial, { mode: "full", strategy: "full_wait" }) : await this.describeUI(serial, { mode: "full" });
+      const allNodes = Array.isArray(ui.elements) ? ui.elements : [];
+      const { matches, matchedBy: mBy } = matchUiElements(allNodes, { id, text, desc, hint, exact });
+      matchCount = matches.length;
+      matchedBy = mBy;
+      if (matchCount === 0) {
+        const state = await this.getDeviceRuntimeState(serial).catch(() => null);
+        const stateHint = state ? ` [screenOn=${state.screenOn}, keyguardLocked=${state.keyguardLocked}, foreground=${state.foregroundActivity || state.foregroundPackage || "unknown"}]` : "";
         throw new Error(
-          `No UI element found matching ${JSON.stringify({ id, text, desc })}`
+          `No UI element found matching ${JSON.stringify({ id, text, desc, hint, exact })}${stateHint}`
         );
+      }
+      if (index !== void 0 && index !== null) {
+        const idx = Math.trunc(Number(index));
+        if (!Number.isInteger(idx) || idx < 0 || idx >= matchCount) {
+          throw new Error(
+            `Selector index ${index} out of range (matchCount=${matchCount}). Candidates: ${JSON.stringify(
+              matches.slice(0, 6).map(summarizeUiNode)
+            )}`
+          );
+        }
+        matched = matches[idx];
+      } else if (matchCount > 1) {
+        ambiguous = true;
+        candidates = matches.slice(0, 6).map(summarizeUiNode);
+        if (strict) {
+          throw new Error(
+            `Ambiguous tap selector (matchCount=${matchCount}, matchedBy=${matchedBy}). Pass index, exact: true, or a more specific selector. Candidates: ${JSON.stringify(
+              candidates
+            )}`
+          );
+        }
+        matched = matches[0];
+        warnings.push(
+          `Multiple elements matched (${matchCount} via ${matchedBy}); tapped index 0. Pass index, exact: true, or strict: true to disambiguate.`
+        );
+      } else {
+        matched = matches[0];
       }
       tx = matched.cx;
       ty = matched.cy;
+      const blocker = detectTapOcclusion(allNodes, matched, tx, ty, ui.display);
+      if (blocker) {
+        occludedBy = blocker;
+        warnings.push(
+          `Tap point (${tx}, ${ty}) may be covered by an overlapping element (${blocker.role}${blocker.id ? ` id=${blocker.id}` : ""}${blocker.text ? ` text=${JSON.stringify(blocker.text)}` : ""}).`
+        );
+      }
     }
     const rx = Math.round(Number(tx));
     const ry = Math.round(Number(ty));
@@ -36883,7 +37577,16 @@ var AndroidManager = class {
         if (i + 1 < n) await sleep(80);
       }
     }
-    return { ok: true, x: rx, y: ry, matched: matched ? { role: matched.role, id: matched.id, text: matched.text } : void 0 };
+    const out = { ok: true, x: rx, y: ry };
+    if (matchCount !== void 0) out.matchCount = matchCount;
+    if (matched) {
+      out.matched = { ...summarizeUiNode(matched), matchedBy };
+    }
+    if (ambiguous) out.ambiguous = true;
+    if (candidates) out.candidates = candidates;
+    if (occludedBy) out.occludedBy = occludedBy;
+    if (warnings.length > 0) out.warning = warnings.join(" ");
+    return out;
   }
   async swipe(serial, opts = {}) {
     const { gesture, startX, startY, endX, endY, duration: duration3 = 0.25 } = opts;
@@ -36958,7 +37661,43 @@ var AndroidManager = class {
     ]);
     return { ok: true, startX: Math.round(sx), startY: Math.round(sy), endX: Math.round(ex), endY: Math.round(ey), durationMs: ms };
   }
-  async typeText(serial, { text, key, keycode, clearFirst = false, pressEnter = false } = {}) {
+  async _tryAdbCmdClipboard(serial, text) {
+    const safe = String(text ?? "");
+    const variants = [
+      ["shell", "cmd", "clipboard", "set", "text", safe],
+      ["shell", "cmd", "clipboard", "set-text", safe]
+    ];
+    for (const args of variants) {
+      try {
+        const { stdout, stderr } = await this.adb(serial, args, { timeout: 5e3 });
+        const combined = `${stdout || ""}
+${stderr || ""}`;
+        if (!/Unknown command|No shell command|Can't find service|Exception|Error|Usage:/i.test(combined)) {
+          return true;
+        }
+      } catch {
+      }
+    }
+    return false;
+  }
+  async _tryAdbKeyboardInput(serial, text) {
+    try {
+      const { stdout } = await this.adb(serial, ["shell", "settings", "get", "secure", "default_input_method"], {
+        timeout: 3e3
+      });
+      if (!/adbkeyboard/i.test(stdout || "")) return false;
+      const b64 = Buffer.from(String(text ?? ""), "utf8").toString("base64");
+      await this.adb(serial, ["shell", "am", "broadcast", "-a", "ADB_INPUT_B64", "--es", "msg", b64], {
+        timeout: 5e3
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  async typeText(serial, { text, key, keycode, clearFirst = false, pressEnter = false, method = "auto" } = {}) {
+    let methodUsed = null;
+    let warning = void 0;
     if (clearFirst) {
       await this.adb(serial, ["shell", "input", "keycombination", "113", "29"]).catch(() => {
       });
@@ -36967,12 +37706,49 @@ var AndroidManager = class {
     }
     if (text !== void 0 && text !== "") {
       const s = String(text);
-      if (/^[\x20-\x7e]+$/.test(s)) {
-        await this.adb(serial, ["shell", "input", "text", escapeAdbInputText(s)]);
+      const isAscii = /^[\x20-\x7e]+$/.test(s);
+      const preferPaste = method === "paste" || method !== "keys" && (s.length > 1 || !isAscii);
+      if (preferPaste) {
+        let pasted = false;
+        if (this.streamServer) {
+          try {
+            const r2 = await this.streamServer.setClipboard(serial, s, true);
+            methodUsed = r2.method || "scrcpy-paste";
+            pasted = true;
+          } catch {
+          }
+        }
+        if (!pasted && await this._tryAdbCmdClipboard(serial, s)) {
+          await sleep(60);
+          await this.adb(serial, ["shell", "input", "keyevent", "279"]);
+          methodUsed = "cmd-clipboard-paste";
+          pasted = true;
+        }
+        if (!pasted && await this._tryAdbKeyboardInput(serial, s)) {
+          methodUsed = "adbkeyboard";
+          pasted = true;
+        }
+        if (!pasted) {
+          if (method === "paste" || !isAscii) {
+            throw new Error(
+              "Deterministic clipboard paste failed (scrcpy-server and `cmd clipboard` unavailable). Install scrcpy (`brew install scrcpy`) or enable USB debugging (Security settings) on the device, or pass method='keys' for raw ASCII key events."
+            );
+          }
+          await this.adb(serial, ["shell", "input", "text", escapeAdbInputText(s)]);
+          methodUsed = "keys-fallback";
+          warning = "Clipboard paste transport unavailable; fell back to `input text` key events (active Telex/VNI IME may transform ASCII sequences).";
+        }
       } else {
-        await this.setClipboard(serial, s);
-        await sleep(60);
-        await this.adb(serial, ["shell", "input", "keyevent", "279"]);
+        if (!isAscii) {
+          throw new Error("method='keys' only supports printable ASCII. Use method='auto' or method='paste' for Unicode text.");
+        }
+        const activeStream = this.streamServer?.streams?.get(serial);
+        if (activeStream && activeStream.sendText(s, { method: "keys" })) {
+          methodUsed = "scrcpy-keys";
+        } else {
+          await this.adb(serial, ["shell", "input", "text", escapeAdbInputText(s)]);
+          methodUsed = "adb-keys";
+        }
       }
     }
     if (key !== void 0 || keycode !== void 0) {
@@ -36981,27 +37757,35 @@ var AndroidManager = class {
         throw new Error(`Unknown Android key "${key}".`);
       }
       await this.adb(serial, ["shell", "input", "keyevent", String(code)]);
+      if (!methodUsed) methodUsed = "keyevent";
     }
     if (pressEnter) {
       await this.adb(serial, ["shell", "input", "keyevent", "66"]);
     }
-    return { ok: true };
+    const res = { ok: true };
+    if (methodUsed) res.methodUsed = methodUsed;
+    if (warning) res.warning = warning;
+    return res;
   }
   async setClipboard(serial, text) {
     const safe = String(text ?? "");
-    try {
-      await this.adb(serial, ["shell", "cmd", "clipboard", "set", "text", safe], { timeout: 5e3 });
-      return { ok: true, method: "cmd-clipboard" };
-    } catch {
-      const escaped = safe.replace(/'/g, "'\\''");
-      await this.adb(
-        serial,
-        ["shell", `am broadcast -a clipper.set -e text '${escaped}' >/dev/null 2>&1 || true`],
-        { timeout: 5e3 }
-      ).catch(() => {
-      });
-      return { ok: true, method: "fallback" };
+    if (this.streamServer) {
+      try {
+        return await this.streamServer.setClipboard(serial, safe, false);
+      } catch {
+      }
     }
+    if (await this._tryAdbCmdClipboard(serial, safe)) {
+      return { ok: true, method: "cmd-clipboard" };
+    }
+    const escaped = safe.replace(/'/g, "'\\''");
+    await this.adb(
+      serial,
+      ["shell", `am broadcast -a clipper.set -e text '${escaped}' >/dev/null 2>&1 || true`],
+      { timeout: 5e3 }
+    ).catch(() => {
+    });
+    return { ok: true, method: "fallback" };
   }
   async isNotificationShadeOpen(serial) {
     try {
@@ -37056,6 +37840,21 @@ var AndroidManager = class {
       await this.adb(serial, ["shell", "cmd", "statusbar", "collapse"]);
       this.notifShadeState.set(serial, false);
       return { ok: true, button: b, expanded: false };
+    }
+    if (b === "wake" || b === "wakeup") {
+      await this.adb(serial, ["shell", "input", "keyevent", "224"]);
+      const state = await this.getDeviceRuntimeState(serial).catch(() => null);
+      return { ok: true, button: "wake", keycode: 224, idempotent: true, ...state || {} };
+    }
+    if (b === "unlock") {
+      await this.adb(serial, ["shell", "input keyevent 224; wm dismiss-keyguard 2>/dev/null || true"]);
+      const state = await this.getDeviceRuntimeState(serial).catch(() => null);
+      return { ok: true, button: "unlock", ...state || {} };
+    }
+    if (b === "sleep") {
+      await this.adb(serial, ["shell", "input", "keyevent", "223"]);
+      const state = await this.getDeviceRuntimeState(serial).catch(() => null);
+      return { ok: true, button: "sleep", keycode: 223, idempotent: true, ...state || {} };
     }
     const code = ANDROID_KEYCODES[b];
     if (code === void 0) {
@@ -37205,6 +38004,26 @@ var AndroidManager = class {
         if (!packageName) throw new Error("packageName is required for force-stop");
         await this.adb(serial, ["shell", "am", "force-stop", packageName], { timeout: 1e4 });
         return { ok: true, action: "force-stop", packageName };
+      }
+      case "kill": {
+        if (!packageName) throw new Error("packageName is required for kill");
+        const pidsBefore = await this.getPackagePids(serial, packageName);
+        await this.adb(serial, ["shell", "am", "kill", packageName], { timeout: 1e4 });
+        await sleep(120);
+        const pidsAfter = await this.getPackagePids(serial, packageName);
+        return {
+          ok: true,
+          action: "kill",
+          packageName,
+          pidsBefore,
+          pidsAfter,
+          note: pidsAfter.length > 0 && pidsBefore.length > 0 ? "Process is still running (am kill only kills background/cached processes; send app to background first or use force-stop)." : "Killed background process without setting STOPPED state (preserves notifications & FCM wakeability)."
+        };
+      }
+      case "top_activity":
+      case "top-activity": {
+        const state = await this.getDeviceRuntimeState(serial);
+        return { ok: true, action: "top_activity", ...state };
       }
       case "clear-data": {
         if (!packageName) throw new Error("packageName is required for clear-data");
@@ -37415,6 +38234,25 @@ var AndroidManager = class {
       await this.setClipboard(serial, opts.clipboardText);
       results.clipboard = "updated";
     }
+    if (opts.wake === true) {
+      await this.adb(serial, ["shell", "input keyevent 224; wm dismiss-keyguard 2>/dev/null || true"], {
+        timeout: 5e3
+      });
+      const st = await this.getDeviceRuntimeState(serial).catch(() => null);
+      results.wake = { ok: true, idempotent: true, ...st || {} };
+    }
+    if (opts.stayAwake !== void 0) {
+      let mode = "false";
+      if (opts.stayAwake === true) mode = "usb";
+      else if (opts.stayAwake === false) mode = "false";
+      else if (["usb", "ac", "wireless", "true", "false"].includes(String(opts.stayAwake).toLowerCase())) {
+        mode = String(opts.stayAwake).toLowerCase();
+      } else {
+        throw new Error(`Invalid stayAwake mode: ${opts.stayAwake}`);
+      }
+      await this.adb(serial, ["shell", "svc", "power", "stayon", mode], { timeout: 5e3 });
+      results.stayAwake = mode;
+    }
     return { ok: true, applied: results };
   }
   async toggleRecording(serial, { outputDir } = {}) {
@@ -37457,7 +38295,60 @@ var AndroidManager = class {
     this.recordings.set(serial, { proc, remotePath, localPath, startedAt: Date.now() });
     return { ok: true, recording: true, localPath };
   }
+  async getDeviceRuntimeState(serial) {
+    const cmd = [
+      "dumpsys power 2>/dev/null | grep -m2 -E 'mWakefulness=|Display Power: state='",
+      "dumpsys window policy 2>/dev/null | grep -m5 -E 'isStatusBarKeyguard=|mShowingLockscreen=|mDreamingLockscreen=|keyguardShowing=|KeyguardServiceDelegate|showing='",
+      "dumpsys activity activities 2>/dev/null | grep -m3 -E 'topResumedActivity=|mResumedActivity:|ResumedActivity:'",
+      "dumpsys window displays 2>/dev/null | grep -m2 -E 'mCurrentFocus=|mFocusedApp='",
+      "true"
+    ].join("; ");
+    const { stdout } = await this.adb(serial, ["shell", cmd], { timeout: 5e3 });
+    return parseDeviceRuntimeState(stdout);
+  }
+  async getDeviceClock(serial) {
+    try {
+      const { stdout } = await this.adb(serial, ["shell", "date '+%Y %m-%d %H:%M:%S'"], { timeout: 3e3 });
+      const m2 = /^(\d{4})\s+(\d{2}-\d{2})\s+(\d{2}:\d{2}:\d{2})/.exec(stdout.trim());
+      if (m2) {
+        const refYear = Number(m2[1]);
+        const ms = parseLogcatTimestampMs(m2[2], `${m2[3]}.999`, refYear);
+        return { refYear, nowMs: ms, formatted: `${m2[2]} ${m2[3]}.000` };
+      }
+    } catch {
+    }
+    return { refYear: (/* @__PURE__ */ new Date()).getUTCFullYear(), nowMs: null, formatted: null };
+  }
+  async getPackageUid(serial, packageName) {
+    if (!packageName || !/^[a-zA-Z0-9._-]+$/.test(packageName)) return null;
+    try {
+      const { stdout } = await this.adb(serial, ["shell", "pm", "list", "packages", "-U", packageName], {
+        timeout: 4e3
+      });
+      for (const line of stdout.split(/\r?\n/)) {
+        const m2 = /^package:([^\s]+)\s+uid:(\d+)/.exec(line.trim());
+        if (m2 && m2[1] === packageName) return m2[2];
+      }
+    } catch {
+    }
+    try {
+      const { stdout } = await this.adb(
+        serial,
+        ["shell", `dumpsys package ${packageName} 2>/dev/null | grep -m1 -E 'userId=|appId='`],
+        { timeout: 4500 }
+      );
+      const m2 = /(?:userId|appId)=(\d+)/.exec(stdout);
+      if (m2) return m2[1];
+    } catch {
+    }
+    return null;
+  }
   async getForegroundPackage(serial) {
+    try {
+      const st = await this.getDeviceRuntimeState(serial);
+      if (st.foregroundPackage) return st.foregroundPackage;
+    } catch {
+    }
     const probes = [
       ["shell", "dumpsys", "activity", "activities"],
       ["shell", "dumpsys", "window", "displays"]
@@ -37552,111 +38443,432 @@ var AndroidManager = class {
     });
     return { ok: true, foregroundPackage, apps: enriched };
   }
-  async readLogs(serial, { packageName, tag, level = "I", exactLevel = false, grep, lines = 220, clear = false } = {}) {
+  async readLogs(serial, {
+    buffer = "main",
+    packageName,
+    tag,
+    level,
+    exactLevel = false,
+    grep,
+    regex,
+    excludeTag,
+    excludeGrep,
+    sinceSeconds,
+    since,
+    lines = 220,
+    clear = false
+  } = {}) {
+    const validBuffers = /* @__PURE__ */ new Set(["main", "events", "system", "crash", "radio", "all"]);
+    const buf = validBuffers.has(String(buffer || "main").toLowerCase()) ? String(buffer || "main").toLowerCase() : "main";
     if (clear) {
-      await this.adb(serial, ["logcat", "-c"], { timeout: 5e3 });
-      return { ok: true, cleared: true, lineCount: 0, logs: "" };
+      const clearArgs = buf === "all" ? ["logcat", "-b", "all", "-c"] : ["logcat", "-b", buf, "-c"];
+      await this.adb(serial, clearArgs, { timeout: 5e3 });
+      return { ok: true, cleared: true, buffer: buf, lineCount: 0, totalScanned: 0, totalMatched: 0, logs: "" };
     }
-    const maxLines = Math.max(10, Math.min(600, Math.round(Number(lines) || 220)));
-    const lvl = /^[VDIWEF]$/i.test(String(level || "")) ? String(level).toUpperCase() : "I";
+    const maxLines = Math.max(1, Math.min(1e3, Math.round(Number(lines) || 220)));
+    const defaultLvl = buf === "main" ? "I" : "V";
+    const lvl = /^[VDIWEF]$/i.test(String(level || "")) ? String(level).toUpperCase() : defaultLvl;
     const isExact = Boolean(exactLevel);
+    if (grep) compileSearchMatcher(grep, { regex });
+    if (excludeGrep) compileSearchMatcher(excludeGrep, { regex });
     let resolvedPackage = packageName ? String(packageName).trim() : null;
     if (resolvedPackage === "__foreground__") {
       resolvedPackage = await this.getForegroundPackage(serial);
       if (!resolvedPackage) {
         return {
           ok: true,
+          buffer: buf,
           lineCount: 0,
+          totalScanned: 0,
+          totalMatched: 0,
+          truncated: false,
           logs: "",
           resolvedPackage: null,
+          resolvedUid: null,
           pids: [],
+          matchedPids: [],
+          pidChanged: false,
           appNotRunning: false,
           note: "No foreground app detected on screen."
         };
       }
     }
-    let pids = [];
+    let runningPids = [];
+    let resolvedUid = null;
     let appNotRunning = false;
     if (resolvedPackage) {
-      pids = await this.getPackagePids(serial, resolvedPackage);
-      if (pids.length === 0) {
+      [runningPids, resolvedUid] = await Promise.all([
+        this.getPackagePids(serial, resolvedPackage),
+        this.getPackageUid(serial, resolvedPackage)
+      ]);
+      if (runningPids.length === 0) {
         appNotRunning = true;
       }
     }
-    const fetchLines = isExact || appNotRunning ? Math.min(1500, maxLines * 4) : maxLines;
-    const runLogcat = async (pidList) => {
-      const args = ["logcat", "-d", "-v", "time", "-t", String(fetchLines)];
-      for (const pid of pidList) {
-        args.push("--pid", pid);
+    const hasFilter = Boolean(
+      grep || tag || excludeTag || excludeGrep || isExact || sinceSeconds || since || resolvedPackage || buf !== "main"
+    );
+    const clockPromise = sinceSeconds || since ? this.getDeviceClock(serial) : Promise.resolve({ refYear: (/* @__PURE__ */ new Date()).getUTCFullYear(), nowMs: null, formatted: null });
+    const dumpLogcat = async ({ uid = null, pidList = [], tailLimit = null } = {}) => {
+      const args = ["logcat", "-d", "-v", "time", "-b", buf];
+      if (tailLimit) args.push("-t", String(tailLimit));
+      if (uid) {
+        args.push(`--uid=${uid}`);
+      } else if (pidList.length > 0) {
+        for (const pid of pidList) args.push("--pid", pid);
       }
-      if (tag) {
-        args.push("-s", `${tag}:${lvl}`);
-      } else {
+      if (!hasFilter) {
         args.push(`*:${lvl}`);
       }
-      const { stdout: stdout2 } = await this.adb(serial, args, { timeout: 12e3, maxBuffer: 12 * 1024 * 1024 });
+      const { stdout: stdout2 } = await this.adb(serial, args, { timeout: 2e4, maxBuffer: 48 * 1024 * 1024 });
       return stdout2;
     };
     let stdout = "";
-    if (pids.length > 1) {
+    let usedUidFilter = false;
+    let fallbackToPackageMention = false;
+    let note = null;
+    if (resolvedPackage && buf === "events") {
+      stdout = await dumpLogcat();
+      fallbackToPackageMention = true;
+    } else if (resolvedPackage && resolvedUid) {
       try {
-        stdout = await runLogcat(pids.slice(0, 6));
+        stdout = await dumpLogcat({ uid: resolvedUid });
+        usedUidFilter = true;
       } catch {
-        stdout = await runLogcat([pids[0]]);
+        stdout = await dumpLogcat();
+        fallbackToPackageMention = true;
+        note = "Device logcat does not support --uid; filtered by running PIDs and package mentions.";
+      }
+      if (usedUidFilter && appNotRunning && stdout.trim().length === 0) {
+        stdout = await dumpLogcat();
+        usedUidFilter = false;
+        fallbackToPackageMention = true;
+        note = "App is not currently running; scanned full buffer for recent crash/system mentions.";
+      }
+    } else if (resolvedPackage) {
+      stdout = await dumpLogcat();
+      fallbackToPackageMention = true;
+      if (appNotRunning) {
+        note = "App is not running and UID could not be resolved; filtered by package mentions.";
       }
     } else {
-      stdout = await runLogcat(pids);
+      stdout = await dumpLogcat({ tailLimit: hasFilter ? null : Math.max(maxLines * 2, 600) });
     }
-    let rows = stdout.split(/\r?\n/).filter((r2) => r2.trim().length > 0 && !r2.startsWith("--------- beginning of"));
-    if (resolvedPackage && appNotRunning) {
-      const pkgNeedle = resolvedPackage.toLowerCase();
-      const matched = [];
-      let captureStack = 0;
-      for (const r2 of rows) {
-        if (/adbd\s*\(\s*\d+\):\s*adbd service requested 'shell,v2/i.test(r2)) continue;
-        const lower = r2.toLowerCase();
-        if (lower.includes(pkgNeedle)) {
-          matched.push(r2);
-          captureStack = 12;
-        } else if (captureStack > 0 && /AndroidRuntime|FATAL EXCEPTION|\sat\s+|Caused by:/i.test(r2)) {
-          matched.push(r2);
-          captureStack--;
-        } else {
-          captureStack = 0;
-        }
-      }
-      rows = matched;
+    const clock = await clockPromise;
+    const filtered = filterLogcatLines(stdout, {
+      level: lvl,
+      exactLevel: isExact,
+      tag,
+      excludeTag,
+      grep,
+      regex,
+      excludeGrep,
+      since,
+      sinceSeconds,
+      referenceNowMs: clock.nowMs,
+      refYear: clock.refYear,
+      allowedPids: fallbackToPackageMention && runningPids.length > 0 ? runningPids : null,
+      packageMention: fallbackToPackageMention ? resolvedPackage : null,
+      lines: maxLines
+    });
+    const runningPidSet = new Set(runningPids.map(String));
+    const previousPids = resolvedPackage && usedUidFilter ? filtered.matchedPids.filter((p2) => !runningPidSet.has(String(p2))) : [];
+    const pidChanged = previousPids.length > 0;
+    if (pidChanged && !note) {
+      note = `Included logs from previous/restarted PID(s): ${previousPids.join(", ")} (current PIDs: ${runningPids.join(", ") || "none"}) via UID ${resolvedUid}.`;
     }
-    if (grep) {
-      const needle = String(grep).toLowerCase();
-      rows = rows.filter((r2) => r2.toLowerCase().includes(needle));
-    }
-    const lineLevelRe = /^\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d{3}\s+([VDIWEFA])\//;
-    const levelCounts = { V: 0, D: 0, I: 0, W: 0, E: 0 };
-    for (const r2 of rows) {
-      const m2 = lineLevelRe.exec(r2);
-      if (!m2) continue;
-      const lv = m2[1] === "A" || m2[1] === "F" ? "E" : m2[1];
-      if (levelCounts[lv] !== void 0) levelCounts[lv]++;
-    }
-    if (isExact) {
-      rows = rows.filter((r2) => {
-        const m2 = lineLevelRe.exec(r2);
-        if (!m2) return false;
-        const lv = m2[1] === "A" ? "F" : m2[1];
-        if (lvl === "E" || lvl === "F") return lv === "E" || lv === "F";
-        return lv === lvl;
-      });
-    }
-    const text = rows.slice(-maxLines).join("\n").trim();
     return {
       ok: true,
-      lineCount: text ? text.split("\n").length : 0,
-      logs: text,
+      buffer: buf,
+      lineCount: filtered.lineCount,
+      totalScanned: filtered.totalScanned,
+      totalMatched: filtered.totalMatched,
+      truncated: filtered.truncated,
+      logs: filtered.logs,
       resolvedPackage,
-      pids,
+      resolvedUid,
+      pids: runningPids,
+      matchedPids: filtered.matchedPids,
+      pidChanged,
       appNotRunning,
-      levelCounts
+      levelCounts: filtered.levelCounts,
+      note
+    };
+  }
+  async inspectSystem(serial, {
+    service,
+    section,
+    component,
+    noredact,
+    packageName,
+    grep,
+    regex,
+    contextLines = 0,
+    maxLines = 200,
+    tail = false
+  } = {}) {
+    const ALLOWED_SERVICES = /* @__PURE__ */ new Set([
+      "notification",
+      "systemui",
+      "activity",
+      "window",
+      "package",
+      "jobscheduler",
+      "alarm",
+      "connectivity",
+      "power",
+      "battery",
+      "input_method",
+      "deviceidle",
+      "usagestats"
+    ]);
+    const svc = String(service || "").toLowerCase().trim();
+    if (!ALLOWED_SERVICES.has(svc)) {
+      throw new Error(
+        `Unsupported inspect_system service "${service}". Allowed: ${Array.from(ALLOWED_SERVICES).join(", ")}`
+      );
+    }
+    const safeToken = (val, label) => {
+      const s = String(val || "").trim();
+      if (!s) return null;
+      if (!/^[a-zA-Z0-9._:/$-]{1,120}$/.test(s)) {
+        throw new Error(`Invalid ${label}: "${val}"`);
+      }
+      return s;
+    };
+    const sec = safeToken(section, "section");
+    const pkg = safeToken(packageName, "packageName");
+    const comp = safeToken(component, "component");
+    if (grep) compileSearchMatcher(grep, { regex });
+    let args;
+    let implicitGrep = null;
+    let filterPkgInJs = Boolean(pkg);
+    switch (svc) {
+      case "notification": {
+        args = ["shell", "dumpsys", "notification"];
+        if (noredact !== false) args.push("--noredact");
+        if (sec && sec !== "all" && sec !== "noredact") {
+          if (["bubbles", "channels", "records", "ranking", "snoozed"].includes(sec.toLowerCase())) {
+            implicitGrep = sec.toLowerCase() === "bubbles" ? "bubble|mAllowBubble|isBubble|BubbleMetadata|NotificationRecord" : sec.toLowerCase() === "channels" ? "NotificationChannel|AppSettings|mImportance|mAllowBubbles" : sec.toLowerCase() === "records" ? "NotificationRecord|groupKey|groupAlertBehavior|flags=|mBuzzBeepBlinkCode" : sec;
+          } else {
+            args.push(sec);
+          }
+        }
+        break;
+      }
+      case "systemui": {
+        args = ["shell", "dumpsys", "activity", "service", "com.android.systemui/.SystemUIService"];
+        if (sec && sec.toLowerCase() === "buffers") {
+          args.push("buffers");
+        } else if (sec && sec.toLowerCase() !== "all") {
+          implicitGrep = sec.toLowerCase() === "bubbles" ? "BubbleController|BubbleData|BubbleStack|Bubble|InterruptionStateProvider" : sec.toLowerCase() === "notifications" ? "Notification|InterruptionStateProvider|NotifPipeline|Shade" : sec.toLowerCase() === "keyguard" ? "Keyguard|Bouncer|Lockscreen" : sec;
+        }
+        break;
+      }
+      case "activity": {
+        args = ["shell", "dumpsys", "activity"];
+        if (sec === "service" && comp) {
+          args.push("service", comp);
+        } else {
+          args.push(sec || "activities");
+        }
+        break;
+      }
+      case "window": {
+        args = ["shell", "dumpsys", "window", sec || "displays"];
+        break;
+      }
+      case "package": {
+        args = ["shell", "dumpsys", "package"];
+        if (pkg) {
+          args.push(pkg);
+          filterPkgInJs = false;
+        } else if (sec) {
+          args.push(sec);
+        }
+        break;
+      }
+      default: {
+        args = ["shell", "dumpsys", svc];
+        if (sec) args.push(sec);
+        break;
+      }
+    }
+    const { stdout } = await this.adb(serial, args, { timeout: 2e4, maxBuffer: 48 * 1024 * 1024 });
+    let effectiveOutput = stdout;
+    if (implicitGrep) {
+      const secFiltered = filterDumpsysOutput(effectiveOutput, {
+        grep: implicitGrep,
+        regex: true,
+        contextLines: Math.max(contextLines || 0, 3),
+        maxLines: 4e3
+      });
+      effectiveOutput = secFiltered.output;
+    }
+    const filtered = filterDumpsysOutput(effectiveOutput, {
+      packageName: filterPkgInJs ? pkg : null,
+      grep,
+      regex,
+      contextLines,
+      maxLines,
+      tail
+    });
+    return {
+      ok: true,
+      service: svc,
+      section: sec || null,
+      command: `adb ${args.join(" ")}`,
+      ...filtered
+    };
+  }
+  async waitForUi(serial, {
+    id,
+    text,
+    desc,
+    hint,
+    exact,
+    state = "present",
+    timeoutMs = 1e4,
+    intervalMs = 500,
+    fast = false
+  } = {}) {
+    if (!id && !text && !desc && !hint) {
+      throw new Error("wait_for_ui requires at least one selector: id, text, desc, or hint");
+    }
+    const targetState = state === "gone" ? "gone" : "present";
+    const timeout = Math.max(500, Math.min(6e4, Math.round(Number(timeoutMs) || 1e4)));
+    const interval = Math.max(150, Math.min(5e3, Math.round(Number(intervalMs) || 500)));
+    const startedAt = Date.now();
+    const deadline = startedAt + timeout;
+    let attempts = 0;
+    let lastMatchCount = 0;
+    let lastMatches = [];
+    let lastMatchedBy = null;
+    while (true) {
+      attempts++;
+      try {
+        const ui = this.layoutInspector ? await this.layoutInspector.inspect(serial, {
+          mode: "full",
+          strategy: fast ? "hybrid" : "full_wait"
+        }) : await this.describeUI(serial, { mode: "full" });
+        const allNodes = Array.isArray(ui.elements) ? ui.elements : [];
+        const res = matchUiElements(allNodes, { id, text, desc, hint, exact });
+        lastMatchCount = res.matches.length;
+        lastMatches = res.matches;
+        lastMatchedBy = res.matchedBy;
+        const satisfied = targetState === "present" ? lastMatchCount > 0 : lastMatchCount === 0;
+        if (satisfied) {
+          const runtimeState2 = await this.getDeviceRuntimeState(serial).catch(() => null);
+          return {
+            ok: true,
+            satisfied: true,
+            state: targetState,
+            elapsedMs: Date.now() - startedAt,
+            attempts,
+            matchCount: lastMatchCount,
+            matched: lastMatches[0] ? { ...summarizeUiNode(lastMatches[0]), matchedBy: lastMatchedBy } : null,
+            candidates: lastMatchCount > 1 ? lastMatches.slice(0, 5).map(summarizeUiNode) : void 0,
+            runtimeState: runtimeState2
+          };
+        }
+      } catch {
+      }
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) break;
+      await sleep(Math.min(interval, remaining));
+    }
+    const runtimeState = await this.getDeviceRuntimeState(serial).catch(() => null);
+    return {
+      ok: false,
+      satisfied: false,
+      timedOut: true,
+      state: targetState,
+      elapsedMs: Date.now() - startedAt,
+      attempts,
+      matchCount: lastMatchCount,
+      runtimeState
+    };
+  }
+  async waitForLog(serial, {
+    buffer = "main",
+    packageName,
+    tag,
+    level = "V",
+    exactLevel = false,
+    grep,
+    regex,
+    excludeTag,
+    excludeGrep,
+    sinceSeconds,
+    fromNow = true,
+    timeoutMs = 1e4,
+    intervalMs = 500,
+    maxMatches = 20
+  } = {}) {
+    if (!grep && !tag) {
+      throw new Error("wait_for_log requires at least grep or tag");
+    }
+    if (grep) compileSearchMatcher(grep, { regex });
+    if (excludeGrep) compileSearchMatcher(excludeGrep, { regex });
+    const timeout = Math.max(500, Math.min(6e4, Math.round(Number(timeoutMs) || 1e4)));
+    const interval = Math.max(200, Math.min(5e3, Math.round(Number(intervalMs) || 500)));
+    const limit = Math.max(1, Math.min(100, Math.round(Number(maxMatches) || 20)));
+    const startedAt = Date.now();
+    const deadline = startedAt + timeout;
+    let sinceStr = void 0;
+    if (sinceSeconds === void 0 && fromNow) {
+      const clk = await this.getDeviceClock(serial);
+      if (clk.formatted) sinceStr = clk.formatted;
+    }
+    let attempts = 0;
+    let lastMeta = null;
+    while (true) {
+      attempts++;
+      const res = await this.readLogs(serial, {
+        buffer,
+        packageName,
+        tag,
+        level,
+        exactLevel,
+        grep,
+        regex,
+        excludeTag,
+        excludeGrep,
+        sinceSeconds,
+        since: sinceStr,
+        lines: limit
+      });
+      lastMeta = res;
+      if (res.lineCount > 0) {
+        return {
+          ok: true,
+          matched: true,
+          elapsedMs: Date.now() - startedAt,
+          attempts,
+          buffer: res.buffer,
+          matchCount: res.totalMatched,
+          returnedLines: res.lineCount,
+          resolvedPackage: res.resolvedPackage,
+          resolvedUid: res.resolvedUid,
+          matchedPids: res.matchedPids,
+          logs: res.logs
+        };
+      }
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) break;
+      await sleep(Math.min(interval, remaining));
+    }
+    return {
+      ok: false,
+      matched: false,
+      timedOut: true,
+      elapsedMs: Date.now() - startedAt,
+      attempts,
+      buffer: lastMeta?.buffer || buffer,
+      totalScanned: lastMeta?.totalScanned ?? 0,
+      resolvedPackage: lastMeta?.resolvedPackage ?? null,
+      resolvedUid: lastMeta?.resolvedUid ?? null,
+      logs: ""
     };
   }
   // =========================================================================
@@ -38524,10 +39736,13 @@ spawn error: ${err?.message || err}`).slice(-1200);
       return;
     }
     ctrlSock.setNoDelay(true);
-    ctrlSock.on("data", () => {
+    this._ctrlBuf = Buffer.alloc(0);
+    ctrlSock.on("data", (chunk) => {
+      this._onControlData(chunk);
     });
     ctrlSock.on("close", () => {
       if (this.controlSocket === ctrlSock) this.controlSocket = null;
+      this._rejectAllClipAcks(new Error("Control socket closed"));
     });
     this.controlSocket = ctrlSock;
     videoSock.on("data", (chunk) => this._onVideoData(chunk));
@@ -38833,10 +40048,11 @@ spawn error: ${err?.message || err}`).slice(-1200);
     }
     return true;
   }
-  sendText(text) {
+  sendText(text, { method = "auto" } = {}) {
     const s = String(text ?? "");
     if (!s) return true;
-    if (/^[\x20-\x7e]+$/.test(s) && Buffer.byteLength(s, "utf8") <= 280) {
+    const useKeys = method === "keys" || method === "interactive" && /^[\x20-\x7e]$/.test(s);
+    if (useKeys && /^[\x20-\x7e]+$/.test(s) && Buffer.byteLength(s, "utf8") <= 280) {
       const payload = Buffer.from(s, "utf8");
       const buf = Buffer.allocUnsafe(5 + payload.length);
       buf.writeUInt8(CTRL_INJECT_TEXT, 0);
@@ -38845,6 +40061,48 @@ spawn error: ${err?.message || err}`).slice(-1200);
       return this._writeControl(buf);
     }
     return this.setClipboard(s, true);
+  }
+  pasteText(text) {
+    return this.setClipboard(String(text ?? ""), true);
+  }
+  _onControlData(chunk) {
+    if (!chunk || chunk.length === 0) return;
+    this._ctrlBuf = this._ctrlBuf && this._ctrlBuf.length ? Buffer.concat([this._ctrlBuf, chunk]) : Buffer.from(chunk);
+    while (this._ctrlBuf.length > 0) {
+      const type = this._ctrlBuf[0];
+      if (type === 0) {
+        if (this._ctrlBuf.length < 5) break;
+        const len = this._ctrlBuf.readUInt32BE(1);
+        if (this._ctrlBuf.length < 5 + len) break;
+        this._ctrlBuf = this._ctrlBuf.subarray(5 + len);
+      } else if (type === 1) {
+        if (this._ctrlBuf.length < 9) break;
+        const seq = this._ctrlBuf.readBigUInt64BE(1);
+        this._ctrlBuf = this._ctrlBuf.subarray(9);
+        const waiter = this._clipAcks?.get(seq);
+        if (waiter) {
+          this._clipAcks.delete(seq);
+          clearTimeout(waiter.timer);
+          waiter.resolve(true);
+        }
+      } else if (type === 2) {
+        if (this._ctrlBuf.length < 5) break;
+        const size = this._ctrlBuf.readUInt16BE(3);
+        if (this._ctrlBuf.length < 5 + size) break;
+        this._ctrlBuf = this._ctrlBuf.subarray(5 + size);
+      } else {
+        this._ctrlBuf = Buffer.alloc(0);
+        break;
+      }
+    }
+  }
+  _rejectAllClipAcks(err) {
+    if (!this._clipAcks) return;
+    for (const w2 of this._clipAcks.values()) {
+      clearTimeout(w2.timer);
+      w2.reject(err);
+    }
+    this._clipAcks.clear();
   }
   setClipboard(text, paste = false) {
     const payload = Buffer.from(String(text ?? ""), "utf8");
@@ -38855,6 +40113,29 @@ spawn error: ${err?.message || err}`).slice(-1200);
     buf.writeUInt32BE(payload.length, 10);
     payload.copy(buf, 14);
     return this._writeControl(buf);
+  }
+  setClipboardAsync(text, paste = false, timeoutMs = 2500) {
+    const payload = Buffer.from(String(text ?? ""), "utf8");
+    const seq = this.clipSeq++;
+    const buf = Buffer.allocUnsafe(14 + payload.length);
+    buf.writeUInt8(CTRL_SET_CLIPBOARD, 0);
+    buf.writeBigUInt64BE(seq, 1);
+    buf.writeUInt8(paste ? 1 : 0, 9);
+    buf.writeUInt32BE(payload.length, 10);
+    payload.copy(buf, 14);
+    if (!this._clipAcks) this._clipAcks = /* @__PURE__ */ new Map();
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this._clipAcks?.delete(seq);
+        resolve(true);
+      }, timeoutMs);
+      this._clipAcks.set(seq, { resolve, reject, timer });
+      if (!this._writeControl(buf)) {
+        clearTimeout(timer);
+        this._clipAcks.delete(seq);
+        reject(new Error("scrcpy control socket is not writable"));
+      }
+    });
   }
   sendSimpleControl(typeByte) {
     const buf = Buffer.allocUnsafe(1);
@@ -38946,6 +40227,256 @@ spawn error: ${err?.message || err}`).slice(-1200);
     this._vbuf = Buffer.alloc(0);
   }
 };
+var ScrcpyControlSession = class {
+  constructor(manager, serial) {
+    this.manager = manager;
+    this.serial = serial;
+    this.proc = null;
+    this.socket = null;
+    this.localPort = null;
+    this.clipSeq = 1n;
+    this._buf = Buffer.alloc(0);
+    this._acks = /* @__PURE__ */ new Map();
+    this._starting = null;
+    this._idleTimer = null;
+    this.closed = false;
+  }
+  _touchIdle() {
+    if (this._idleTimer) clearTimeout(this._idleTimer);
+    this._idleTimer = setTimeout(() => {
+      this.stop();
+    }, 45e3);
+    if (this._idleTimer.unref) this._idleTimer.unref();
+  }
+  async ensureConnected() {
+    if (this.socket && !this.socket.destroyed && this.socket.writable) {
+      this._touchIdle();
+      return;
+    }
+    if (this._starting) return this._starting;
+    this._starting = this._connect().finally(() => {
+      this._starting = null;
+    });
+    return this._starting;
+  }
+  async _connect() {
+    this.closed = false;
+    const serverPath = await this.manager.findScrcpyServer();
+    if (!serverPath) {
+      throw new Error("scrcpy-server not found");
+    }
+    try {
+      const localStat = await fs3.stat(serverPath);
+      const { stdout } = await this.manager.adb(
+        this.serial,
+        ["shell", `stat -c %s ${SCRCPY_REMOTE_PATH} 2>/dev/null || wc -c < ${SCRCPY_REMOTE_PATH} 2>/dev/null || echo 0`],
+        { timeout: 5e3 }
+      );
+      if (Number(stdout.trim()) !== localStat.size) {
+        await this.manager.adb(this.serial, ["push", serverPath, SCRCPY_REMOTE_PATH], { timeout: 15e3 });
+      }
+    } catch {
+      await this.manager.adb(this.serial, ["push", serverPath, SCRCPY_REMOTE_PATH], { timeout: 15e3 });
+    }
+    const scid = (crypto3.randomBytes(4).readUInt32BE(0) & 2147483647).toString(16).padStart(8, "0");
+    const port = await getFreePort();
+    this.localPort = port;
+    await this.manager.adb(this.serial, ["forward", `tcp:${port}`, `localabstract:scrcpy_${scid}`], {
+      timeout: 5e3
+    });
+    const adbBin = await this.manager.resolveAdb();
+    const serverArgs = [
+      "-s",
+      this.serial,
+      "shell",
+      `CLASSPATH=${SCRCPY_REMOTE_PATH}`,
+      "app_process",
+      "/",
+      "com.genymobile.scrcpy.Server",
+      SCRCPY_VERSION,
+      `scid=${scid}`,
+      "log_level=warn",
+      "tunnel_forward=true",
+      "video=false",
+      "audio=false",
+      "control=true",
+      "send_dummy_byte=true",
+      "send_device_meta=false",
+      "send_codec_meta=false",
+      "send_frame_meta=false",
+      "stay_awake=false",
+      "cleanup=false"
+    ];
+    const proc = spawn3(adbBin, serverArgs, { env: EXEC_ENV2, stdio: ["ignore", "pipe", "pipe"] });
+    this.proc = proc;
+    let stderrBuf = "";
+    proc.stderr.on("data", (d2) => {
+      stderrBuf = (stderrBuf + d2.toString("utf8")).slice(-800);
+    });
+    proc.stdout.on("data", (d2) => {
+      stderrBuf = (stderrBuf + d2.toString("utf8")).slice(-800);
+    });
+    proc.on("error", () => {
+      if (this.proc === proc) this.proc = null;
+    });
+    proc.on("close", () => {
+      if (this.proc === proc) this.proc = null;
+    });
+    const deadline = Date.now() + 6e3;
+    let sock = null;
+    while (Date.now() < deadline && !this.closed && proc.exitCode === null) {
+      try {
+        sock = await new Promise((resolve, reject) => {
+          const s = net2.createConnection({ host: "127.0.0.1", port });
+          let settled = false;
+          const t = setTimeout(() => {
+            if (settled) return;
+            settled = true;
+            s.destroy();
+            reject(new Error("connect timeout"));
+          }, 1200);
+          s.once("error", (err) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(t);
+            s.destroy();
+            reject(err);
+          });
+          s.once("data", (chunk) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(t);
+            if (chunk.length > 1) {
+              this._buf = Buffer.from(chunk.subarray(1));
+            }
+            resolve(s);
+          });
+          s.once("close", () => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(t);
+            reject(new Error("closed before dummy byte"));
+          });
+        });
+        break;
+      } catch {
+        await sleep2(90);
+      }
+    }
+    if (!sock) {
+      this.stop();
+      throw new Error(stderrBuf.trim() || "scrcpy control-only session failed to connect");
+    }
+    sock.setNoDelay(true);
+    sock.on("error", () => {
+    });
+    sock.on("data", (chunk) => this._onData(chunk));
+    sock.on("close", () => {
+      if (this.socket === sock) this.socket = null;
+      for (const w2 of this._acks.values()) {
+        clearTimeout(w2.timer);
+        w2.reject(new Error("scrcpy control socket closed"));
+      }
+      this._acks.clear();
+    });
+    this.socket = sock;
+    this._touchIdle();
+    if (this._buf.length > 0) this._drainBuf();
+  }
+  _onData(chunk) {
+    if (!chunk || chunk.length === 0) return;
+    this._buf = this._buf.length ? Buffer.concat([this._buf, chunk]) : Buffer.from(chunk);
+    this._drainBuf();
+  }
+  _drainBuf() {
+    while (this._buf.length > 0) {
+      const type = this._buf[0];
+      if (type === 0) {
+        if (this._buf.length < 5) break;
+        const len = this._buf.readUInt32BE(1);
+        if (this._buf.length < 5 + len) break;
+        this._buf = this._buf.subarray(5 + len);
+      } else if (type === 1) {
+        if (this._buf.length < 9) break;
+        const seq = this._buf.readBigUInt64BE(1);
+        this._buf = this._buf.subarray(9);
+        const w2 = this._acks.get(seq);
+        if (w2) {
+          this._acks.delete(seq);
+          clearTimeout(w2.timer);
+          w2.resolve(true);
+        }
+      } else if (type === 2) {
+        if (this._buf.length < 5) break;
+        const size = this._buf.readUInt16BE(3);
+        if (this._buf.length < 5 + size) break;
+        this._buf = this._buf.subarray(5 + size);
+      } else {
+        this._buf = Buffer.alloc(0);
+        break;
+      }
+    }
+  }
+  async setClipboard(text, paste = false, timeoutMs = 2500) {
+    await this.ensureConnected();
+    this._touchIdle();
+    const payload = Buffer.from(String(text ?? ""), "utf8");
+    const seq = this.clipSeq++;
+    const buf = Buffer.allocUnsafe(14 + payload.length);
+    buf.writeUInt8(CTRL_SET_CLIPBOARD, 0);
+    buf.writeBigUInt64BE(seq, 1);
+    buf.writeUInt8(paste ? 1 : 0, 9);
+    buf.writeUInt32BE(payload.length, 10);
+    payload.copy(buf, 14);
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this._acks.delete(seq);
+        resolve(true);
+      }, timeoutMs);
+      this._acks.set(seq, { resolve, reject, timer });
+      try {
+        this.socket.write(buf);
+      } catch (err) {
+        clearTimeout(timer);
+        this._acks.delete(seq);
+        reject(err);
+      }
+    });
+  }
+  stop() {
+    this.closed = true;
+    if (this._idleTimer) {
+      clearTimeout(this._idleTimer);
+      this._idleTimer = null;
+    }
+    for (const w2 of this._acks.values()) {
+      clearTimeout(w2.timer);
+      w2.reject(new Error("scrcpy control session stopped"));
+    }
+    this._acks.clear();
+    if (this.socket) {
+      try {
+        this.socket.destroy();
+      } catch {
+      }
+      this.socket = null;
+    }
+    if (this.proc) {
+      try {
+        this.proc.kill("SIGTERM");
+      } catch {
+      }
+      this.proc = null;
+    }
+    if (this.localPort) {
+      const p2 = this.localPort;
+      this.localPort = null;
+      this.manager.adb(this.serial, ["forward", "--remove", `tcp:${p2}`], { timeout: 2500 }).catch(() => {
+      });
+    }
+    this._buf = Buffer.alloc(0);
+  }
+};
 var AndroidStreamServer = class {
   constructor(manager) {
     this.manager = manager;
@@ -38954,10 +40485,33 @@ var AndroidStreamServer = class {
     this.port = null;
     this.virtualMode = false;
     this.streams = /* @__PURE__ */ new Map();
+    this.controlSessions = /* @__PURE__ */ new Map();
     this.eventClients = /* @__PURE__ */ new Set();
     this._watcherTimer = null;
     this._lastAdbSig = null;
     this._watching = false;
+  }
+  async setClipboard(serial, text, paste = false) {
+    const active = this.streams.get(serial);
+    if (active && active.controlSocket && !active.controlSocket.destroyed && active.controlSocket.writable) {
+      await active.setClipboardAsync(text, paste);
+      return { ok: true, method: paste ? "scrcpy-stream-paste" : "scrcpy-stream-clipboard" };
+    }
+    let session = this.controlSessions.get(serial);
+    if (!session) {
+      session = new ScrcpyControlSession(this.manager, serial);
+      this.controlSessions.set(serial, session);
+    }
+    try {
+      await session.setClipboard(text, paste);
+      return { ok: true, method: paste ? "scrcpy-control-paste" : "scrcpy-control-clipboard" };
+    } catch (err) {
+      session.stop();
+      if (this.controlSessions.get(serial) === session) {
+        this.controlSessions.delete(serial);
+      }
+      throw err;
+    }
   }
   enableVirtualMode() {
     this.virtualMode = true;
@@ -39201,7 +40755,7 @@ var AndroidStreamServer = class {
           return;
         }
         if (msg.type === "text") {
-          if (!stream.sendText(msg.text)) {
+          if (!stream.sendText(msg.text, { method: "interactive" })) {
             this.manager.typeText(serial, { text: msg.text }).catch(() => {
             });
           }
@@ -39330,6 +40884,11 @@ var AndroidStreamServer = class {
       this.streams.delete(serial);
       s.stop({ closeClients: true, reason });
     }
+    const ctrl = this.controlSessions.get(serial);
+    if (ctrl) {
+      this.controlSessions.delete(serial);
+      ctrl.stop();
+    }
     if (notify) {
       this.broadcastEvent({ type: "device_stopped", serial, reason });
       this.broadcastEvent({ type: "state_changed", reason: "device_stopped", serial });
@@ -39343,6 +40902,8 @@ var AndroidStreamServer = class {
     }
     for (const s of this.streams.values()) s.stop({ closeClients: true, reason: "Server shutting down" });
     this.streams.clear();
+    for (const c of this.controlSessions.values()) c.stop();
+    this.controlSessions.clear();
     for (const ws of this.eventClients) {
       try {
         ws.close(1001, "Server shutting down");
@@ -46307,6 +47868,7 @@ function stitchWebViewsIntoNativeTree(nativeNodes, webViewSnapshots) {
             ariaRole: wn.ariaRole || void 0,
             href: wn.href || void 0,
             src: wn.src || void 0,
+            hint: wn.placeholder || void 0,
             placeholder: wn.placeholder || void 0,
             value: wn.value || void 0,
             inputType: wn.inputType || void 0,
@@ -46873,7 +48435,7 @@ var AndroidLayoutInspector = class {
   }
   _formatResult({ mode, x, y, display, appPackage, allNodes, inspectMeta }) {
     const compact = allNodes.filter(
-      (n) => n.text || n.contentDesc || n.id || n.testId || n.href || n.clickable || n.scrollable || n.checkable || n.focused || /EditText|Button|ImageButton|Switch|CheckBox|RadioButton|Tab|WebView|input|select|textarea|a|img/i.test(n.role || "")
+      (n) => n.text || n.contentDesc || n.hint || n.placeholder || n.id || n.testId || n.href || n.clickable || n.scrollable || n.checkable || n.focused || /EditText|Button|ImageButton|Switch|CheckBox|RadioButton|Tab|WebView|input|select|textarea|a|img/i.test(n.role || "")
     );
     const effectiveCompact = compact.length > 0 ? compact : allNodes;
     if (mode === "point" && x !== void 0 && y !== void 0) {
@@ -48335,6 +49897,7 @@ async function deleteGpsPreset(id) {
 }
 var android = new AndroidManager();
 var streamServer = new AndroidStreamServer(android);
+android.streamServer = streamServer;
 var profiler = new AndroidProfiler(android, activeDataDir);
 var dataInspector = new AndroidDataInspector(android);
 var layoutInspector = new AndroidLayoutInspector(android, {
@@ -48613,14 +50176,15 @@ server.registerTool(
   "list_emulators",
   {
     title: "List Android Emulators & Devices",
-    description: "List all running Android Emulators, connected physical Android devices, and available AVDs with API levels, resolutions, and states.",
+    description: "List all running Android Emulators, connected physical Android devices, and available AVDs with API levels, resolutions, and states. Pass includeState=true for a multi-device runtime summary (screenOn, keyguardLocked, foregroundPackage, foregroundActivity) in one call.",
     inputSchema: {
-      onlyRunning: external_exports.boolean().optional().describe("If true, only return running/connected devices.")
+      onlyRunning: external_exports.boolean().optional().describe("If true, only return running/connected devices."),
+      includeState: external_exports.boolean().optional().describe("If true, also query screenOn, keyguardLocked, and foregroundActivity in parallel for every running device.")
     }
   },
-  async ({ onlyRunning = false } = {}) => {
+  async ({ onlyRunning = false, includeState = false } = {}) => {
     try {
-      const devices = await android.listDevices({ onlyRunning });
+      const devices = await android.listDevices({ onlyRunning, includeState });
       return {
         content: [
           {
@@ -48702,17 +50266,25 @@ server.registerTool(
   "screenshot",
   {
     title: "Android Screenshot",
-    description: "Capture a live screenshot from the active Android Emulator or device and return it as an image with display dimensions.",
+    description: "Capture a live screenshot from the active Android Emulator or device and return it inline with display dimensions and runtime state (screenOn, keyguardLocked, foregroundPackage, foregroundActivity). Defaults to JPEG scaled to maxWidth=640 (quality=70) so captures fit inline without disk offload; pass savePath to also save full-resolution capture.",
     inputSchema: {
       device: external_exports.string().optional().describe("Device serial or AVD name."),
-      format: external_exports.enum(["png", "jpeg"]).optional().describe("Image format (default 'jpeg' for smaller payloads)."),
+      format: external_exports.enum(["png", "jpeg"]).optional().describe("Image format (default 'jpeg' for compact inline payloads)."),
+      maxWidth: external_exports.number().int().min(0).max(2400).optional().describe("Max longest-edge pixels for inline image (default 640; pass 0 for full native resolution)."),
+      quality: external_exports.number().int().min(10).max(100).optional().describe("JPEG quality 10\u2013100 (default 70)."),
       savePath: external_exports.string().optional().describe("Optional absolute file path to also save full-resolution capture.")
     }
   },
-  async ({ device, format = "jpeg", savePath } = {}) => {
+  async ({ device, format = "jpeg", maxWidth = 640, quality = 70, savePath } = {}) => {
     try {
       const target = await android.resolveDevice(device);
-      const shot = await android.captureScreenshot(target.serial, { format, savePath });
+      const shot = await android.captureScreenshot(target.serial, {
+        format,
+        maxWidth,
+        quality,
+        savePath,
+        includeState: true
+      });
       return {
         content: [
           { type: "image", data: shot.base64, mimeType: shot.mimeType },
@@ -48726,6 +50298,14 @@ server.registerTool(
               density: shot.display.density,
               orientation: shot.display.orientation,
               rotation: shot.display.rotation,
+              byteLength: shot.byteLength,
+              ...shot.runtimeState ? {
+                screenOn: shot.runtimeState.screenOn,
+                keyguardLocked: shot.runtimeState.keyguardLocked,
+                wakefulness: shot.runtimeState.wakefulness,
+                foregroundPackage: shot.runtimeState.foregroundPackage,
+                foregroundActivity: shot.runtimeState.foregroundActivity
+              } : {},
               savedPath: shot.savedPath
             })
           }
@@ -48740,28 +50320,77 @@ server.registerTool(
   "describe_ui",
   {
     title: "Inspect Android UI Hierarchy",
-    description: "Inspect the Android UI hierarchy (Native + live WebView CDP DOM for hybrid apps) to discover views, HTML elements, resource-ids, text, content-desc, states, and exact pixel coordinates (x, y, width, height, cx, cy).",
+    description: "Inspect the Android UI hierarchy (Native + live WebView CDP DOM for hybrid apps) to discover views, HTML elements, resource-ids, text, content-desc, EditText hint/placeholder, states, and exact pixel coordinates. In 'compact' mode (default), prunes empty wrappers & false booleans and outputs a concise 1-line-per-node tree (<6 KB inline) by default.",
     inputSchema: {
       device: external_exports.string().optional().describe("Device serial or AVD name."),
       mode: external_exports.enum(["compact", "full", "point", "raw"]).optional().describe("'compact' (default): meaningful views; 'full': all nodes; 'point': deepest view at (x,y); 'raw': XML."),
+      format: external_exports.enum(["tree", "json"]).optional().describe("Output format for mode='compact': 'tree' (default, 1 concise line per node) or 'json' (minimal JSON omitting false booleans)."),
+      interactiveOnly: external_exports.boolean().optional().describe("If true (in compact mode), only return clickable/editable/scrollable/checkable/focused elements."),
+      query: external_exports.string().optional().describe("Filter compact elements by regex/substring across id, text, desc, hint, role, and className."),
+      maxNodes: external_exports.number().int().min(10).max(500).optional().describe("Max elements to return in compact mode (default 150)."),
       x: external_exports.number().optional().describe("Pixel X coordinate (for mode='point')."),
       y: external_exports.number().optional().describe("Pixel Y coordinate (for mode='point')."),
       fast: external_exports.boolean().optional().describe("If true, returns instant hybrid dumpsys + WebView CDP hierarchy (~50ms) without blocking on uiautomator.")
     }
   },
-  async ({ device, mode = "compact", x, y, fast = false } = {}) => {
+  async ({
+    device,
+    mode = "compact",
+    format,
+    interactiveOnly = false,
+    query,
+    maxNodes = 150,
+    x,
+    y,
+    fast = false
+  } = {}) => {
     try {
       const target = await android.resolveDevice(device);
-      const res = await layoutInspector.inspect(target.serial, {
-        mode,
-        strategy: fast ? "hybrid" : "full_wait",
-        x,
-        y
-      });
+      const inspectMode = mode === "compact" ? "full" : mode;
+      const [res, runtimeState] = await Promise.all([
+        layoutInspector.inspect(target.serial, {
+          mode: inspectMode,
+          strategy: fast ? "hybrid" : "full_wait",
+          x,
+          y
+        }),
+        android.getDeviceRuntimeState(target.serial).catch(() => null)
+      ]);
+      if (mode === "compact") {
+        const text = formatCompactUi(res, {
+          deviceName: target.name,
+          serial: target.serial,
+          format: format || "tree",
+          interactiveOnly,
+          query,
+          maxNodes,
+          runtimeState
+        });
+        return { content: [{ type: "text", text }] };
+      }
       return {
-        content: [{ type: "text", text: jsonText({ device: target.name, serial: target.serial, ...res }) }]
+        content: [
+          {
+            type: "text",
+            text: jsonText({
+              device: target.name,
+              serial: target.serial,
+              ...runtimeState ? { runtimeState } : {},
+              ...res
+            })
+          }
+        ]
       };
     } catch (err) {
+      const target = await android.resolveDevice(device).catch(() => null);
+      const st = target?.serial ? await android.getDeviceRuntimeState(target.serial).catch(() => null) : null;
+      if (st) {
+        return errorResult(
+          new Error(
+            `${err?.message || err} [screenOn=${st.screenOn}, keyguardLocked=${st.keyguardLocked}, foreground=${st.foregroundActivity || st.foregroundPackage || "unknown"}]`
+          )
+        );
+      }
       return errorResult(err);
     }
   }
@@ -48770,14 +50399,18 @@ server.registerTool(
   "tap",
   {
     title: "Tap Android Screen",
-    description: "Tap the Android screen by pixel coordinates (x, y) or by selector (resource-id, text, or content-desc). Supports multi-tap and long-press.",
+    description: "Tap the Android screen by pixel coordinates (x, y) or by selector (id, text, desc, hint). Selector matching strictly prefers exact matches first (case-sensitive then case-insensitive), checks EditText hint/placeholder as fallback for text, and only falls back to substring when exact is not true. Returns full matched node details (id, text, desc, hint, bounds), matchCount, ambiguity candidates, and overlay occlusion warnings.",
     inputSchema: {
       device: external_exports.string().optional().describe("Device serial or AVD name."),
       x: external_exports.number().optional().describe("Pixel X coordinate."),
       y: external_exports.number().optional().describe("Pixel Y coordinate."),
-      id: external_exports.string().optional().describe("Android resource-id (full or short ID)."),
-      text: external_exports.string().optional().describe("Visible text selector."),
-      desc: external_exports.string().optional().describe("Accessibility content-desc selector."),
+      id: external_exports.string().optional().describe("Android resource-id (full or short ID after ':id/'). Exact match preferred."),
+      text: external_exports.string().optional().describe("Visible text selector (exact preferred; falls back to EditText hint/placeholder if no text matches)."),
+      desc: external_exports.string().optional().describe("Accessibility content-desc selector (exact preferred)."),
+      hint: external_exports.string().optional().describe("Explicit EditText hint / WebView placeholder selector."),
+      exact: external_exports.boolean().optional().describe("If true, disable substring fallback and require an exact match."),
+      index: external_exports.number().int().min(0).optional().describe("0-based match index when multiple elements match (matchCount > 1)."),
+      strict: external_exports.boolean().optional().describe("If true, fail with candidates instead of tapping index 0 when matchCount > 1."),
       count: external_exports.number().int().min(1).max(5).optional().describe("Tap count (e.g. 2 for double-tap)."),
       hold: external_exports.number().min(0).max(5).optional().describe("Long-press duration in seconds.")
     }
@@ -48796,7 +50429,7 @@ server.registerTool(
   "swipe",
   {
     title: "Swipe / Scroll Android Screen",
-    description: "Perform a swipe or gesture between pixel coordinates (startX, startY) -> (endX, endY), or use a preset ('up', 'down', 'left', 'right', 'back-edge', 'home-bar', 'notifications').",
+    description: "Perform a swipe or gesture between pixel coordinates (startX, startY) -> (endX, endY), or use a gesture preset ('up', 'down', 'left', 'right', 'back-edge', 'home-bar', 'notifications').",
     inputSchema: {
       device: external_exports.string().optional().describe("Device serial or AVD name."),
       gesture: external_exports.enum(["up", "down", "left", "right", "back-edge", "home-bar", "notifications"]).optional().describe("High-level gesture preset."),
@@ -48821,10 +50454,11 @@ server.registerTool(
   "type_text",
   {
     title: "Type Text / Android Key",
-    description: "Type text into the focused Android input (supports ASCII and Unicode/Vietnamese via clipboard paste) and/or send an Android key name or keycode.",
+    description: "Type text into the focused Android input and/or send an Android key name or keycode. By default (method='auto'), multi-character and Unicode strings use deterministic IME-bypass clipboard paste (scrcpy control channel / cmd clipboard) so Vietnamese Telex/VNI IMEs never corrupt ASCII or Unicode text.",
     inputSchema: {
       device: external_exports.string().optional().describe("Device serial or AVD name."),
-      text: external_exports.string().optional().describe("Text to type."),
+      text: external_exports.string().optional().describe("Text to input."),
+      method: external_exports.enum(["auto", "paste", "keys"]).optional().describe("Input method: 'auto' (default, deterministic paste for multi-char/Unicode to bypass Telex/VNI IME), 'paste' (strict clipboard paste), or 'keys' (raw ASCII key events)."),
       key: external_exports.string().optional().describe("Key name: enter, backspace, tab, escape, space, up, down, left, right, search, back, home."),
       keycode: external_exports.number().int().min(0).max(400).optional().describe("Raw Android KEYCODE_* integer."),
       clearFirst: external_exports.boolean().optional().describe("Select all and delete before typing."),
@@ -48834,13 +50468,6 @@ server.registerTool(
   async (args = {}) => {
     try {
       const target = await android.resolveDevice(args.device);
-      const activeStream = streamServer.streams.get(target.serial);
-      if (activeStream && args.text && !args.clearFirst && !args.key && args.keycode === void 0) {
-        if (activeStream.sendText(args.text)) {
-          if (args.pressEnter) activeStream.sendKeyPress(66);
-          return { content: [{ type: "text", text: jsonText({ ok: true, device: target.name, nativeScrcpy: true }) }] };
-        }
-      }
       const res = await android.typeText(target.serial, args);
       return { content: [{ type: "text", text: jsonText({ device: target.name, ...res }) }] };
     } catch (err) {
@@ -48852,7 +50479,7 @@ server.registerTool(
   "press_button",
   {
     title: "Android Hardware Button / Rotate",
-    description: "Press an Android hardware/navigation button (back, home, recents, power, volume-up, volume-down, mute, camera, menu, notifications, quick-settings, collapse) or rotate device orientation.",
+    description: "Press an Android hardware/navigation button (back, home, recents, power, wake, sleep, unlock, volume-up, volume-down, mute, camera, menu, notifications, quick-settings, collapse) or rotate device orientation. Prefer 'wake'/'unlock' over 'power' to wake screen idempotently without toggling it off.",
     inputSchema: {
       device: external_exports.string().optional().describe("Device serial or AVD name."),
       button: external_exports.enum([
@@ -48860,6 +50487,9 @@ server.registerTool(
         "home",
         "recents",
         "power",
+        "wake",
+        "sleep",
+        "unlock",
         "volume-up",
         "volume-down",
         "mute",
@@ -48892,7 +50522,15 @@ server.registerTool(
         return { content: [{ type: "text", text: jsonText({ device: target.name, ...res }) }] };
       }
       if (button) {
-        if (activeStream && !longPress && activeStream.sendHardwareButton(button)) {
+        const b = String(button).toLowerCase();
+        if (b === "notifications" || b === "quick-settings") {
+          const res2 = await android.toggleNotificationShade(target.serial, {
+            quickSettings: b === "quick-settings",
+            stream: activeStream
+          });
+          return { content: [{ type: "text", text: jsonText({ device: target.name, ...res2 }) }] };
+        }
+        if (activeStream && !longPress && !["wake", "sleep", "unlock"].includes(b) && activeStream.sendHardwareButton(button)) {
           return {
             content: [{ type: "text", text: jsonText({ ok: true, device: target.name, button, nativeScrcpy: true }) }]
           };
@@ -48910,7 +50548,7 @@ server.registerTool(
   "app_control",
   {
     title: "Manage Android Apps",
-    description: "List installed packages, install an APK, uninstall, launch an app/activity, force-stop, clear app data, open a deep link URL, or grant/revoke runtime permissions.",
+    description: "List installed packages, install an APK, uninstall, launch an app/activity, force-stop (sets STOPPED state), kill (am kill background process while preserving notifications & FCM wakeability), top_activity (fast foreground package/activity + screen state), clear app data, open a deep link URL, or grant/revoke runtime permissions.",
     inputSchema: {
       device: external_exports.string().optional().describe("Device serial or AVD name."),
       action: external_exports.enum([
@@ -48919,6 +50557,8 @@ server.registerTool(
         "uninstall",
         "launch",
         "force-stop",
+        "kill",
+        "top_activity",
         "clear-data",
         "open_url",
         "grant-permission",
@@ -48946,7 +50586,7 @@ server.registerTool(
   "device_settings",
   {
     title: "Android Studio Extended Controls",
-    description: "Control Android Studio Extended Controls: dark/light theme, GPS location, battery level & charging, cellular/network speed & airplane mode, incoming phone call, simulated SMS, fingerprint touch, AVD snapshots, Show Layout Bounds, Demo status bar, clipboard, and animation scale.",
+    description: "Control Android Studio Extended Controls & device power state: dark/light theme, GPS location, battery level & charging, cellular/network speed & airplane mode, incoming phone call, simulated SMS, fingerprint touch, AVD snapshots, Show Layout Bounds, Demo status bar, clipboard, animation scale, idempotent wake, and stayAwake (svc power stayon).",
     inputSchema: {
       device: external_exports.string().optional().describe("Device serial or AVD name."),
       appearance: external_exports.enum(["dark", "light"]).optional().describe("Set Android Dark/Light mode."),
@@ -48987,16 +50627,14 @@ server.registerTool(
       layoutBounds: external_exports.boolean().optional().describe("Toggle Android 'Show Layout Bounds' developer overlay."),
       demoStatusBar: external_exports.enum(["demo", "clear"]).optional().describe("Clean 12:00 / 100% status bar for screenshots."),
       animationScale: external_exports.number().min(0).max(5).optional().describe("Set system animation scale (0 disables animations)."),
-      clipboardText: external_exports.string().optional().describe("Set Android clipboard text.")
+      clipboardText: external_exports.string().optional().describe("Set Android clipboard text."),
+      wake: external_exports.boolean().optional().describe("Idempotently wake the screen and dismiss keyguard without toggling screen off."),
+      stayAwake: external_exports.union([external_exports.boolean(), external_exports.enum(["usb", "ac", "wireless", "true", "false"])]).optional().describe("Keep screen awake while plugged in via `svc power stayon` (true='usb', false='false', or explicit mode).")
     }
   },
   async (args = {}) => {
     try {
       const target = await android.resolveDevice(args.device);
-      const activeStream = streamServer.streams.get(target.serial);
-      if (typeof args.clipboardText === "string" && activeStream) {
-        activeStream.setClipboard(args.clipboardText, false);
-      }
       const res = await android.deviceSettings(target.serial, args);
       return { content: [{ type: "text", text: jsonText({ device: target.name, serial: target.serial, ...res }) }] };
     } catch (err) {
@@ -49008,32 +50646,165 @@ server.registerTool(
   "read_logs",
   {
     title: "Read Android Logcat",
-    description: "Read recent Android logcat output filtered by packageName, tag, log level (V/D/I/W/E/F), or grep substring; or clear logcat buffer.",
+    description: "Read Android logcat from any buffer (main, events, system, crash, radio, all). Filters across the FULL buffer first (by packageName via UID/PID tracking, tag, excludeTag, level/exactLevel, regex/literal grep, excludeGrep, sinceSeconds/since) before taking the last `lines` matches \u2014 preventing false negatives on high-volume OEM ROMs. Returns scan/match/truncation and PID metadata.",
     inputSchema: {
       device: external_exports.string().optional().describe("Device serial or AVD name."),
-      packageName: external_exports.string().optional().describe("Filter by running app PID for this package, or '__foreground__' for the currently active app."),
-      tag: external_exports.string().optional().describe("Filter by specific Logcat tag."),
-      level: external_exports.enum(["V", "D", "I", "W", "E", "F"]).optional().describe("Log priority level (default 'I')."),
+      buffer: external_exports.enum(["main", "events", "system", "crash", "radio", "all"]).optional().describe("Logcat ring buffer (default 'main'; use 'events' for notification_enqueue/wm_finish_activity, 'crash' for native/Java crashes, 'all' for all buffers)."),
+      packageName: external_exports.string().optional().describe("Filter by app UID (captures logs across PID restarts/crashes/FCM wakeups) or '__foreground__' for the active app. On 'events' buffer, filters lines referencing this package."),
+      tag: external_exports.string().optional().describe("Filter by exact Logcat tag(s), comma-separated (case-insensitive)."),
+      excludeTag: external_exports.union([external_exports.string(), external_exports.array(external_exports.string())]).optional().describe("Exclude noisy tag(s) (e.g. ['Reanimated', 'InputMethodManager'] or comma-separated string)."),
+      level: external_exports.enum(["V", "D", "I", "W", "E", "F"]).optional().describe("Minimum log priority (default 'I' on main, 'V' on other buffers)."),
       exactLevel: external_exports.boolean().optional().describe("If true, return ONLY entries matching 'level' instead of >= 'level'."),
-      grep: external_exports.string().optional().describe("Case-insensitive text filter."),
-      lines: external_exports.number().int().min(10).max(600).optional().describe("Max log lines (default 120)."),
-      clear: external_exports.boolean().optional().describe("Clear logcat buffer instead of reading.")
+      grep: external_exports.string().optional().describe("Case-insensitive regex filter by default (e.g. 'FCM|firebase'); set regex=false for literal substring."),
+      excludeGrep: external_exports.string().optional().describe("Case-insensitive regex (or literal when regex=false) to exclude matching lines."),
+      regex: external_exports.boolean().optional().describe("Force regex (true, strict validation) or literal substring (false) for grep/excludeGrep. Defaults to smart regex."),
+      sinceSeconds: external_exports.number().min(1).max(86400).optional().describe("Only include logs from the last N seconds (relative to device clock)."),
+      since: external_exports.string().optional().describe("Only include logs at or after timestamp ('MM-DD HH:MM:SS.mmm' or 'HH:MM:SS')."),
+      lines: external_exports.number().int().min(1).max(1e3).optional().describe("Max matched lines returned from the tail (default 120)."),
+      clear: external_exports.boolean().optional().describe("Clear the selected logcat buffer instead of reading.")
     }
   },
   async (args = {}) => {
     try {
       const target = await android.resolveDevice(args.device);
-      const res = await android.readLogs(target.serial, args);
+      const res = await android.readLogs(target.serial, { ...args, lines: args.lines ?? 120 });
+      if (res.cleared) {
+        return { content: [{ type: "text", text: `Cleared logcat buffer '${res.buffer}' on ${target.name}.` }] };
+      }
+      const metaParts = [
+        `buffer=${res.buffer}`,
+        `matched=${res.totalMatched}/${res.totalScanned}`,
+        `returned=${res.lineCount}`,
+        res.truncated ? "truncated=true" : null,
+        res.resolvedPackage ? `pkg=${res.resolvedPackage}` : null,
+        res.resolvedUid ? `uid=${res.resolvedUid}` : null,
+        res.matchedPids?.length ? `matchedPids=${res.matchedPids.join(",")}` : null,
+        res.pidChanged ? "pidChanged=true" : null,
+        res.appNotRunning ? "appNotRunning=true" : null
+      ].filter(Boolean);
+      const noteLine = res.note ? `
+Note: ${res.note}` : "";
       return {
         content: [
           {
             type: "text",
-            text: res.cleared ? `Cleared logcat on ${target.name}.` : `Logcat for ${target.name} (${res.lineCount} lines):
+            text: `Logcat for ${target.name} [${metaParts.join(", ")}]:${noteLine}
 
 ${res.logs || "(no matching logs)"}`
           }
         ]
       };
+    } catch (err) {
+      return errorResult(err);
+    }
+  }
+);
+server.registerTool(
+  "inspect_system",
+  {
+    title: "Inspect Android System State (Allowlisted dumpsys)",
+    description: "Inspect structured Android system service diagnostics via allowlisted `dumpsys` commands (notification --noredact, systemui / SystemUIService buffers, activity, window, package, jobscheduler, alarm, connectivity, power, battery, input_method, deviceidle, usagestats) with block-preserving package filtering and regex/context grep.",
+    inputSchema: {
+      device: external_exports.string().optional().describe("Device serial or AVD name."),
+      service: external_exports.enum([
+        "notification",
+        "systemui",
+        "activity",
+        "window",
+        "package",
+        "jobscheduler",
+        "alarm",
+        "connectivity",
+        "power",
+        "battery",
+        "input_method",
+        "deviceidle",
+        "usagestats"
+      ]).describe("Android system service to inspect."),
+      section: external_exports.string().optional().describe("Optional section/sub-argument (e.g. 'buffers'/'bubbles'/'notifications' for systemui; 'bubbles'/'channels'/'records' for notification; 'activities'/'top'/'services'/'processes'/'service' for activity; 'displays'/'windows'/'policy' for window)."),
+      component: external_exports.string().optional().describe("Service component (pkg/cls) when service='activity' and section='service'."),
+      noredact: external_exports.boolean().optional().describe("For service='notification', pass --noredact to show full NotificationRecord metadata (default true)."),
+      packageName: external_exports.string().optional().describe("Filter output to blocks referencing this package (preserves indented NotificationRecord/Bubble fields; passed directly to `dumpsys package <pkg>`)."),
+      grep: external_exports.string().optional().describe("Case-insensitive regex filter (or literal with regex=false)."),
+      regex: external_exports.boolean().optional().describe("Force regex (true) or literal substring (false) for grep."),
+      contextLines: external_exports.number().int().min(0).max(20).optional().describe("Include N lines before and after each grep match (default 0)."),
+      maxLines: external_exports.number().int().min(10).max(800).optional().describe("Max lines returned (default 200)."),
+      tail: external_exports.boolean().optional().describe("If true, return the last maxLines instead of the first maxLines.")
+    }
+  },
+  async (args = {}) => {
+    try {
+      const target = await android.resolveDevice(args.device);
+      const res = await android.inspectSystem(target.serial, args);
+      return {
+        content: [
+          {
+            type: "text",
+            text: jsonText({ device: target.name, serial: target.serial, ...res })
+          }
+        ]
+      };
+    } catch (err) {
+      return errorResult(err);
+    }
+  }
+);
+server.registerTool(
+  "wait_for_ui",
+  {
+    title: "Wait for Android UI Element",
+    description: "Server-side polling until a UI element matching (id, text, desc, or hint) becomes 'present' (default) or 'gone', avoiding multi-turn screenshot/describe_ui loops during E2E flows.",
+    inputSchema: {
+      device: external_exports.string().optional().describe("Device serial or AVD name."),
+      id: external_exports.string().optional().describe("Resource-id (full or short ID)."),
+      text: external_exports.string().optional().describe("Visible text selector (falls back to EditText hint)."),
+      desc: external_exports.string().optional().describe("Accessibility content-desc selector."),
+      hint: external_exports.string().optional().describe("EditText hint / placeholder selector."),
+      exact: external_exports.boolean().optional().describe("Require exact match (disable substring fallback)."),
+      state: external_exports.enum(["present", "gone"]).optional().describe("Condition to wait for (default 'present')."),
+      timeoutMs: external_exports.number().int().min(500).max(6e4).optional().describe("Timeout in milliseconds (default 10000)."),
+      intervalMs: external_exports.number().int().min(150).max(5e3).optional().describe("Polling interval in milliseconds (default 500)."),
+      fast: external_exports.boolean().optional().describe("Use fast hybrid dumpsys+CDP strategy per poll tick (default false).")
+    }
+  },
+  async (args = {}) => {
+    try {
+      const target = await android.resolveDevice(args.device);
+      const res = await android.waitForUi(target.serial, args);
+      return { content: [{ type: "text", text: jsonText({ device: target.name, serial: target.serial, ...res }) }] };
+    } catch (err) {
+      return errorResult(err);
+    }
+  }
+);
+server.registerTool(
+  "wait_for_log",
+  {
+    title: "Wait for Android Logcat Match",
+    description: "Server-side polling on any logcat buffer (main, events, system, crash, radio, all) until a log line matching grep/tag arrives within timeoutMs. Ideal for waiting on FCM push delivery, notification_enqueue, or activity transitions across devices.",
+    inputSchema: {
+      device: external_exports.string().optional().describe("Device serial or AVD name."),
+      buffer: external_exports.enum(["main", "events", "system", "crash", "radio", "all"]).optional().describe("Logcat ring buffer (default 'main')."),
+      packageName: external_exports.string().optional().describe("Optional package filter (UID on main/system/crash, text on events)."),
+      tag: external_exports.string().optional().describe("Optional exact tag filter (comma-separated)."),
+      level: external_exports.enum(["V", "D", "I", "W", "E", "F"]).optional().describe("Minimum log priority (default 'V')."),
+      exactLevel: external_exports.boolean().optional().describe("Match only exact priority level."),
+      grep: external_exports.string().optional().describe("Regex filter by default (or literal with regex=false)."),
+      regex: external_exports.boolean().optional().describe("Force regex (true) or literal substring (false)."),
+      excludeTag: external_exports.union([external_exports.string(), external_exports.array(external_exports.string())]).optional().describe("Exclude noisy tags."),
+      excludeGrep: external_exports.string().optional().describe("Exclude matching lines."),
+      sinceSeconds: external_exports.number().min(1).max(86400).optional().describe("Look back N seconds instead of only logs after wait starts."),
+      fromNow: external_exports.boolean().optional().describe("If true (default when sinceSeconds is omitted), only match logs emitted after wait_for_log begins."),
+      timeoutMs: external_exports.number().int().min(500).max(6e4).optional().describe("Timeout in milliseconds (default 10000)."),
+      intervalMs: external_exports.number().int().min(200).max(5e3).optional().describe("Polling interval in milliseconds (default 500)."),
+      maxMatches: external_exports.number().int().min(1).max(100).optional().describe("Max matched lines to return (default 20).")
+    }
+  },
+  async (args = {}) => {
+    try {
+      const target = await android.resolveDevice(args.device);
+      const res = await android.waitForLog(target.serial, args);
+      return { content: [{ type: "text", text: jsonText({ device: target.name, serial: target.serial, ...res }) }] };
     } catch (err) {
       return errorResult(err);
     }
@@ -49936,11 +51707,16 @@ K3(
     description: "App-only: read filtered logcat lines for the side pane Logcat drawer.",
     inputSchema: {
       device: external_exports.string().optional(),
+      buffer: external_exports.enum(["main", "events", "system", "crash", "radio", "all"]).optional(),
       packageName: external_exports.string().optional(),
       tag: external_exports.string().optional(),
+      excludeTag: external_exports.union([external_exports.string(), external_exports.array(external_exports.string())]).optional(),
       level: external_exports.enum(["V", "D", "I", "W", "E", "F"]).optional(),
       exactLevel: external_exports.boolean().optional(),
       grep: external_exports.string().optional(),
+      excludeGrep: external_exports.string().optional(),
+      regex: external_exports.boolean().optional(),
+      sinceSeconds: external_exports.number().optional(),
       lines: external_exports.number().optional(),
       clear: external_exports.boolean().optional()
     },
@@ -50252,6 +52028,17 @@ var pluginRuntime = {
     return activeDataDir;
   },
   getToolNames: () => Array.from(registeredTools.keys()),
+  getToolSchemas: () => {
+    const out = {};
+    for (const [name, entry] of registeredTools.entries()) {
+      const vis = entry.config?._meta?.ui?.visibility;
+      const isAppOnly = Array.isArray(vis) && vis.length > 0 && !vis.includes("model");
+      const raw = entry.config?.inputSchema;
+      const keys = raw && typeof raw === "object" ? Object.keys(raw.shape || raw) : [];
+      out[name] = { isAppOnly, params: keys };
+    }
+    return out;
+  },
   async invokeTool(name, rawArgs = {}) {
     const entry = registeredTools.get(String(name || ""));
     if (!entry) {

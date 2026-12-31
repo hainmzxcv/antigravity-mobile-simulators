@@ -212,12 +212,44 @@ test("android worker serves localhost Streamable HTTP MCP exposing only agent-fa
       const parsed = JSON.parse(jsonLine);
       const names = parsed.result.tools.map((t) => t.name);
       assert.ok(names.includes("list_emulators"), "Exposes list_emulators");
+      assert.ok(names.includes("inspect_system"), "Exposes inspect_system");
+      assert.ok(names.includes("wait_for_ui"), "Exposes wait_for_ui");
+      assert.ok(names.includes("wait_for_log"), "Exposes wait_for_log");
       assert.ok(names.includes("perfetto_automation"), "Exposes perfetto_automation");
       assert.ok(names.includes("inspect_sqlite"), "Exposes inspect_sqlite");
       assert.ok(names.includes("inspect_storage"), "Exposes inspect_storage");
       assert.ok(!names.includes("app_state"), "Does not leak app-only tool app_state");
       assert.ok(!names.includes("app_profiler"), "Does not leak app-only tool app_profiler");
       assert.ok(!names.includes("app_data"), "Does not leak app-only tool app_data");
+
+      // Verify SKILL.md stays synchronized with live MCP tool JSON schemas (prevents BUG-07 drift)
+      const skillPath = path.resolve(path.dirname(new URL(import.meta.url).pathname), "../skills/android-emulator/SKILL.md");
+      const skillText = await fs.readFile(skillPath, "utf8");
+      const toolByName = new Map(parsed.result.tools.map((t) => [t.name, t]));
+      for (const name of names) {
+        assert.ok(skillText.includes(`\`${name}\``), `SKILL.md documents tool '${name}'`);
+      }
+      // Verify critical parameters referenced in SKILL.md exist on actual MCP JSON schemas
+      const expectedParams = {
+        swipe: ["gesture", "startX", "startY", "endX", "endY", "duration"],
+        describe_ui: ["mode", "format", "interactiveOnly", "query", "maxNodes", "fast", "x", "y"],
+        tap: ["id", "text", "desc", "hint", "exact", "index", "strict", "count", "hold"],
+        type_text: ["text", "method", "key", "keycode", "clearFirst", "pressEnter"],
+        read_logs: ["buffer", "packageName", "tag", "excludeTag", "level", "exactLevel", "grep", "excludeGrep", "regex", "sinceSeconds", "since", "lines", "clear"],
+        screenshot: ["format", "maxWidth", "quality", "savePath"],
+        device_settings: ["wake", "stayAwake"],
+        inspect_system: ["service", "section", "component", "noredact", "packageName", "grep", "regex", "contextLines", "maxLines", "tail"],
+        wait_for_ui: ["id", "text", "desc", "hint", "exact", "state", "timeoutMs", "intervalMs", "fast"],
+        wait_for_log: ["buffer", "packageName", "tag", "level", "grep", "regex", "excludeTag", "excludeGrep", "sinceSeconds", "fromNow", "timeoutMs", "intervalMs", "maxMatches"],
+        list_emulators: ["onlyRunning", "includeState"],
+      };
+      for (const [toolName, params] of Object.entries(expectedParams)) {
+        const schemaProps = Object.keys(toolByName.get(toolName)?.inputSchema?.properties || {});
+        for (const p of params) {
+          assert.ok(schemaProps.includes(p), `Tool '${toolName}' schema includes param '${p}'`);
+          assert.ok(skillText.includes(p), `SKILL.md documents param '${p}' for '${toolName}'`);
+        }
+      }
       assert.deepEqual(worker.refusals, []);
     } finally {
       await worker.deactivate();

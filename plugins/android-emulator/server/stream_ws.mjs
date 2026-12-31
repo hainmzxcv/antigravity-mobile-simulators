@@ -579,11 +579,13 @@ class ScrcpyH264Stream {
       return;
     }
     ctrlSock.setNoDelay(true);
-    ctrlSock.on("data", () => {
-      // Drain device clipboard/ack messages cleanly
+    this._ctrlBuf = Buffer.alloc(0);
+    ctrlSock.on("data", (chunk) => {
+      this._onControlData(chunk);
     });
     ctrlSock.on("close", () => {
       if (this.controlSocket === ctrlSock) this.controlSocket = null;
+      this._rejectAllClipAcks(new Error("Control socket closed"));
     });
     this.controlSocket = ctrlSock;
 
@@ -925,11 +927,15 @@ class ScrcpyH264Stream {
     return true;
   }
 
-  sendText(text) {
+  sendText(text, { method = "auto" } = {}) {
     const s = String(text ?? "");
     if (!s) return true;
-    // Pure ASCII short string -> INJECT_TEXT; Unicode/Vietnamese -> SET_CLIPBOARD with paste=true!
-    if (/^[\x20-\x7e]+$/.test(s) && Buffer.byteLength(s, "utf8") <= 280) {
+    // Use deterministic clipboard paste for multi-char strings or non-ASCII (immune to Telex/VNI IME)
+    // unless method === "keys" is explicitly requested (or single ASCII keystroke in interactive mode).
+    const useKeys =
+      method === "keys" ||
+      (method === "interactive" && /^[\x20-\x7e]$/.test(s));
+    if (useKeys && /^[\x20-\x7e]+$/.test(s) && Buffer.byteLength(s, "utf8") <= 280) {
       const payload = Buffer.from(s, "utf8");
       const buf = Buffer.allocUnsafe(5 + payload.length);
       buf.writeUInt8(CTRL_INJECT_TEXT, 0);
@@ -938,6 +944,55 @@ class ScrcpyH264Stream {
       return this._writeControl(buf);
     }
     return this.setClipboard(s, true);
+  }
+
+  pasteText(text) {
+    return this.setClipboard(String(text ?? ""), true);
+  }
+
+  _onControlData(chunk) {
+    if (!chunk || chunk.length === 0) return;
+    this._ctrlBuf = this._ctrlBuf && this._ctrlBuf.length ? Buffer.concat([this._ctrlBuf, chunk]) : Buffer.from(chunk);
+    while (this._ctrlBuf.length > 0) {
+      const type = this._ctrlBuf[0];
+      if (type === 0) {
+        // DEVICE_MSG_TYPE_CLIPBOARD: type(1) + len(4) + utf8(len)
+        if (this._ctrlBuf.length < 5) break;
+        const len = this._ctrlBuf.readUInt32BE(1);
+        if (this._ctrlBuf.length < 5 + len) break;
+        this._ctrlBuf = this._ctrlBuf.subarray(5 + len);
+      } else if (type === 1) {
+        // DEVICE_MSG_TYPE_ACK_CLIPBOARD: type(1) + seq(8)
+        if (this._ctrlBuf.length < 9) break;
+        const seq = this._ctrlBuf.readBigUInt64BE(1);
+        this._ctrlBuf = this._ctrlBuf.subarray(9);
+        const waiter = this._clipAcks?.get(seq);
+        if (waiter) {
+          this._clipAcks.delete(seq);
+          clearTimeout(waiter.timer);
+          waiter.resolve(true);
+        }
+      } else if (type === 2) {
+        // DEVICE_MSG_TYPE_UHID_OUTPUT: type(1) + id(2) + size(2) + data(size)
+        if (this._ctrlBuf.length < 5) break;
+        const size = this._ctrlBuf.readUInt16BE(3);
+        if (this._ctrlBuf.length < 5 + size) break;
+        this._ctrlBuf = this._ctrlBuf.subarray(5 + size);
+      } else {
+        // Unknown device message; discard buffer safely
+        this._ctrlBuf = Buffer.alloc(0);
+        break;
+      }
+    }
+  }
+
+  _rejectAllClipAcks(err) {
+    if (!this._clipAcks) return;
+    for (const w of this._clipAcks.values()) {
+      clearTimeout(w.timer);
+      w.reject(err);
+    }
+    this._clipAcks.clear();
   }
 
   setClipboard(text, paste = false) {
@@ -950,6 +1005,31 @@ class ScrcpyH264Stream {
     buf.writeUInt32BE(payload.length, 10);
     payload.copy(buf, 14);
     return this._writeControl(buf);
+  }
+
+  setClipboardAsync(text, paste = false, timeoutMs = 2500) {
+    const payload = Buffer.from(String(text ?? ""), "utf8");
+    const seq = this.clipSeq++;
+    const buf = Buffer.allocUnsafe(14 + payload.length);
+    buf.writeUInt8(CTRL_SET_CLIPBOARD, 0);
+    buf.writeBigUInt64BE(seq, 1);
+    buf.writeUInt8(paste ? 1 : 0, 9);
+    buf.writeUInt32BE(payload.length, 10);
+    payload.copy(buf, 14);
+    if (!this._clipAcks) this._clipAcks = new Map();
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this._clipAcks?.delete(seq);
+        // Resolve after grace timeout if write succeeded (some devices skip ACK on identical clip)
+        resolve(true);
+      }, timeoutMs);
+      this._clipAcks.set(seq, { resolve, reject, timer });
+      if (!this._writeControl(buf)) {
+        clearTimeout(timer);
+        this._clipAcks.delete(seq);
+        reject(new Error("scrcpy control socket is not writable"));
+      }
+    });
   }
 
   sendSimpleControl(typeByte) {
@@ -1049,6 +1129,270 @@ class ScrcpyH264Stream {
 }
 
 // =============================================================================
+// Lightweight Video-less Scrcpy Control Session (IME-safe Clipboard Paste)
+// Used when no live video stream is open for a serial so MCP `type_text` &
+// `setClipboard` stay 100% immune to Telex/VNI IMEs on physical devices.
+// =============================================================================
+class ScrcpyControlSession {
+  constructor(manager, serial) {
+    this.manager = manager;
+    this.serial = serial;
+    this.proc = null;
+    this.socket = null;
+    this.localPort = null;
+    this.clipSeq = 1n;
+    this._buf = Buffer.alloc(0);
+    this._acks = new Map();
+    this._starting = null;
+    this._idleTimer = null;
+    this.closed = false;
+  }
+
+  _touchIdle() {
+    if (this._idleTimer) clearTimeout(this._idleTimer);
+    this._idleTimer = setTimeout(() => {
+      this.stop();
+    }, 45_000);
+    if (this._idleTimer.unref) this._idleTimer.unref();
+  }
+
+  async ensureConnected() {
+    if (this.socket && !this.socket.destroyed && this.socket.writable) {
+      this._touchIdle();
+      return;
+    }
+    if (this._starting) return this._starting;
+    this._starting = this._connect().finally(() => {
+      this._starting = null;
+    });
+    return this._starting;
+  }
+
+  async _connect() {
+    this.closed = false;
+    const serverPath = await this.manager.findScrcpyServer();
+    if (!serverPath) {
+      throw new Error("scrcpy-server not found");
+    }
+    // Reuse push check
+    try {
+      const localStat = await fs.stat(serverPath);
+      const { stdout } = await this.manager.adb(
+        this.serial,
+        ["shell", `stat -c %s ${SCRCPY_REMOTE_PATH} 2>/dev/null || wc -c < ${SCRCPY_REMOTE_PATH} 2>/dev/null || echo 0`],
+        { timeout: 5000 }
+      );
+      if (Number(stdout.trim()) !== localStat.size) {
+        await this.manager.adb(this.serial, ["push", serverPath, SCRCPY_REMOTE_PATH], { timeout: 15_000 });
+      }
+    } catch {
+      await this.manager.adb(this.serial, ["push", serverPath, SCRCPY_REMOTE_PATH], { timeout: 15_000 });
+    }
+
+    const scid = (crypto.randomBytes(4).readUInt32BE(0) & 0x7fffffff).toString(16).padStart(8, "0");
+    const port = await getFreePort();
+    this.localPort = port;
+
+    await this.manager.adb(this.serial, ["forward", `tcp:${port}`, `localabstract:scrcpy_${scid}`], {
+      timeout: 5000,
+    });
+
+    const adbBin = await this.manager.resolveAdb();
+    const serverArgs = [
+      "-s",
+      this.serial,
+      "shell",
+      `CLASSPATH=${SCRCPY_REMOTE_PATH}`,
+      "app_process",
+      "/",
+      "com.genymobile.scrcpy.Server",
+      SCRCPY_VERSION,
+      `scid=${scid}`,
+      "log_level=warn",
+      "tunnel_forward=true",
+      "video=false",
+      "audio=false",
+      "control=true",
+      "send_dummy_byte=true",
+      "send_device_meta=false",
+      "send_codec_meta=false",
+      "send_frame_meta=false",
+      "stay_awake=false",
+      "cleanup=false",
+    ];
+
+    const proc = spawn(adbBin, serverArgs, { env: EXEC_ENV, stdio: ["ignore", "pipe", "pipe"] });
+    this.proc = proc;
+    let stderrBuf = "";
+    proc.stderr.on("data", (d) => {
+      stderrBuf = (stderrBuf + d.toString("utf8")).slice(-800);
+    });
+    proc.stdout.on("data", (d) => {
+      stderrBuf = (stderrBuf + d.toString("utf8")).slice(-800);
+    });
+    proc.on("error", () => {
+      if (this.proc === proc) this.proc = null;
+    });
+    proc.on("close", () => {
+      if (this.proc === proc) this.proc = null;
+    });
+
+    // Retry connecting and wait for 0x00 dummy byte confirming control channel ready
+    const deadline = Date.now() + 6000;
+    let sock = null;
+    while (Date.now() < deadline && !this.closed && proc.exitCode === null) {
+      try {
+        sock = await new Promise((resolve, reject) => {
+          const s = net.createConnection({ host: "127.0.0.1", port });
+          let settled = false;
+          const t = setTimeout(() => {
+            if (settled) return;
+            settled = true;
+            s.destroy();
+            reject(new Error("connect timeout"));
+          }, 1200);
+          s.once("error", (err) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(t);
+            s.destroy();
+            reject(err);
+          });
+          s.once("data", (chunk) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(t);
+            if (chunk.length > 1) {
+              this._buf = Buffer.from(chunk.subarray(1));
+            }
+            resolve(s);
+          });
+          s.once("close", () => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(t);
+            reject(new Error("closed before dummy byte"));
+          });
+        });
+        break;
+      } catch {
+        await sleep(90);
+      }
+    }
+
+    if (!sock) {
+      this.stop();
+      throw new Error(stderrBuf.trim() || "scrcpy control-only session failed to connect");
+    }
+
+    sock.setNoDelay(true);
+    sock.on("error", () => {});
+    sock.on("data", (chunk) => this._onData(chunk));
+    sock.on("close", () => {
+      if (this.socket === sock) this.socket = null;
+      for (const w of this._acks.values()) {
+        clearTimeout(w.timer);
+        w.reject(new Error("scrcpy control socket closed"));
+      }
+      this._acks.clear();
+    });
+    this.socket = sock;
+    this._touchIdle();
+    if (this._buf.length > 0) this._drainBuf();
+  }
+
+  _onData(chunk) {
+    if (!chunk || chunk.length === 0) return;
+    this._buf = this._buf.length ? Buffer.concat([this._buf, chunk]) : Buffer.from(chunk);
+    this._drainBuf();
+  }
+
+  _drainBuf() {
+    while (this._buf.length > 0) {
+      const type = this._buf[0];
+      if (type === 0) {
+        if (this._buf.length < 5) break;
+        const len = this._buf.readUInt32BE(1);
+        if (this._buf.length < 5 + len) break;
+        this._buf = this._buf.subarray(5 + len);
+      } else if (type === 1) {
+        if (this._buf.length < 9) break;
+        const seq = this._buf.readBigUInt64BE(1);
+        this._buf = this._buf.subarray(9);
+        const w = this._acks.get(seq);
+        if (w) {
+          this._acks.delete(seq);
+          clearTimeout(w.timer);
+          w.resolve(true);
+        }
+      } else if (type === 2) {
+        if (this._buf.length < 5) break;
+        const size = this._buf.readUInt16BE(3);
+        if (this._buf.length < 5 + size) break;
+        this._buf = this._buf.subarray(5 + size);
+      } else {
+        this._buf = Buffer.alloc(0);
+        break;
+      }
+    }
+  }
+
+  async setClipboard(text, paste = false, timeoutMs = 2500) {
+    await this.ensureConnected();
+    this._touchIdle();
+    const payload = Buffer.from(String(text ?? ""), "utf8");
+    const seq = this.clipSeq++;
+    const buf = Buffer.allocUnsafe(14 + payload.length);
+    buf.writeUInt8(CTRL_SET_CLIPBOARD, 0);
+    buf.writeBigUInt64BE(seq, 1);
+    buf.writeUInt8(paste ? 1 : 0, 9);
+    buf.writeUInt32BE(payload.length, 10);
+    payload.copy(buf, 14);
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this._acks.delete(seq);
+        resolve(true);
+      }, timeoutMs);
+      this._acks.set(seq, { resolve, reject, timer });
+      try {
+        this.socket.write(buf);
+      } catch (err) {
+        clearTimeout(timer);
+        this._acks.delete(seq);
+        reject(err);
+      }
+    });
+  }
+
+  stop() {
+    this.closed = true;
+    if (this._idleTimer) {
+      clearTimeout(this._idleTimer);
+      this._idleTimer = null;
+    }
+    for (const w of this._acks.values()) {
+      clearTimeout(w.timer);
+      w.reject(new Error("scrcpy control session stopped"));
+    }
+    this._acks.clear();
+    if (this.socket) {
+      try { this.socket.destroy(); } catch {}
+      this.socket = null;
+    }
+    if (this.proc) {
+      try { this.proc.kill("SIGTERM"); } catch {}
+      this.proc = null;
+    }
+    if (this.localPort) {
+      const p = this.localPort;
+      this.localPort = null;
+      this.manager.adb(this.serial, ["forward", "--remove", `tcp:${p}`], { timeout: 2500 }).catch(() => {});
+    }
+    this._buf = Buffer.alloc(0);
+  }
+}
+
+// =============================================================================
 // Localhost WebSocket Server (127.0.0.1 — Video Streams + Multi-Instance Event Bus)
 // =============================================================================
 export class AndroidStreamServer {
@@ -1059,10 +1403,34 @@ export class AndroidStreamServer {
     this.port = null;
     this.virtualMode = false;
     this.streams = new Map(); // serial -> ScrcpyH264Stream
+    this.controlSessions = new Map(); // serial -> ScrcpyControlSession
     this.eventClients = new Set(); // WS clients subscribed to ?channel=events
     this._watcherTimer = null;
     this._lastAdbSig = null;
     this._watching = false;
+  }
+
+  async setClipboard(serial, text, paste = false) {
+    const active = this.streams.get(serial);
+    if (active && active.controlSocket && !active.controlSocket.destroyed && active.controlSocket.writable) {
+      await active.setClipboardAsync(text, paste);
+      return { ok: true, method: paste ? "scrcpy-stream-paste" : "scrcpy-stream-clipboard" };
+    }
+    let session = this.controlSessions.get(serial);
+    if (!session) {
+      session = new ScrcpyControlSession(this.manager, serial);
+      this.controlSessions.set(serial, session);
+    }
+    try {
+      await session.setClipboard(text, paste);
+      return { ok: true, method: paste ? "scrcpy-control-paste" : "scrcpy-control-clipboard" };
+    } catch (err) {
+      session.stop();
+      if (this.controlSessions.get(serial) === session) {
+        this.controlSessions.delete(serial);
+      }
+      throw err;
+    }
   }
 
   enableVirtualMode() {
@@ -1335,7 +1703,7 @@ export class AndroidStreamServer {
           return;
         }
         if (msg.type === "text") {
-          if (!stream.sendText(msg.text)) {
+          if (!stream.sendText(msg.text, { method: "interactive" })) {
             this.manager.typeText(serial, { text: msg.text }).catch(() => {});
           }
           return;
@@ -1479,6 +1847,11 @@ export class AndroidStreamServer {
       this.streams.delete(serial);
       s.stop({ closeClients: true, reason });
     }
+    const ctrl = this.controlSessions.get(serial);
+    if (ctrl) {
+      this.controlSessions.delete(serial);
+      ctrl.stop();
+    }
     if (notify) {
       this.broadcastEvent({ type: "device_stopped", serial, reason });
       this.broadcastEvent({ type: "state_changed", reason: "device_stopped", serial });
@@ -1493,6 +1866,8 @@ export class AndroidStreamServer {
     }
     for (const s of this.streams.values()) s.stop({ closeClients: true, reason: "Server shutting down" });
     this.streams.clear();
+    for (const c of this.controlSessions.values()) c.stop();
+    this.controlSessions.clear();
     for (const ws of this.eventClients) {
       try {
         ws.close(1001, "Server shutting down");
